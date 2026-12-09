@@ -39,6 +39,7 @@ const K = {
   snap: 'rp.snap',
   fastStart: 'rp.fastStart',
   notifRead: uid => 'rp.notifRead.' + uid,
+  notifHide: uid => 'rp.notifHide.' + uid,
   draft: key => 'rp.draft.' + key,
 };
 
@@ -725,9 +726,11 @@ function postHTML(p, ctx) {
         ${p.pub ? '<span class="pub-badge" title="로그인 없이 열람 가능한 게시물입니다.">공개</span>' : ''}
         ${p.imported ? `<span class="edited" title="${esc(p.sourceUri || '')}">마스토돈에서 가져옴</span>` : ''}
         <span class="spacer"></span>
+        ${bookmarkBtnHTML(p)}
         ${p.id ? `<button type="button" class="link-btn" data-act="share" data-id="${p.id}">공유</button>` : ''}
         ${mine ? `<button type="button" class="link-btn" data-act="edit" data-id="${p.id}">수정</button><button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${isMyBot(p) ? `<button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
+        ${ctx.notif ? `<button type="button" class="link-btn" data-act="notif-hide" data-id="${p.id}">알림 삭제</button>` : ''}
       </footer>
     </div>
   </article>`;
@@ -769,8 +772,35 @@ function jumpTo(id) {
 }
 
 /** 서로 답글 관계인 글이 붙어 있으면 두 가닥 선으로 잇습니다 */
+/** 홈 타임라인 순서: 같은 타래의 글은 한데 모아 오래된 글부터 보여 주고,
+ *  타래끼리는 그 타래의 가장 최근 글 순서로 놓습니다. [이전 글 더 보기]로 받은 묶음은 따로 모읍니다(cuts: 묶음 경계 번호) */
+function feedOrder(ids, cuts) {
+  const groups = new Map();
+  ids.slice().sort((a, b) => b - a).forEach(id => {
+    const p = S.posts.get(id);
+    const page = (cuts || []).filter(b => id < b).length;
+    const key = page + ':' + (p ? (p.rootId || p.id) : id);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(id);
+  });
+  const out = [];
+  groups.forEach(g => { for (let i = g.length - 1; i >= 0; i--) out.push(g[i]); });
+  return out;
+}
+/** 홈 목록의 글 칸을 feedOrder 순서로 옮깁니다(다시 그리지 않고 자리만 바꿈) */
+function arrangeFeed(list) {
+  const els = $$(':scope > .post', list);
+  if (els.length < 2) return;
+  const byId = new Map(els.map(el => [+el.dataset.id, el]));
+  const order = feedOrder(Array.from(byId.keys()), homeList().cuts);
+  if (order.every((id, i) => +els[i].dataset.id === id)) return;
+  const frag = document.createDocumentFragment();
+  order.forEach(id => frag.appendChild(byId.get(id)));
+  list.appendChild(frag);
+}
 function linkLines(list) {
   if (!list) return;
+  if (list.id === 'feed') arrangeFeed(list);
   const els = $$(':scope > .post', list);
   els.forEach(el => el.classList.remove('ln-top', 'ln-bottom'));
   for (let i = 0; i < els.length - 1; i++) {
@@ -829,6 +859,7 @@ function feedCtx(list) {
   if (list.id === 'thread-list') return { inThread: true, hideAu: true };
   if (list.id === 'feed') return { hideAu: S.homeAu !== 'all' };
   if (list.id === 'plist') return { hideAu: !!(S.prof && S.prof.au != null) };
+  if (list.id === 'nlist') return { notif: true };
   return {};
 }
 
@@ -1286,6 +1317,7 @@ function replyTo(id) {
 const VIEWS = {
   home: { title: () => '홈', nav: 'home', render: renderHome },
   notifs: { title: () => '알림', nav: 'notifs', render: renderNotifs },
+  bookmarks: { title: () => '북마크', nav: 'bookmarks', render: renderBookmarks },
   profile: { title: p => persona(p.uid, p.au || 0).displayName, nav: p => (S.me && p.uid === S.me.id ? 'profile' : ''), render: renderProfile },
   thread: { title: () => '타래', nav: '', render: renderThread },
   backup: { title: () => '백업', nav: 'backup', render: renderBackup },
@@ -1330,7 +1362,7 @@ function go(name, params, opts) {
   const navKey = typeof v.nav === 'function' ? v.nav(params) : v.nav;
   $$('[data-nav]').forEach(b => {
     const k = b.dataset.nav;
-    const on = k === navKey || (k === 'more' && ['backup', 'settings', 'archive', 'theme', 'aus'].indexOf(navKey) >= 0);
+    const on = k === navKey || (k === 'more' && ['backup', 'settings', 'archive', 'theme', 'aus', 'bookmarks'].indexOf(navKey) >= 0);
     if (b.classList.contains('nav')) { if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
   });
   const el = $('#view');
@@ -1354,7 +1386,7 @@ function routeHash(name, params) {
   return '#/' + name;
 }
 function parseHash(h) {
-  const m = String(h || '').match(/^#\/(post|user|notifs|archive|import|backup|settings|theme|more|aus|plugins)(?:\/(\d+))?\/?$/);
+  const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|more|aus|plugins)(?:\/(\d+))?\/?$/);
   if (!m) return null;
   if (m[1] === 'post') return m[2] ? ['thread', { id: +m[2] }] : null;
   if (m[1] === 'user') return m[2] && S.users.has(+m[2]) ? ['profile', { uid: +m[2] }] : null;
@@ -1430,6 +1462,7 @@ async function loadHomeFilter() {
     const r = await call('apiTimeline', S.token, 0, Number(key));
     ingest(r.posts);
     L.ids = r.posts.map(p => p.id);
+    L.cuts = [];
     L.hasMore = r.hasMore;
     L.loaded = true;
     if (S.view && S.view.name === 'home' && S.homeAu === key) { listLoading('#feed', false); renderHomeFeed(); }
@@ -1477,6 +1510,7 @@ async function loadMoreHome(btn) {
   try {
     const r = await call('apiTimeline', S.token, oldest, key === 'all' ? null : Number(key));
     ingest(r.posts);
+    if (r.posts.length) (L.cuts || (L.cuts = [])).push(oldest);
     r.posts.forEach(p => addSorted(L.ids, p.id));
     L.hasMore = r.hasMore;
     const feed = $('#feed');
@@ -1709,6 +1743,7 @@ function msgHTML(p, prevId, last, mine) {
     ${meta.length ? `<div class="msg-meta">${meta.join('')}</div>` : ''}
     <div class="msg-acts">
       <button type="button" class="link-btn" data-act="reply" data-id="${p.id}">답글</button>
+      ${bookmarkBtnHTML(p)}
       <button type="button" class="link-btn" data-act="share" data-id="${p.id}">공유</button>
       ${mine ? `<button type="button" class="link-btn" data-act="edit" data-id="${p.id}">수정</button><button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
       ${isMyBot(p) ? `<button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
@@ -1863,13 +1898,54 @@ function markNotifsRead(maxId) {
   S.unread = 0;
   updateBadges();
 }
+/** 알림창에서 삭제한 알림(서버가 기준, 여기 것은 서버 답을 받기 전 잠깐 보이지 않게 하는 용도) */
+function notifHidden() {
+  const h = store.get(K.notifHide(S.me.id));
+  return h && typeof h === 'object' ? { before: Number(h.before) || 0, ids: Array.isArray(h.ids) ? h.ids : [] } : { before: 0, ids: [] };
+}
+function isNotifHidden(id) {
+  const h = notifHidden();
+  return id <= h.before || h.ids.indexOf(id) >= 0;
+}
+function saveNotifHidden(h) { h.ids = h.ids.slice(-300); store.set(K.notifHide(S.me.id), h); }
+async function hideNotif(id) {
+  if (!S.notif) return;
+  const h = notifHidden();
+  if (h.ids.indexOf(id) < 0) h.ids.push(id);
+  saveNotifHidden(h);
+  removeId(S.notif.ids, id);
+  renderNotifList();
+  try {
+    await call('apiHideNotification', S.token, id);
+    toast('알림을 삭제했습니다.');
+  } catch (e) {
+    const h2 = notifHidden();
+    h2.ids = h2.ids.filter(x => x !== id);
+    saveNotifHidden(h2);
+    if (S.notif && S.posts.has(id)) { addSorted(S.notif.ids, id); renderNotifList(); }
+    handleErr(e);
+  }
+}
+async function clearNotifs() {
+  if (!S.notif || !S.notif.ids.length) return;
+  if (!(await confirmBox('알림을 모두 삭제하시겠습니까? 글은 삭제되지 않습니다.', '모두 삭제'))) return;
+  try {
+    await call('apiClearNotifications', S.token);
+    saveNotifHidden({ before: Math.max(S.lastId || 0, S.notif.ids[0] || 0), ids: [] });
+    S.notif.ids = [];
+    S.notif.hasMore = false;
+    renderNotifList();
+    toast('알림을 모두 삭제했습니다.');
+  } catch (e) { handleErr(e); }
+}
 function renderNotifs(el) {
-  el.innerHTML = '<div class="feed" id="nlist"><div class="loading">불러오는 중…</div></div><div class="feed-more" id="nmore"></div>';
+  el.innerHTML = '<div class="list-tools"><button type="button" class="btn btn-sm" data-act="notif-clear">알림 모두 삭제</button></div>' +
+    '<div class="feed" id="nlist"><div class="loading">불러오는 중…</div></div><div class="feed-more" id="nmore"></div>';
   const myView = S.view;
   S.notif = { ids: [], hasMore: false, cursor: 0 };
   markNotifsRead(0);
   const meId = S.me.id;
-  const prov = cachedIds(p => p.userId !== meId && p.id < ARCH_BASE() && (p.mentions || []).indexOf(meId) >= 0);
+  const prov = cachedIds(p => p.userId !== meId && p.id < ARCH_BASE() && (p.mentions || []).indexOf(meId) >= 0 && !isNotifHidden(p.id));
   if (prov.length) { S.notif.ids = prov; renderNotifList(); listLoading('#nlist', true); }
   call('apiNotifications', S.token, 0).then(r => {
     if (S.view !== myView) return;
@@ -1887,9 +1963,57 @@ function renderNotifList() {
   renderIdList('#nlist', S.notif.ids, '아직 받은 멘션이 없습니다.', '누군가 나를 멘션하거나 내 글에 답글을 달면 이곳에 표시됩니다.');
   const m = $('#nmore');
   if (m) m.innerHTML = S.notif.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="notif">이전 알림 더 보기</button>' : '';
+  const t = $('.list-tools [data-act="notif-clear"]');
+  if (t) t.hidden = !S.notif.ids.length;
+}
+
+// ───────────── 북마크 ─────────────
+function bookmarkBtnHTML(p) {
+  if (!S.me || !p.id || p.pending || p.deleted || p.id >= ARCH_BASE()) return '';
+  const on = !!(S.bookmarks && S.bookmarks.has(p.id));
+  return `<button type="button" class="link-btn bm-btn" data-act="bookmark" data-id="${p.id}" aria-pressed="${on}">${on ? '북마크 해제' : '북마크'}</button>`;
+}
+function paintBookmark(id) {
+  const on = S.bookmarks.has(id);
+  $$(`[data-act="bookmark"][data-id="${id}"]`).forEach(b => { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '북마크 해제' : '북마크'; });
+}
+async function toggleBookmark(id) {
+  if (!S.bookmarks) S.bookmarks = new Set();
+  const on = !S.bookmarks.has(id);
+  if (on) S.bookmarks.add(id); else S.bookmarks.delete(id);
+  paintBookmark(id);
+  try {
+    await call('apiBookmark', S.token, id, on);
+    toast(on ? '북마크에 추가했습니다.' : '북마크에서 삭제했습니다.');
+    if (!on && S.bm && S.view && S.view.name === 'bookmarks') { removeId(S.bm.ids, id); renderBmList(); }
+  } catch (e) {
+    if (on) S.bookmarks.delete(id); else S.bookmarks.add(id);
+    paintBookmark(id);
+    handleErr(e);
+  }
+}
+function renderBookmarks(el) {
+  el.innerHTML = '<div class="feed" id="blist"><div class="loading">불러오는 중…</div></div><div class="feed-more" id="bmore"></div>';
+  const myView = S.view;
+  S.bm = { ids: [], hasMore: false, cursor: '' };
+  call('apiBookmarks', S.token, 0).then(r => {
+    if (S.view !== myView) return;
+    ingest(r.posts);
+    Object.assign(S.bm, { ids: r.posts.map(p => p.id), hasMore: r.hasMore, cursor: r.cursor });
+    renderBmList();
+  }).catch(e => {
+    if (S.view === myView) $('#blist').innerHTML = emptyHTML(errMsg(e));
+    handleErr(e, true);
+  });
+}
+function renderBmList() {
+  // 북마크한 순서(최근에 북마크한 것부터) 그대로 보여 줍니다
+  renderIdList('#blist', S.bm.ids, '북마크한 글이 없습니다.', '글 아래의 [북마크]를 누르면 이곳에 모입니다.');
+  const m = $('#bmore');
+  if (m) m.innerHTML = S.bm.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="bm">이전 북마크 더 보기</button>' : '';
 }
 async function loadMoreList(kind, btn) {
-  const st = kind === 'prof' ? S.prof : S.notif;
+  const st = kind === 'prof' ? S.prof : kind === 'bm' ? S.bm : S.notif;
   if (!st || st.loading) return;
   st.loading = true;
   btn.disabled = true;
@@ -1897,12 +2021,14 @@ async function loadMoreList(kind, btn) {
   try {
     const r = kind === 'prof'
       ? await call('apiUserPosts', S.token, st.uid, st.cursor, st.au)
-      : await call('apiNotifications', S.token, st.cursor);
+      : kind === 'bm' ? await call('apiBookmarks', S.token, st.cursor)
+        : await call('apiNotifications', S.token, st.cursor);
     ingest(r.posts);
-    r.posts.forEach(p => addSorted(st.ids, p.id));
+    if (kind === 'bm') r.posts.forEach(p => { if (st.ids.indexOf(p.id) < 0) st.ids.push(p.id); });
+    else r.posts.forEach(p => addSorted(st.ids, p.id));
     st.hasMore = r.hasMore;
     st.cursor = r.cursor;
-    if (kind === 'prof') renderProfList(); else renderNotifList();
+    if (kind === 'prof') renderProfList(); else if (kind === 'bm') renderBmList(); else renderNotifList();
   } catch (e) {
     handleErr(e);
   } finally {
@@ -2586,6 +2712,7 @@ function readImage(file, maxDim) {
 
 function renderMore(el) {
   el.innerHTML = `<div class="menu-list">
+    <button type="button" data-nav="bookmarks"><svg><use href="#i-bookmark"/></svg>북마크</button>
     <button type="button" data-nav="aus"><svg><use href="#i-globe"/></svg>구분</button>
     <button type="button" data-nav="archive"><svg><use href="#i-books"/></svg>보관함</button>
     <button type="button" data-nav="backup"><svg><use href="#i-box"/></svg>백업</button>
@@ -5251,6 +5378,9 @@ function patchView(fresh, upd, incoming) {
     if (!feed) return;
     const y0 = window.scrollY;
     const h0 = document.documentElement.scrollHeight;
+    // 보고 있던 글(화면 맨 위에 걸친 글)의 자리를 기억해 두었다가, 타래 묶음이 자리를 바꿔도 그 글이 그대로 보이게 합니다
+    const anchor = y0 > 120 ? $$(':scope > .post', feed).find(el => el.getBoundingClientRect().bottom > 0) : null;
+    const anchorTop = anchor ? anchor.getBoundingClientRect().top : 0;
     const L = homeList();
     if (!L.loaded) return;
     const inList = new Set(L.ids);
@@ -5265,7 +5395,9 @@ function patchView(fresh, upd, incoming) {
     linkLines(feed);
     if (!feed.querySelector('.post')) feed.innerHTML = emptyHTML('아직 작성된 글이 없습니다.', '글 작성 시 상대의 화면에도 바로 나타납니다.');
     if (y0 > 120) {
-      window.scrollTo(0, y0 + (document.documentElement.scrollHeight - h0));
+      const kept = anchor ? feed.querySelector(`:scope > .post[data-id="${anchor.dataset.id}"]`) : null;
+      if (kept) window.scrollTo(0, window.scrollY + (kept.getBoundingClientRect().top - anchorTop));
+      else window.scrollTo(0, y0 + (document.documentElement.scrollHeight - h0));
       if (incoming.length) { S.newCount += incoming.length; showNewPill(); }
     }
     return;
@@ -5305,11 +5437,14 @@ function patchView(fresh, upd, incoming) {
   if (v.name === 'notifs' && S.notif) {
     let changed = false;
     all.forEach(p => {
-      const forMe = !p.deleted && p.userId !== S.me.id && p.mentions.indexOf(S.me.id) >= 0;
+      const forMe = !p.deleted && p.userId !== S.me.id && p.mentions.indexOf(S.me.id) >= 0 && !isNotifHidden(p.id);
       if (forMe && freshIds.has(p.id)) changed = addSorted(S.notif.ids, p.id) || changed;
       else if (S.notif.ids.indexOf(p.id) >= 0) { if (!forMe) removeId(S.notif.ids, p.id); changed = true; }
     });
     if (changed) { renderNotifList(); markNotifsRead(S.notif.ids[0] || 0); }
+  }
+  if (v.name === 'bookmarks' && S.bm) {
+    if (all.some(p => S.bm.ids.indexOf(p.id) >= 0)) renderBmList();
   }
 }
 
@@ -5365,6 +5500,7 @@ function loadBootstrap(r, merge) {
   S.notifRead = saved == null ? S.lastId : Number(saved);
   if (saved == null) store.set(K.notifRead(S.me.id), S.notifRead);
   S.unread = r.posts.filter(p => p.userId !== S.me.id && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead).length;
+  S.bookmarks = new Set(r.bookmarks || []);
 }
 
 async function boot(isNew, refresh) {
@@ -5502,7 +5638,7 @@ function logoutLocal() {
   S.me = null;
   S.view = null;
   S.stack = [];
-  S.thread = S.prof = S.notif = null;
+  S.thread = S.prof = S.notif = S.bm = null;
   if (STATIC) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* noop */ } }
   closeModal();
   showAuth();
@@ -5639,6 +5775,9 @@ function onAct(act, el) {
     case 'push-off': return disablePush(el);
     case 'install-now': return installNow();
     case 'share': return openShare(id);
+    case 'bookmark': return toggleBookmark(id);
+    case 'notif-hide': return hideNotif(id);
+    case 'notif-clear': return clearNotifs();
     case 'cw-toggle': return toggleCw(el);
     case 'media': return openMedia(el);
     case 'chat-jump': return chatJump(id);

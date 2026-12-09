@@ -114,13 +114,13 @@ const srv = http.createServer((req, res) => { const b = FILES[req.url.split('?')
   check('매크로 결과가 굵게', /판정\(1d100\) → <strong>\d+<\/strong>/.test(botHtml) && /능력치\(3d6\) → [1-6] \+ [1-6] \+ [1-6] = <strong>\d+<\/strong>/.test(botHtml), botHtml);
   check('문구 속 태그는 글자로만(이미지·스크립트 안 됨)', /날씨 → &lt;img/.test(botHtml) && !(await A.evaluate(() => window.__pwned)) && !(await A.$('#thread-list .post-text img')), botHtml);
   await A.screenshot({ path: SHOTS + '/plugins-3-bot.png' });
-  await A.goto(BASE + '#/settings'); await A.waitForSelector('#bot-help');
+  await A.click('.rail [data-nav="settings"]'); await A.click('.set-list [data-set="bot"]'); await A.waitForSelector('#bot-help');
   await A.waitForFunction(() => /판정/.test(document.querySelector('#bot-help').textContent), null, { timeout: 6000 }).catch(() => {});
   const help = await A.textContent('#bot-help');
   check('자동봇 설명에 플러그인 명령 이름', /TRPG 주사위 모음: \[판정\] \[능력치\] \[날씨\]/.test(help), help);
 
   // 9) 지우기
-  await A.goto(BASE + '#/plugins'); await A.waitForSelector('[data-pl="lychee-themes"]');
+  await A.click('.rail [data-nav="settings"]'); await A.click('.set-list [data-set="plugins"]'); await A.waitForSelector('[data-pl="lychee-themes"]');
   await A.click('[data-pl="lychee-themes"] [data-pl-del]');
   await A.waitForSelector('#modal:not([hidden])');
   check('지우기 확인 문구', /테마 색은 그대로/.test(await A.textContent('#modal .modal-card')));

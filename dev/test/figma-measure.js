@@ -62,7 +62,7 @@ const DUMP = ({ root, maxLines }) => {
   await shot('d-home', D, 'light', tA, '', '#feed .post', { dump: 'body' });
   await shot('d-thread', D, 'light', tA, '#/post/' + p.id, '#thread-list .post', { dump: '.main' });
   await shot('d-notifs', D, 'light', tB, '#/notifs', '.main .post, .main .empty, #notif-list', { dump: '.main' });
-  await shot('d-settings', D, 'light', tA, '#/settings', '#notify-form', { full: true, dump: '.main' });
+  await shot('d-settings', D, 'light', tA, '#/settings/notify', '#notify-form', { full: true, dump: '.main' });
   await shot('d-reply', D, 'light', tA, '', '#feed .post', { act: pg => pg.click('#feed .post [data-act="reply"]'), dump: '#modal' });
   await shot('d-home-dark', D, 'dark', tA, '', '#feed .post');
   await shot('m-home', M, 'light', tA, '', '#feed .post', { dump: 'body' });

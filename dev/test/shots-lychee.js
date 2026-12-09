@@ -29,7 +29,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await m.addInitScript(t => localStorage.setItem('rp.token', t), tA);
   const M = await m.newPage(); await M.goto(BASE); await M.waitForSelector('#feed .post'); await M.waitForTimeout(800);
   await M.screenshot({ path: 'shots/lychee-mobile.png' });
-  await M.goto(BASE + '#/settings'); await M.waitForSelector('#notify-form'); await M.waitForTimeout(800);
+  await M.goto(BASE + '#/settings/notify'); await M.waitForSelector('#notify-form'); await M.waitForTimeout(800);
   await (await M.$('#notify-form')).screenshot({ path: 'shots/lychee-notify.png' });
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });

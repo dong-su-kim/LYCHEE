@@ -177,6 +177,7 @@ const files = names => names.map(n => IMG + n);
 
   // ── 설정: 저장 위치 ──
   await pa.click('[data-nav="settings"]');
+  await pa.click('.set-list [data-set="site"]');
   await pa.waitForSelector('#media-form', { timeout: 5000 }).catch(() => {});
   const st = await pa.$eval('#media-form', f => ({ drive: f.querySelector('[value=drive]').checked, r2dis: f.querySelector('[value=r2]').disabled, state: f.querySelector('#media-state').textContent }));
   check('설정: 기본은 드라이브, 도우미가 없어 실제로는 R2 사용 안내', st.drive && !st.r2dis && /R2를 사용/.test(st.state), st);

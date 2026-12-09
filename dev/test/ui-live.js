@@ -172,7 +172,7 @@ async function settle(p) {
   check('로그인 성공, 비밀번호는 보내지 않음', !a.log.bodies.some(x => /secret12|wrong-pass/.test(x)));
 
   // ── 비밀번호 바꾸기 ──
-  await A.goto(BASE + '#/settings'); await A.waitForSelector('#pw-form, form[data-pw], form .pw1, [name=pw1]', { timeout: 8000 });
+  await A.goto(BASE + '#/settings/account'); await A.waitForSelector('#pw-form, form[data-pw], form .pw1, [name=pw1]', { timeout: 8000 });
   const pf = await A.$('[name=pw1]');
   const form = await pf.evaluateHandle(el => el.form);
   await (await form.$('[name=old]')).fill('secret12');

@@ -98,6 +98,7 @@ const run = (fn, args) => fetch(BASE + 'run/' + fn, { method: 'POST', body: JSON
   // ── 3. 사이트 주소 저장(정적 모드) ──
   if (STATIC) {
     await X.click('.rail [data-nav="settings"]');
+    await X.click('.set-list [data-set="site"]');
     await X.waitForSelector('#site-form');
     check('저장된 주소가 없으면 빈 칸 + 안내', (await X.inputValue('#site-form [name=url]')) === '' && (await X.textContent('#site-form + .form-err + .hint-line')).includes('현재 열린 주소'));
     await X.fill('#site-form [name=url]', 'http://rp.example.com');

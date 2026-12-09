@@ -29,8 +29,13 @@ def note(actor, sid, when, vis, content, reply=None, mentions=(), summary=None, 
     return {'id': uri + '/activity', 'type': 'Create', 'actor': actor, 'published': when, 'to': to, 'cc': cc, 'object': obj}
 
 def outbox(items): return {'@context': 'https://www.w3.org/ns/activitystreams', 'id': 'outbox.json', 'type': 'OrderedCollection', 'totalItems': len(items), 'orderedItems': items}
-def actor(uri, name, display, bio): return {'id': uri, 'type': 'Person', 'preferredUsername': name, 'name': display, 'summary': bio,
-                                           'followers': uri + '/followers', 'icon': {'type': 'Image', 'url': 'avatar.png'}, 'image': {'type': 'Image', 'url': 'header.png'}}
+def actor(uri, name, display, bio, fields=()): return {'id': uri, 'type': 'Person', 'preferredUsername': name, 'name': display, 'summary': bio,
+                                           'followers': uri + '/followers', 'icon': {'type': 'Image', 'url': 'avatar.png'}, 'image': {'type': 'Image', 'url': 'header.png'},
+                                           'attachment': [{'type': 'PropertyValue', 'name': k, 'value': v} for k, v in fields]}
+# 마스토돈 프로필 메타데이터(4개 → 리치는 앞의 3개만)
+LOTHAR_FIELDS = [('소속', '<span>제국 북부 기사단</span>'), ('나이', '32'),
+                 ('테마곡', '<a href="https://example.com/song" rel="me nofollow noopener" target="_blank"><span class="invisible">https://</span><span class="">example.com/song</span></a>'),
+                 ('네 번째', '넘침')]
 
 Ls = lambda n: '%s/statuses/%s' % (L, n); Es = lambda n: '%s/statuses/%s' % (E, n)
 lothar = outbox([
@@ -57,7 +62,7 @@ with tarfile.open(os.path.join(OUT, 'lothar-archive.tar.gz'), 'w:gz', format=tar
     add(tf, 'outbox.json', json.dumps(lothar, ensure_ascii=False).encode())
     add(tf, 'likes.json', b'{"orderedItems":[]}')
     add(tf, 'media_attachments/files/000/000/001/original/' + 'x' * 120 + '.bin', os.urandom(5 * 1024 * 1024))
-    add(tf, 'actor.json', json.dumps(actor(L, 'lothar', '로타르 폰 데어 라우에', '<p>제국 북부의 기사.<br>말수가 적다.</p>'), ensure_ascii=False).encode())
+    add(tf, 'actor.json', json.dumps(actor(L, 'lothar', '로타르 폰 데어 라우에', '<p>제국 북부의 기사.<br>말수가 적다.</p>', LOTHAR_FIELDS), ensure_ascii=False).encode())
     add(tf, 'avatar.png', png((132, 86, 194)))
     add(tf, 'header.png', png((60, 40, 90)))
 with zipfile.ZipFile(os.path.join(OUT, 'elena-archive.zip'), 'w', zipfile.ZIP_DEFLATED) as zf:

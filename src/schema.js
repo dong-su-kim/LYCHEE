@@ -5,6 +5,7 @@ import SCHEMA from '../migrations/0001_init.sql';
 // 예전 판의 표에 나중에 더한 칸. 이미 있으면(duplicate column) 건너뜁니다
 const UPGRADES = [
   "ALTER TABLE posts ADD COLUMN media TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE users ADD COLUMN fields TEXT NOT NULL DEFAULT ''",
 ];
 
 let DONE = false;

@@ -1840,6 +1840,13 @@ function updateThreadTarget() {
 }
 
 // ───────────── 프로필 ─────────────
+const FIELDS_MAX = 3;
+/** 자기소개 아래 프로필 항목(라벨·내용) */
+function fieldsHTML(fields) {
+  const list = (Array.isArray(fields) ? fields : []).filter(f => f && f.name && f.value).slice(0, FIELDS_MAX);
+  if (!list.length) return '';
+  return `<dl class="p-fields">${list.map(f => `<div><dt>${esc(f.name)}</dt><dd>${renderText(f.value)}</dd></div>`).join('')}</dl>`;
+}
 function joined(ts) { const d = new Date(ts); return `${d.getFullYear()}년 ${d.getMonth() + 1}월에 가입`; }
 function renderProfile(el, params) {
   const au = params.au != null && (params.au === 0 || S.aus.has(params.au)) ? params.au : null;
@@ -1863,6 +1870,7 @@ function renderProfile(el, params) {
         <h3 class="p-name">${esc(u.displayName)}</h3>
         <div class="p-handle">@${esc(u.handle)}${au ? ` <span class="au-tag">${esc(auName(au))}</span>` : ''}</div>
         ${!au && base.bio ? `<p class="p-bio">${renderText(base.bio)}</p>` : ''}
+        ${!au ? fieldsHTML(base.fields) : ''}
         <div class="p-meta">${!au && u.createdAt ? joined(u.createdAt) : ''}</div>
         ${chips}
       </div>
@@ -2057,6 +2065,17 @@ function renderSettings(el, params) {
         <input name="displayName" maxlength="30" value="${esc(u.displayName)}" required></label>
       <label>아이디 <small>변경할 수 없습니다</small><input value="@${esc(u.handle)}" disabled></label>
       <label>소개 <small>300자까지</small><textarea class="field" name="bio" rows="4" maxlength="300">${esc(u.bio)}</textarea></label>
+      <fieldset class="fs"><legend>프로필 항목 <small>라벨과 내용, ${FIELDS_MAX}개까지</small></legend>
+        <div class="pf-fields">
+          ${Array.from({ length: FIELDS_MAX }, (_, i) => {
+            const f = (u.fields || [])[i] || {};
+            return `<div class="pf-field">
+              <input name="fieldName${i}" maxlength="20" placeholder="라벨" aria-label="${i + 1}번째 항목의 라벨" value="${esc(f.name || '')}">
+              <input name="fieldValue${i}" maxlength="100" placeholder="내용" aria-label="${i + 1}번째 항목의 내용" value="${esc(f.value || '')}">
+            </div>`;
+          }).join('')}
+        </div>
+      </fieldset>
       <fieldset class="fs"><legend>캐릭터 색 <small>이름과 타래 선에 사용됩니다</small></legend>
         <div class="swatches">
           ${colors.map(c => `<button type="button" class="swatch" style="--sw:${c}" data-color="${c}" aria-label="${c}" aria-pressed="${c === u.color}"></button>`).join('')}
@@ -2645,6 +2664,7 @@ function bindProfileForm(form, onboarding) {
       const me = await call('apiUpdateProfile', S.token, {
         displayName: form.elements.displayName.value,
         bio: form.elements.bio.value,
+        fields: Array.from({ length: FIELDS_MAX }, (_, i) => ({ name: form.elements['fieldName' + i].value, value: form.elements['fieldValue' + i].value })),
         avatarUrl: form.elements.avatarUrl.value,
         headerUrl: form.elements.headerUrl.value,
         color: form.dataset.color,
@@ -3728,6 +3748,14 @@ function parseOutbox(outbox, actor) {
     name: String(actor.name || actor.preferredUsername || ''),
     handle: String(actor.preferredUsername || ''),
     bio: htmlToText(typeof actor.summary === 'string' ? actor.summary : ''),
+    // 프로필 메타데이터(라벨·내용)는 앞에서 3개까지
+    fields: (Array.isArray(actor.attachment) ? actor.attachment : [])
+      .filter(a => a && a.type === 'PropertyValue' && typeof a.name === 'string')
+      .map(a => ({
+        name: htmlToText(a.name).replace(/\s+/g, ' ').trim().slice(0, 20),
+        value: htmlToText(typeof a.value === 'string' ? a.value : '').replace(/\s+/g, ' ').trim().slice(0, 100),
+      }))
+      .filter(f => f.name && f.value).slice(0, FIELDS_MAX),
   } : null;
   return {
     actorUri, posts, boosts, prof, host: hostOf(actorUri),
@@ -3858,7 +3886,7 @@ function renderImportOptions() {
       ${S.aus.size ? `<label>가져온 타래의 구분 <small>나중에 타래별로 변경할 수도 있습니다. 상대 기록과 이어진 타래는 첫 글의 구분을 따릅니다</small>
         <select name="au">${auOptions(0)}</select></label>` : ''}
       <label class="check"><input type="checkbox" name="strip" checked><span>답글 맨 앞에 자동으로 붙은 @멘션 삭제</span></label>
-      ${m.prof ? '<label class="check"><input type="checkbox" name="profile"><span>마스토돈 프로필(이름, 소개, 이미지)로 내 프로필 변경</span></label>' : ''}
+      ${m.prof ? '<label class="check"><input type="checkbox" name="profile"><span>마스토돈 프로필(이름, 소개, 프로필 항목, 이미지)로 내 프로필 변경</span></label>' : ''}
       ${importImagesHTML(m)}
       <div id="imp-preview"></div>
       <div class="row"><button type="button" class="btn btn-primary" data-act="run-import" id="imp-go">가져오기</button></div>
@@ -3909,6 +3937,8 @@ async function importProfile(m) {
   const me = await call('apiUpdateProfile', S.token, {
     displayName: (m.prof.name || S.me.displayName).replace(/\s+/g, ' ').trim().slice(0, 30) || S.me.displayName,
     bio: (m.prof.bio || '').slice(0, 300),
+    // 마스토돈에 프로필 항목이 없으면 보내지 않아 지금 것을 그대로 둡니다
+    fields: m.prof.fields && m.prof.fields.length ? m.prof.fields : undefined,
     avatarUrl, headerUrl, color: S.me.color,
   });
   S.me = me;
@@ -5507,7 +5537,9 @@ async function boot(isNew, refresh) {
   const r = await call('apiBootstrap', S.token, STATIC ? { siteUrl: SITE.siteUrl || '', origin: location.origin + '/' } : null);
   if (refresh && S.me && S.me.id === r.me.id && !$('#shell').hidden) {
     // 저장해 둔 화면을 보여 주던 중: 화면을 새로 열지 않고 내용만 최신으로(스크롤·쓰던 글 그대로)
+    const sigBefore = S.usersSig + '\n' + S.ausSig;
     loadBootstrap(r, true);
+    const peopleChanged = S.usersSig + '\n' + S.ausSig !== sigBefore;
     receiveTheme(r.theme, r.themeV);
     setRefreshing(false);
     updateBadges();
@@ -5519,6 +5551,8 @@ async function boot(isNew, refresh) {
       if (!homeList().loaded) loadHomeFilter(); else renderHomeFeed();
       window.scrollTo(0, y);
     } else if (v && v.name === 'thread') { renderThreadList(); updateThreadTarget(); }
+    // 프로필 화면 등: 저장해 둔 뒤 이름·소개·프로필 항목·구분이 바뀌었으면 다시 그립니다
+    else if (peopleChanged) repaintUsers();
     schedulePoll(300);
     liveStart();
     if (STATIC) setTimeout(syncPush, 2500);

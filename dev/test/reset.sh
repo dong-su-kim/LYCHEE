@@ -1,7 +1,7 @@
 #!/bin/bash
 # 로컬 서버를 빈 DB로 다시 띄웁니다. 사용: ./reset.sh [포트]
 #   R2=1 ./reset.sh  → 사진 저장소(R2 버킷 MEDIA)를 연결한 설정으로 띄움(wrangler.toml의 주석을 푼 사본)
-#   OLDDB=1          → 이미지 칸·알림 삭제·북마크 표가 생기기 전의 옛 표로 시작(업데이트 받은 사이트 흉내)
+#   OLDDB=1          → 이미지 칸·알림 삭제·북마크 표·프로필 항목 칸이 생기기 전의 옛 표로 시작(업데이트 받은 사이트 흉내)
 PORT=${1:-8787}
 cd /home/claude/rp-cf/worker
 pkill -f "wrangler dev" 2>/dev/null; sleep 1
@@ -21,7 +21,9 @@ s=s.replace("source_enc TEXT,                         -- 가져온 글: 원래 �
 s=re.sub(r"-- (사진|이미지)를 R2에 둘 때[\s\S]*?CREATE INDEX IF NOT EXISTS media_files_post ON media_files \(post_id, created_at\);\n\n","",s)
 # 알림 삭제·북마크 표도 없던 때
 s=re.sub(r"-- 알림창에서 삭제한 알림[\s\S]*?CREATE INDEX IF NOT EXISTS bookmarks_time ON bookmarks \(user_id, created_at\);\n","",s)
-assert 'media' not in s and 'bookmarks' not in s and 'notif_hidden' not in s
+# 프로필 항목 칸도 없던 때
+s=s.replace("  fields TEXT NOT NULL DEFAULT '',         -- 프로필 항목(라벨·내용, 3개까지) 암호문 JSON\n","")
+assert 'media' not in s and 'bookmarks' not in s and 'notif_hidden' not in s and 'fields TEXT' not in s
 open('/tmp/olddb-mig/0001_init.sql','w',encoding='utf-8').write(s)
 PY
   sed -e 's#^migrations_dir = "migrations"#migrations_dir = "/tmp/olddb-mig"#' $CONF > .wrangler-old.toml

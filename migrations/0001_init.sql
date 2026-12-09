@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   handle_lc TEXT NOT NULL UNIQUE,
   display_name TEXT NOT NULL DEFAULT '',   -- 암호문
   bio TEXT NOT NULL DEFAULT '',            -- 암호문
+  fields TEXT NOT NULL DEFAULT '',         -- 프로필 항목(라벨·내용, 3개까지) 암호문 JSON
   avatar_url TEXT NOT NULL DEFAULT '',     -- 암호문
   header_url TEXT NOT NULL DEFAULT '',     -- 암호문
   color TEXT NOT NULL DEFAULT '',

@@ -76,7 +76,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await A.click('#modal [data-act="bot-settings"]');
   await A.waitForSelector('#bot-form');
   await A.waitForTimeout(700);
-  check('[봇 설정]을 누르면 설정의 자동봇 칸으로', await A.evaluate(() => { const r = document.querySelector('#bot-sec').getBoundingClientRect(); return r.top >= -5 && r.top < 200; }));
+  check('[봇 설정]을 누르면 설정의 자동봇 화면으로', (await A.textContent('#view-title')).trim() === '자동봇' && A.url().endsWith('#/settings/bot'), A.url());;
 
   // 4) 설정: 아이디·이름 바꾸고 문구 목록 만들기
   await A.fill('#bot-form [name=handle]', 'dice');
@@ -91,8 +91,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await A.click('#bot-form [type=submit]');
   await A.waitForFunction(() => /@dice/.test((document.querySelector('.toast') || {}).textContent || ''), null, { timeout: 5000 });
   check('저장하면 안내 문구도 새 아이디로', /@dice \[2d6\]/.test(await A.textContent('#bot-help')));
-  await (await A.$('#bot-sec')).scrollIntoViewIfNeeded();
-  await A.evaluate(() => document.querySelector('#bot-sec').scrollIntoView({ block: 'start' }));
+  await A.evaluate(() => window.scrollTo(0, 0));
   await A.waitForTimeout(200);
   await A.screenshot({ path: SHOTS + '/bot-5-settings-saved.png' });
   // 잘못된 값은 폼에 이유

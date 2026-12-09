@@ -25,7 +25,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   const P = await ctx.newPage();
   P.on('pageerror', e => errors.push(String(e)));
   P.on('console', msg => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) errors.push(msg.text()); });
-  await P.goto(BASE + '#/settings');
+  await P.goto(BASE + '#/settings/profile');
   await P.waitForSelector('#profile-form');
 
   // 1) 설정: 3줄, 비어 있음
@@ -81,7 +81,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await open(Q, '#/user/' + meA.id);
   await Q.waitForFunction(() => { const d = document.querySelectorAll('.p-fields > div'); return d.length === 1 && d[0].querySelector('dt').textContent === '나이'; }, null, { timeout: 10000 });
   check('상대가 바꾼 항목이 반영됨', true);
-  await open(Q, '#/settings');
+  await open(Q, '#/settings/profile');
   await Q.waitForSelector('#profile-form');
   await Q.screenshot({ path: SHOTS + '/settings-mobile.png', fullPage: false });
   const fit = await Q.$$eval('.pf-field input', els => els.every(el => el.getBoundingClientRect().right <= window.innerWidth));

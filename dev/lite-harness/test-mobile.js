@@ -89,6 +89,7 @@ async function signup(page, handle, pw) {
   // ── 2. 알림 설정 ──
   await B.click('.tabbar [data-nav="more"]');
   await B.click('.menu-list [data-nav="settings"]');
+  await B.click('.set-list [data-set="notify"]');
   await B.waitForSelector('#notify-form');
   await B.waitForFunction(() => document.querySelector('#mail-quota').textContent.includes('남은'));
   await B.fill('#notify-form [name=email]', 'not-an-email');

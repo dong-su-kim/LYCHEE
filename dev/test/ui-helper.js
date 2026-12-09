@@ -63,6 +63,7 @@ const helper = http.createServer((req, res) => {
 
   // ── 구글 도우미 연결 ──
   await A.click('.rail [data-nav="settings"]');
+  await A.click('.set-list [data-set="site"]');
   await A.waitForSelector('#helper-form');
   await A.waitForFunction(() => /아직 연결되지 않았습니다/.test(document.querySelector('#helper-state').textContent));
   await A.fill('#helper-form [name=url]', 'http://127.0.0.1:9911/exec');
@@ -78,6 +79,9 @@ const helper = http.createServer((req, res) => {
 
   // ── 프로필 사진 올리기(브라우저 → 도우미) ──
   const before = Object.keys(HX.__MOCK.files).length;
+  await A.click('.topbar .back');
+  await A.click('.set-list [data-set="profile"]');
+  await A.waitForSelector('#profile-form');
   const fileInput = await A.$('#profile-form input[type=file]');
   await fileInput.setInputFiles('/home/claude/rp-sns/harness/fixtures/logo.png');
   await A.waitForFunction(() => /^https:\/\/lh3\.googleusercontent\.com\/d\//.test(document.querySelector('#profile-form [name=avatarUrl]').value), null, { timeout: 15000 });

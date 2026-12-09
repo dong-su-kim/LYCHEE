@@ -104,6 +104,14 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   check('휴대폰: 더보기 → 설정 → 분류 목록', (await M.$$('.set-list [data-set]')).length === 8);
   check('휴대폰: 가로로 넘치지 않음', !(await M.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
   await M.screenshot({ path: SHOTS + '/list-mobile.png' });
+  // 구글 도우미가 연결되어 긴 주소가 보여도 칸이 화면 밖으로 늘어나지 않음
+  await M.click('.set-list [data-set="site"]');
+  await M.waitForSelector('#helper-form');
+  await M.evaluate(() => { document.querySelector('#helper-state').textContent = '연결됨: https://script.google.com/macros/s/AKfycbz' + 'Q7xR2pL9mN4vK8tW3yH6jF1sD5gA0bC'.repeat(2) + '/exec'; });
+  const wide = await M.evaluate(() => [...document.querySelectorAll('#view *')].filter(el => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1).map(el => el.tagName + (el.id ? '#' + el.id : '')));
+  check('휴대폰: 긴 도우미 주소가 있어도 칸이 화면 안에', wide.length === 0, wide);
+  await M.click('.topbar .back');
+  await M.waitForSelector('.set-list');
   await M.click('.set-list [data-set="notify"]');
   await M.waitForSelector('#notify-form');
   check('휴대폰: 알림 분류', (await M.textContent('#view-title')).trim() === '알림');

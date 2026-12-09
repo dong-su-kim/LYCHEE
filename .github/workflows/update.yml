@@ -1,0 +1,37 @@
+# 업데이트 받기: 원본 저장소의 새 버전을 이 저장소로 가져옵니다.
+# 쓰는 법: 이 저장소 → Actions → '업데이트 받기' → Run workflow
+# 가져오면 Cloudflare가 자동으로 다시 배포합니다(1~3분).
+# 내 설정(wrangler.toml)은 변경하지 않습니다. 원본 주소는 UPSTREAM 파일에 기록되어 있습니다.
+name: 업데이트 받기
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 원본에서 새 버전 가져오기
+        run: |
+          set -e
+          src="$(head -n1 UPSTREAM | tr -d '[:space:]')"
+          case "$src" in
+            https://github.com/*|https://gitlab.com/*) ;;
+            *) echo "UPSTREAM 파일에 원본 저장소 주소(https://github.com/…)가 없습니다."; exit 1 ;;
+          esac
+          git config user.name "lychee-update"
+          git config user.email "lychee-update@users.noreply.github.com"
+          git remote add upstream "$src"
+          git fetch --depth=1 upstream main
+          git checkout upstream/main -- . ':(exclude)wrangler.toml' ':(exclude).github' ':(exclude)UPSTREAM'
+          git add -A
+          if git diff --cached --quiet; then
+            echo "이미 최신 버전입니다."
+            exit 0
+          fi
+          git commit -m "새 버전으로 업데이트"
+          git push origin HEAD
+          echo "업데이트했습니다. Cloudflare가 곧 다시 배포합니다."

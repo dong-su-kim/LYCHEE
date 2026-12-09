@@ -1,0 +1,32 @@
+#!/bin/bash
+# 로컬 서버를 빈 DB로 다시 띄웁니다. 사용: ./reset.sh [포트]
+#   R2=1 ./reset.sh  → 사진 저장소(R2 버킷 MEDIA)를 연결한 설정으로 띄움(wrangler.toml의 주석을 푼 사본)
+#   OLDDB=1          → 사진 칸이 생기기 전의 옛 표로 시작(업데이트 받은 사이트 흉내)
+PORT=${1:-8787}
+cd /home/claude/rp-cf/worker
+pkill -f "wrangler dev" 2>/dev/null; sleep 1
+rm -rf .wrangler/state
+CONF=wrangler.toml
+if [ "$R2" = "1" ]; then
+  sed -e 's/^# \[\[r2_buckets\]\]/[[r2_buckets]]/' -e 's/^# binding = "MEDIA"/binding = "MEDIA"/' -e 's/^# bucket_name = "lychee-media"/bucket_name = "lychee-media"/' wrangler.toml > .wrangler-r2.toml
+  CONF=.wrangler-r2.toml
+fi
+if [ "$OLDDB" = "1" ]; then
+  # 옛 표: media 칸과 media_files 표가 없는 0001
+  mkdir -p /tmp/olddb-mig && python3 - <<'PY'
+import re
+s=open('migrations/0001_init.sql',encoding='utf-8').read()
+s=s.replace("source_enc TEXT,                         -- 가져온 글: 원래 주소(암호문)\n  media TEXT NOT NULL DEFAULT ''           -- 붙인 사진 목록(암호문 JSON). 사진 파일 자체는 암호화하지 않음\n);","source_enc TEXT\n);")
+s=re.sub(r"-- 사진을 R2에 둘 때[\s\S]*?CREATE INDEX IF NOT EXISTS media_files_post ON media_files \(post_id, created_at\);\n\n","",s)
+assert 'media' not in s
+open('/tmp/olddb-mig/0001_init.sql','w',encoding='utf-8').write(s)
+PY
+  sed -e 's#^migrations_dir = "migrations"#migrations_dir = "/tmp/olddb-mig"#' $CONF > .wrangler-old.toml
+  npx wrangler d1 migrations apply DB --local -c .wrangler-old.toml >/dev/null 2>&1
+  rm -f .wrangler-old.toml
+else
+  npx wrangler d1 migrations apply DB --local -c $CONF >/dev/null 2>&1
+fi
+(npx wrangler dev -c $CONF --port $PORT --local --ip 127.0.0.1 --test-scheduled > /tmp/wrangler.log 2>&1 &)
+for i in $(seq 1 60); do sleep 1; curl -s http://127.0.0.1:$PORT/ >/dev/null && exit 0; done
+echo "wrangler dev가 뜨지 않았습니다"; exit 1

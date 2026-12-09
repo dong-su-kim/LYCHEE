@@ -1,6 +1,7 @@
 // 무거운 일: 마스토돈 가져오기·타래 다시 잇기·보관함 목록·내보내기·통째 백업.
 // 이 함수들은 Worker(한 번에 계산 10ms)가 아니라 작업용 Durable Object 'Job'(한 번에 30초) 안에서 돕니다.
 // 한 번에 하나씩만 돌아서 시트 버전의 '잠금'과 같은 역할도 합니다.
+import { isMissingTable } from './schema.js';
 import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_IMPORT_MAX, cleanText, cleanLine, mentionStr } from './util.js';
 import { q, all, first, batch, BUMP_REV, REV_NOW, getMeta, setMetaStmt, takeRate } from './db.js';
 import { enc, idx } from './crypto.js';
@@ -348,7 +349,7 @@ export async function apiExportPage(c, token, cursor) {
 }
 
 // ───── 통째 백업(암호문 그대로) → 구글 드라이브 ─────
-const BACKUP_TABLES = ['counters', 'meta', 'users', 'posts', 'mentions', 'aus', 'settings', 'media_files'];
+const BACKUP_TABLES = ['counters', 'meta', 'users', 'posts', 'mentions', 'notif_hidden', 'bookmarks', 'aus', 'settings', 'media_files'];
 
 function stamp() {
   const d = new Date(Date.now() + 9 * 3600e3); // 한국 시각
@@ -365,7 +366,8 @@ export async function dbBackup(c, label) {
     const rows = [];
     // 한 번에 너무 많이 읽지 않도록 나눠 읽습니다
     for (let off = 0; ; off += 2000) {
-      const part = await all(env, `SELECT * FROM ${t} LIMIT 2000 OFFSET ?`, off);
+      // 새 판에서 생긴 표가 아직 없으면(첫 접속 전) 빈 표로 칩니다
+      const part = await all(env, `SELECT * FROM ${t} LIMIT 2000 OFFSET ?`, off).catch(e => { if (isMissingTable(e)) return []; throw e; });
       rows.push(...part);
       if (part.length < 2000) break;
     }

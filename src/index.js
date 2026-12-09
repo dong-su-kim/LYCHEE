@@ -38,6 +38,10 @@ const API = {
   apiThread: posts.apiThread,
   apiNotifications: posts.apiNotifications,
   apiUserPosts: posts.apiUserPosts,
+  apiHideNotification: posts.apiHideNotification,
+  apiClearNotifications: posts.apiClearNotifications,
+  apiBookmark: posts.apiBookmark,
+  apiBookmarks: posts.apiBookmarks,
   apiSaveTheme,
   apiGetBot,
   apiSaveBot,
@@ -76,8 +80,10 @@ const MAX_BODY = 8 * 1024 * 1024;
 /** 이 서버를 부를 수 있는 사이트인지. null이면 거절 */
 function corsHeaders(req, env) {
   const origin = req.headers.get('Origin');
-  const allowed = String(env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean);
+  // 주소 형식(http(s)://…)이 아닌 값은 무시합니다. 같은 주소에서 연 화면은 언제나 허용합니다
+  const allowed = String(env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim().replace(/\/+$/, '').toLowerCase()).filter(s => /^https?:\/\/[^\s/]+$/.test(s));
   if (!origin) return {};
+  if (origin.toLowerCase() === new URL(req.url).origin.toLowerCase()) return {};
   if (allowed.length && !allowed.includes(origin.toLowerCase())) return null;
   return { 'Access-Control-Allow-Origin': allowed.length ? origin : '*', Vary: 'Origin' };
 }

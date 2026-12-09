@@ -109,7 +109,7 @@ async function page(c, rows) {
 
 export async function apiBootstrap(c, token, client) {
   const env = c.env;
-  await auth(c, token, [
+  await auth(c, token, th => [
     q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v')"),
     q(env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url', 'media_store')"),
     liveAusStmt(env),
@@ -117,8 +117,9 @@ export async function apiBootstrap(c, token, client) {
     q(env, MAX_SITE_ID),
     q(env, BOT_META_SQL),
     q(env, PLUGINS_SQL),
+    q(env, 'SELECT b.post_id FROM sessions s JOIN bookmarks b ON b.user_id = s.user_id WHERE s.token_hash = ?', th),
   ]);
-  const [cnt, meta, aus, rows, last, botRows, plugRows] = c.extra;
+  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows] = c.extra;
   const C = counterMap(cnt);
   const M = metaMap(meta);
   const remember = rememberSiteStmt(c, client, M.site_url);
@@ -128,6 +129,7 @@ export async function apiBootstrap(c, token, client) {
     me, users, aus: ausOut, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
     posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
     now: Date.now(), cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: C.theme_v || 0,
+    bookmarks: bmRows.map(r => Number(r.post_id)),
   };
 }
 
@@ -155,9 +157,63 @@ export async function apiNotifications(c, token, beforeId) {
   const before = Math.min(Number(beforeId) || ARCHIVE_BASE, ARCHIVE_BASE);
   // 로그인 확인과 함께 읽으므로 내 번호는 토큰으로 찾습니다
   await auth(c, token, th => [q(c.env, `SELECT p.* FROM sessions s JOIN mentions m ON m.user_id = s.user_id JOIN posts p ON p.id = m.post_id
-    WHERE s.token_hash = ?1 AND m.post_id < ?2 AND p.deleted = 0 AND p.user_id != s.user_id ORDER BY m.post_id DESC LIMIT ?3`,
+    WHERE s.token_hash = ?1 AND m.post_id < ?2 AND p.deleted = 0 AND p.user_id != s.user_id
+      AND NOT EXISTS (SELECT 1 FROM notif_hidden h WHERE h.user_id = m.user_id AND h.post_id = m.post_id) ORDER BY m.post_id DESC LIMIT ?3`,
   th, before, pageSize(c) + 1)]);
   return page(c, c.extra[0]);
+}
+
+/** 알림창에서 알림 하나 삭제(글은 그대로) */
+export async function apiHideNotification(c, token, postId) {
+  postId = Number(postId) || 0;
+  const me = await auth(c, token);
+  await q(c.env, 'INSERT OR IGNORE INTO notif_hidden (user_id, post_id) VALUES (?, ?)', me.id, postId).run();
+  return { id: postId };
+}
+/** 지금까지 받은 알림 모두 삭제(글은 그대로) */
+export async function apiClearNotifications(c, token) {
+  const me = await auth(c, token);
+  await q(c.env, 'INSERT OR IGNORE INTO notif_hidden (user_id, post_id) SELECT user_id, post_id FROM mentions WHERE user_id = ?', me.id).run();
+  return { ok: true };
+}
+
+// ───── 북마크 ─────
+const BOOKMARK_MAX = 5000;
+/** on이면 북마크에 추가, 아니면 삭제 */
+export async function apiBookmark(c, token, postId, on) {
+  postId = Number(postId) || 0;
+  const me = await auth(c, token, th => [
+    q(c.env, 'SELECT id, deleted FROM posts WHERE id = ?', postId),
+    q(c.env, 'SELECT COUNT(*) AS n FROM sessions s JOIN bookmarks b ON b.user_id = s.user_id WHERE s.token_hash = ?', th),
+  ]);
+  if (!on) {
+    await q(c.env, 'DELETE FROM bookmarks WHERE user_id = ? AND post_id = ?', me.id, postId).run();
+    return { id: postId, on: false };
+  }
+  const r = c.extra[0][0];
+  if (!r || Number(r.deleted)) throw new Error('글을 찾을 수 없습니다.');
+  if (Number(c.extra[1][0].n) >= BOOKMARK_MAX) throw new Error('북마크는 ' + BOOKMARK_MAX.toLocaleString('ko-KR') + '개까지 가능합니다.');
+  await q(c.env, 'INSERT OR IGNORE INTO bookmarks (user_id, post_id, created_at) VALUES (?, ?, ?)', me.id, postId, Date.now()).run();
+  return { id: postId, on: true };
+}
+/** 북마크한 글: 최근에 북마크한 것부터. cursor는 북마크한 시각 */
+// 북마크 목록 다음 쪽 표시: '북마크한 시각:글 번호'(같은 때 북마크한 글이 쪽 경계에서 빠지지 않게)
+function bmCursor(before) {
+  const [t, id] = String(before || '').split(':').map(Number);
+  return t > 0 ? [t, id > 0 ? id : Number.MAX_SAFE_INTEGER] : [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
+}
+export async function apiBookmarks(c, token, before) {
+  const [bt, bid] = bmCursor(before);
+  await auth(c, token, th => [q(c.env, `SELECT p.*, b.created_at AS bm_at FROM sessions s JOIN bookmarks b ON b.user_id = s.user_id JOIN posts p ON p.id = b.post_id
+    WHERE s.token_hash = ? AND (b.created_at < ? OR (b.created_at = ? AND b.post_id < ?)) AND p.deleted = 0
+    ORDER BY b.created_at DESC, b.post_id DESC LIMIT ?`, th, bt, bt, bid, pageSize(c) + 1)]);
+  const rows = c.extra[0];
+  const size = pageSize(c);
+  const hasMore = rows.length > size;
+  const keep = rows.slice(0, size);
+  const posts = await decoratePosts(c, await rowsToPosts(c.env, keep));
+  const last = keep[keep.length - 1];
+  return { posts, hasMore, cursor: last ? Number(last.bm_at) + ':' + Number(last.id) : '' };
 }
 
 export async function apiThread(c, token, postId) {
@@ -274,11 +330,14 @@ export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, m
     if (lines.length) {
       const bid = await nextSeq(env, 'post_seq');
       const text = lines.join('\n').slice(0, c.conf.maxPost);
+      // 봇의 답글은 봇을 부른 사람과 그 글에서 멘션된 사람의 알림창에 들어갑니다(앱 알림·이메일은 보내지 않음)
+      const notify = [me.id].concat(mentions.filter(uid => uid !== me.id && uid > 0));
       const [encB, encBcw] = await Promise.all([enc(env, text, 'post:' + bid), enc(env, cw, 'post:' + bid + ':cw')]);
       stmts.push(q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, au, cw, rev, crev)
-        SELECT ?, ?, ?, ?, ?, ?, '', ?, ?, ${REV_NOW}, ${REV_NOW} WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)`,
-      bid, BOT_ID, encB, now + 1, id, rootId, au, encBcw, id));
-      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId, mentions: [], editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '' };
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV_NOW}, ${REV_NOW} WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)`,
+      bid, BOT_ID, encB, now + 1, id, rootId, mentionStr(notify), au, encBcw, id));
+      notify.forEach(uid => stmts.push(q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)', uid, bid, bid)));
+      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId, mentions: notify, editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '' };
     }
   }
   const res = await batch(env, stmts);
@@ -363,6 +422,8 @@ export async function apiDeletePost(c, token, postId) {
         rev = ${REV_NOW}
       WHERE id = ? AND user_id = ?`, postId, owner),
     q(env, 'DELETE FROM mentions WHERE post_id = ?', postId),
+    q(env, 'DELETE FROM notif_hidden WHERE post_id = ?', postId),
+    q(env, 'DELETE FROM bookmarks WHERE post_id = ?', postId),
   ]);
   if (hadMedia) await dropPostMedia(env, [postId]); // R2에 둔 사진은 파일까지 지웁니다(드라이브 사진은 드라이브에 남음)
   c.changed(Number(res[0][0].n));

@@ -111,16 +111,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check('A receives reply in realtime', true);
   await A.waitForFunction(() => !document.querySelector('.rail .badge').hidden);
   check('A notification badge = 1', (await A.textContent('.rail .badge')) === '1');
-  const mentionHtml = await A.$eval('#feed .post:first-child .post-text', el => el.innerHTML);
+  // 홈에서는 같은 타래 글이 오래된 순서로 묶이므로, 방금 온 답글은 번호가 가장 큰 글로 찾습니다
+  const newest = sel => `#feed .post[data-id="${sel}"]`;
+  const newestId = P => P.$$eval('#feed .post', els => Math.max(...els.map(el => +el.dataset.id)));
+  const replyOnA = await newestId(A);
+  const mentionHtml = await A.$eval(newest(replyOnA) + ' .post-text', el => el.innerHTML);
   check('mention rendered as link', mentionHtml.includes('class="mention"'), mentionHtml);
-  check('reply line shows parent author', (await A.textContent('#feed .post:first-child .reply-to')).includes('로타르'));
+  check('reply line shows parent author', (await A.textContent(newest(replyOnA) + ' .reply-to')).includes('로타르'));
 
   // ── 6. 타래 보기 + 이어 쓰기 실시간 ──
   await A.click(`#feed .post[data-id="${firstId}"] .post-text`);
   await A.waitForSelector('#thread-list .post'); await settle(A);
   check('thread shows root + reply', (await A.$$('#thread-list .post')).length === 2);
   check('strand line drawn between them', (await A.$$('#thread-list .post.ln-bottom')).length === 1);
-  const replyId = await B.$eval('#feed .post:first-child', el => el.dataset.id);
+  const replyId = await newestId(B);
   await B.click(`#feed .post[data-id="${replyId}"] .post-text`);
   await B.waitForSelector('#thread-list .post'); await settle(B);
   await A.fill('#thread-tail textarea', '로타르는 대답 대신 말고삐를 건넸다.');

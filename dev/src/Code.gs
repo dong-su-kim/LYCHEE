@@ -31,7 +31,7 @@ const CONFIG = {
 const DEFAULT_COLORS = ['#c8456b', '#2f78b7', '#2b9468', '#b9800f', '#8456c2', '#1a8790', '#b4479a', '#5d6b7c'];
 
 // ─────────────────────────────── 시트 구조 ───────────────────────────────
-const SH = { USERS: 'Users', POSTS: 'Posts', SESSIONS: 'Sessions', ARCHIVE: 'Archive', AUS: 'Aus' };
+const SH = { USERS: 'Users', POSTS: 'Posts', SESSIONS: 'Sessions', ARCHIVE: 'Archive', AUS: 'Aus', MARKS: 'Marks' };
 const COLS = {
   Users: ['id', 'handle', 'displayName', 'bio', 'avatarUrl', 'headerUrl', 'color', 'pwHash', 'salt', 'createdAt', 'updatedAt'],
   // au: 세계관 번호(비어 있으면 기본). 타래 안의 글은 모두 같은 값입니다
@@ -45,6 +45,8 @@ const COLS = {
     'sourceUri', 'sourceReplyUri', 'sourceMentions', 'visibility', 'sourceEnc', 'au', 'cw', 'pub'],
   // 세계관(AU). 번호 = 행 번호 - 1. name·profiles(사람별 이름·사진·색 JSON)는 암호문
   Aus: ['id', 'name', 'profiles', 'createdBy', 'createdAt', 'updatedAt', 'deleted', 'view'],
+  // 사람별 표시. kind: 'bm' = 북마크, 'hide' = 알림창에서 삭제한 알림(글은 그대로)
+  Marks: ['userId', 'postId', 'kind', 'createdAt'],
 };
 const UI = colIndex_(COLS.Users);
 const PI = colIndex_(COLS.Posts);
@@ -151,7 +153,8 @@ function apiTable_() {
     apiChangePassword: apiChangePassword, apiUpdateProfile: apiUpdateProfile, apiUploadImage: apiUploadImage,
     apiBootstrap: apiBootstrap, apiTimeline: apiTimeline, apiPoll: apiPoll, apiCreatePost: apiCreatePost,
     apiEditPost: apiEditPost, apiDeletePost: apiDeletePost, apiThread: apiThread, apiNotifications: apiNotifications,
-    apiUserPosts: apiUserPosts, apiExport: apiExport, apiSaveBackupFile: apiSaveBackupFile, apiDriveBackup: apiDriveBackup,
+    apiUserPosts: apiUserPosts, apiHideNotification: apiHideNotification, apiClearNotifications: apiClearNotifications,
+    apiBookmark: apiBookmark, apiBookmarks: apiBookmarks, apiExport: apiExport, apiSaveBackupFile: apiSaveBackupFile, apiDriveBackup: apiDriveBackup,
     apiImportMastodon: apiImportMastodon, apiImportFinish: apiImportFinish, apiArchive: apiArchive,
     apiClearMyImport: apiClearMyImport, apiSaveTheme: apiSaveTheme, apiGetNotify: apiGetNotify,
     apiSaveNotify: apiSaveNotify, apiTestNotify: apiTestNotify, apiSavePush: apiSavePush, apiDeletePush: apiDeletePush,
@@ -248,6 +251,7 @@ function setup() {
 
   Object.keys(COLS).forEach(function (name) {
     let sh = ss.getSheetByName(name);
+    if (!sh && name === SH.MARKS) return; // 북마크·알림 삭제를 처음 쓸 때 만듭니다
     if (!sh) sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, COLS[name].length).setValues([COLS[name]]).setFontWeight('bold');
     sh.setFrozenRows(1);
@@ -1631,6 +1635,7 @@ function apiBootstrap(token, client) {
     cfg: publicConfig_(),
     theme: readTheme_(),
     themeV: themeV_(),
+    bookmarks: bookmarkIds_(me.id),
   };
 }
 
@@ -1781,8 +1786,10 @@ function apiCreatePost(token, content, replyToId, auId, cw) {
     if (botLines.length) {
       const bid = id + 1;
       const text = botLines.join('\n').slice(0, postMax_());
-      values.push([bid, BOT_ID, txt_(enc_(text, 'post:' + bid)), now + 1, id, rootId, '', '', false, au || '', txt_(enc_(cw, 'post:' + bid + ':cw')), '']);
-      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId: rootId, mentions: [], editedAt: 0, deleted: false, au: au, cw: cw, pub: false, pubKey: '' };
+      // 봇의 답글은 봇을 부른 사람과 그 글에서 멘션된 사람의 알림창에 들어갑니다(앱 알림·이메일은 보내지 않음)
+      const notify = [me.id].concat(mentions.filter(function (uid) { return uid !== me.id && uid > 0; }));
+      values.push([bid, BOT_ID, txt_(enc_(text, 'post:' + bid)), now + 1, id, rootId, txt_(mentionStr_(notify)), '', false, au || '', txt_(enc_(cw, 'post:' + bid + ':cw')), '']);
+      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId: rootId, mentions: notify, editedAt: 0, deleted: false, au: au, cw: cw, pub: false, pubKey: '' };
     }
     sh.getRange(id + 1, 1, rows, COLS.Posts.length).setValues(values);
     bumpRev_([]);
@@ -1839,6 +1846,7 @@ function apiDeletePost(token, postId) {
     const width = COLS[loc.archive ? SH.ARCHIVE : SH.POSTS].length;
     const range = loc.sh.getRange(loc.row, 1, 1, width);
     range.setValues([rowOut_(tombstoneRow_(range.getValues()[0], loc.archive))]);
+    dropPostMarks_(p.id);
     bumpRev_([p.id]);
     p.deleted = true;
     p.content = '';
@@ -1866,10 +1874,105 @@ function apiThread(token, postId) {
 /** 나를 멘션했거나 내 글에 단 답글 */
 function apiNotifications(token, beforeId) {
   const me = auth_(token);
-  const rows = findRows_(SH.POSTS, 'mentions', ',' + me.id + ',', false);
+  const hid = notifHidden_(me.id);
+  const rows = findRows_(SH.POSTS, 'mentions', ',' + me.id + ',', false)
+    .filter(function (r) { return r - 1 > hid.before && !hid.ids[r - 1]; });
   return pageFromRows_(rows, beforeId, function (p) {
     return !p.deleted && p.userId !== me.id && p.mentions.indexOf(me.id) >= 0;
   });
+}
+
+// ── 알림 삭제·북마크(Marks 시트) ──
+function marks_(uid, kind) {
+  // 읽기만 할 때는 탭을 만들지 않습니다(북마크·알림 삭제를 처음 쓸 때 생김)
+  const sh = ss_().getSheetByName(SH.MARKS);
+  const n = sh ? sh.getLastRow() : 0;
+  if (n < 2) return [];
+  return sh.getRange(2, 1, n - 1, COLS.Marks.length).getValues()
+    .map(function (r, i) { return { row: i + 2, userId: Number(r[0]), postId: Number(r[1]), kind: String(r[2]), at: Number(r[3]) || 0 }; })
+    .filter(function (m) { return m.userId === uid && m.kind === kind; });
+}
+function addMark_(uid, postId, kind) {
+  if (marks_(uid, kind).some(function (m) { return m.postId === postId; })) return false;
+  const sh = ensureSheet_(SH.MARKS);
+  const row = sh.getLastRow() + 1;
+  ensureRows_(sh, row);
+  sh.getRange(row, 1, 1, COLS.Marks.length).setValues([[uid, postId, kind, Date.now()]]);
+  return true;
+}
+function dropMarks_(list) {
+  if (!list.length) return;
+  const sh = ensureSheet_(SH.MARKS);
+  list.map(function (m) { return m.row; }).sort(function (a, b) { return b - a; }).forEach(function (r) { sh.deleteRow(r); });
+}
+// 글을 삭제하면 그 글의 북마크·알림 삭제 표시도 지웁니다(모든 사람)
+function dropPostMarks_(postId) {
+  const sh = ss_().getSheetByName(SH.MARKS);
+  const n = sh ? sh.getLastRow() : 0;
+  if (n < 2) return;
+  const rows = [];
+  sh.getRange(2, 2, n - 1, 1).getValues().forEach(function (r, i) { if (Number(r[0]) === postId) rows.push({ row: i + 2 }); });
+  dropMarks_(rows);
+}
+function notifHidden_(uid) {
+  const ids = {};
+  marks_(uid, 'hide').forEach(function (m) { ids[m.postId] = true; });
+  return { before: Number(props_().getProperty('NOTIF_CLEAR_' + uid) || 0), ids: ids };
+}
+/** 알림창에서 알림 하나 삭제(글은 그대로) */
+function apiHideNotification(token, postId) {
+  const me = auth_(token);
+  postId = Number(postId) || 0;
+  withLock_(function () { addMark_(me.id, postId, 'hide'); });
+  return { id: postId };
+}
+/** 지금까지 받은 알림 모두 삭제(글은 그대로) */
+function apiClearNotifications(token) {
+  const me = auth_(token);
+  withLock_(function () {
+    const last = Math.max(0, sh_(SH.POSTS).getLastRow() - 1);
+    props_().setProperty('NOTIF_CLEAR_' + me.id, String(last));
+    dropMarks_(marks_(me.id, 'hide').filter(function (m) { return m.postId <= last; }));
+  });
+  return { ok: true };
+}
+const BOOKMARK_MAX = 5000;
+/** on이면 북마크에 추가, 아니면 삭제 */
+function apiBookmark(token, postId, on) {
+  const me = auth_(token);
+  postId = Number(postId) || 0;
+  return withLock_(function () {
+    const mine = marks_(me.id, 'bm');
+    if (!on) {
+      dropMarks_(mine.filter(function (m) { return m.postId === postId; }));
+      return { id: postId, on: false };
+    }
+    const p = postId > 0 && postId < ARCHIVE_BASE ? readPost_(postId) : null;
+    if (!p || p.deleted) throw new Error('글을 찾을 수 없습니다.');
+    if (mine.length >= BOOKMARK_MAX) throw new Error('북마크는 ' + BOOKMARK_MAX.toLocaleString('ko-KR') + '개까지 가능합니다.');
+    addMark_(me.id, postId, 'bm');
+    return { id: postId, on: true };
+  });
+}
+/** 북마크한 글: 최근에 북마크한 것부터. cursor는 '북마크한 시각:글 번호'(같은 때 북마크한 글이 쪽 경계에서 빠지지 않게) */
+function apiBookmarks(token, before) {
+  const me = auth_(token);
+  const cur = String(before || '').split(':').map(Number);
+  const bt = cur[0] > 0 ? cur[0] : Number.MAX_SAFE_INTEGER;
+  const bid = cur[0] > 0 && cur[1] > 0 ? cur[1] : Number.MAX_SAFE_INTEGER;
+  const list = marks_(me.id, 'bm')
+    .filter(function (m) { return m.at < bt || (m.at === bt && m.postId < bid); })
+    .sort(function (a, b) { return b.at - a.at || b.postId - a.postId; });
+  const size = CONFIG.PAGE_SIZE;
+  const pick = list.slice(0, size);
+  const byId = {};
+  readPostRows_(pick.map(function (m) { return m.postId + 1; })).forEach(function (p) { byId[p.id] = p; });
+  const posts = pick.map(function (m) { return byId[m.postId]; }).filter(function (p) { return p && !p.deleted; });
+  const last = pick[pick.length - 1];
+  return { posts: posts, hasMore: list.length > size, cursor: last ? last.at + ':' + last.postId : '' };
+}
+function bookmarkIds_(uid) {
+  try { return marks_(uid, 'bm').map(function (m) { return m.postId; }); } catch (e) { return []; }
 }
 
 function apiUserPosts(token, userId, beforeId, au) {

@@ -90,7 +90,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await shot('d-thread-bot', D, 'light', tA, '#/post/' + root.id, '#thread-list .post .bot-tag', { dump: '.main' });
   await shot('d-botinfo', D, 'light', tA, '#/post/' + root.id, '#thread-list .post .bot-tag', { act: pg => pg.click('#thread-list .post [data-uid="-1"]'), dump: '#modal' });
   await shot('d-plugins', D, 'light', tA, '#/plugins', '[data-pl="poll"]', { full: true, act: async pg => { await pg.click('[data-pl-cat-load]'); await pg.waitForSelector('#pl-cat .pl-card'); }, dump: '.main', max: 700 });
-  await shot('d-settings', D, 'light', tA, '#/settings', '#bot-form', { full: true, dump: '.main', max: 1500 });
+  await shot('d-settings', D, 'light', tA, '#/settings/bot', '#bot-form', { full: true, dump: '.main', max: 1500 });
   await shot('m-thread-dock', M, 'light', tA, '#/post/' + root.id, '#thread-dock textarea', { dump: 'body' });
   await shot('m-thread-big', M, 'light', tA, '#/post/' + root.id, '#thread-dock textarea', { act: pg => pg.tap('[data-grow]'), dump: 'body' });
   await shot('m-plugins', M, 'light', tA, '#/plugins', '[data-pl="poll"]', { full: true, dump: 'body', max: 700 });

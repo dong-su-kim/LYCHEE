@@ -33,7 +33,7 @@ const open = async (P, hash) => { await P.goto(BASE + hash); await P.reload(); }
   // 1) 더보기 → 플러그인 / 설정의 자동봇 칸
   await open(P, '#/more'); await P.waitForSelector('.menu-list');
   check('더보기에 플러그인 메뉴', !!(await P.$('.menu-list [data-nav="plugins"]')));
-  await open(P, '#/settings'); await P.waitForSelector('#bot-form', { timeout: 10000 }).catch(() => {});
+  await open(P, '#/settings/bot'); await P.waitForSelector('#bot-form', { timeout: 10000 }).catch(() => {});
   check('설정에 자동봇 칸(리치 lite에도)', !!(await P.$('#bot-form')) && /@bot \[2d6\]/.test(await P.textContent('#bot-help')));
   await open(P, '#/plugins'); await P.waitForSelector('#pl-list .empty', { timeout: 10000 });
   check('플러그인 화면: lite 안내', /리치 lite에서는 설정형 플러그인/.test(await P.textContent('.plugins-page .lead')));

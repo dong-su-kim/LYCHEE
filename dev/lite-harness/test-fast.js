@@ -126,6 +126,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // ── 설정에서 끄기, 로그아웃 ──
   await A.click('.rail [data-nav="settings"]');
+  await A.click('.set-list [data-set="device"]');
   await A.waitForSelector('#fast-start');
   await A.uncheck('#fast-start');
   check('빠른 시작을 끄면 저장해 둔 화면이 지워짐', !(await snap()));
@@ -136,12 +137,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await A.waitForSelector('#feed .post', { timeout: 8000 });
   await knob('__slow?fn=apiBootstrap&ms=0');
   await A.click('.rail [data-nav="settings"]');
+  await A.click('.set-list [data-set="device"]');
   await A.waitForSelector('#fast-start');
   await A.check('#fast-start');
   await sleep(1600);
   check('다시 켜면 저장', !!(await snap()));
   await A.evaluate(() => sessionStorage.setItem('loggedOut', '1'));
-  await A.click('.rail [data-act="logout"], [data-act="logout"]');
+  await A.click('.rail [data-nav="settings"]');
+  await A.click('.set-list [data-set="account"]');
+  await A.click('#view [data-act="logout"]');
   await A.waitForSelector('#modal .confirm');
   await A.click('#modal .confirm [data-c="1"]');
   await A.waitForSelector('#auth:not([hidden])');

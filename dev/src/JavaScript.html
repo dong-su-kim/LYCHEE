@@ -769,8 +769,35 @@ function jumpTo(id) {
 }
 
 /** 서로 답글 관계인 글이 붙어 있으면 두 가닥 선으로 잇습니다 */
+/** 홈 타임라인 순서: 같은 타래의 글은 한데 모아 오래된 글부터 보여 주고,
+ *  타래끼리는 그 타래의 가장 최근 글 순서로 놓습니다. [이전 글 더 보기]로 받은 묶음은 따로 모읍니다(cuts: 묶음 경계 번호) */
+function feedOrder(ids, cuts) {
+  const groups = new Map();
+  ids.slice().sort((a, b) => b - a).forEach(id => {
+    const p = S.posts.get(id);
+    const page = (cuts || []).filter(b => id < b).length;
+    const key = page + ':' + (p ? (p.rootId || p.id) : id);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(id);
+  });
+  const out = [];
+  groups.forEach(g => { for (let i = g.length - 1; i >= 0; i--) out.push(g[i]); });
+  return out;
+}
+/** 홈 목록의 글 칸을 feedOrder 순서로 옮깁니다(다시 그리지 않고 자리만 바꿈) */
+function arrangeFeed(list) {
+  const els = $$(':scope > .post', list);
+  if (els.length < 2) return;
+  const byId = new Map(els.map(el => [+el.dataset.id, el]));
+  const order = feedOrder(Array.from(byId.keys()), homeList().cuts);
+  if (order.every((id, i) => +els[i].dataset.id === id)) return;
+  const frag = document.createDocumentFragment();
+  order.forEach(id => frag.appendChild(byId.get(id)));
+  list.appendChild(frag);
+}
 function linkLines(list) {
   if (!list) return;
+  if (list.id === 'feed') arrangeFeed(list);
   const els = $$(':scope > .post', list);
   els.forEach(el => el.classList.remove('ln-top', 'ln-bottom'));
   for (let i = 0; i < els.length - 1; i++) {
@@ -1430,6 +1457,7 @@ async function loadHomeFilter() {
     const r = await call('apiTimeline', S.token, 0, Number(key));
     ingest(r.posts);
     L.ids = r.posts.map(p => p.id);
+    L.cuts = [];
     L.hasMore = r.hasMore;
     L.loaded = true;
     if (S.view && S.view.name === 'home' && S.homeAu === key) { listLoading('#feed', false); renderHomeFeed(); }
@@ -1477,6 +1505,7 @@ async function loadMoreHome(btn) {
   try {
     const r = await call('apiTimeline', S.token, oldest, key === 'all' ? null : Number(key));
     ingest(r.posts);
+    if (r.posts.length) (L.cuts || (L.cuts = [])).push(oldest);
     r.posts.forEach(p => addSorted(L.ids, p.id));
     L.hasMore = r.hasMore;
     const feed = $('#feed');
@@ -5251,6 +5280,9 @@ function patchView(fresh, upd, incoming) {
     if (!feed) return;
     const y0 = window.scrollY;
     const h0 = document.documentElement.scrollHeight;
+    // 보고 있던 글(화면 맨 위에 걸친 글)의 자리를 기억해 두었다가, 타래 묶음이 자리를 바꿔도 그 글이 그대로 보이게 합니다
+    const anchor = y0 > 120 ? $$(':scope > .post', feed).find(el => el.getBoundingClientRect().bottom > 0) : null;
+    const anchorTop = anchor ? anchor.getBoundingClientRect().top : 0;
     const L = homeList();
     if (!L.loaded) return;
     const inList = new Set(L.ids);
@@ -5265,7 +5297,9 @@ function patchView(fresh, upd, incoming) {
     linkLines(feed);
     if (!feed.querySelector('.post')) feed.innerHTML = emptyHTML('아직 작성된 글이 없습니다.', '글 작성 시 상대의 화면에도 바로 나타납니다.');
     if (y0 > 120) {
-      window.scrollTo(0, y0 + (document.documentElement.scrollHeight - h0));
+      const kept = anchor ? feed.querySelector(`:scope > .post[data-id="${anchor.dataset.id}"]`) : null;
+      if (kept) window.scrollTo(0, window.scrollY + (kept.getBoundingClientRect().top - anchorTop));
+      else window.scrollTo(0, y0 + (document.documentElement.scrollHeight - h0));
       if (incoming.length) { S.newCount += incoming.length; showNewPill(); }
     }
     return;

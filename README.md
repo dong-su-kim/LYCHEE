@@ -302,7 +302,10 @@ watch_dir = "plugins"
 
 ## 8. 설정 변경
 
-설치 후 환경 변수는 Cloudflare 대시보드에서 변경합니다. 변경 위치는 [Workers & Pages] > [lychee] > [설정] > [변수 및 비밀]입니다.
+설치 후 환경 변수는 두 곳에서 변경합니다.
+
+- `wrangler.toml`에 적혀 있는 값(SITE_TITLE, MAX_ACCOUNTS, PLUGIN_CATALOG 등)은 사용자 저장소의 `wrangler.toml`에서 변경합니다. 대시보드에서 바꾸면 다음 배포 때 `wrangler.toml`의 값으로 되돌아갑니다. [업데이트 받기]는 `wrangler.toml`을 바꾸지 않습니다.
+- `wrangler.toml`에 없는 값(INVITE_CODE, SITE_URL, ALLOWED_ORIGINS)은 Cloudflare 대시보드의 [Workers & Pages] > [lychee] > [설정] > [변수 및 비밀]에서 추가하거나 변경합니다. 다시 배포해도 유지됩니다.
 
 ### 8.1 환경 변수
 
@@ -316,11 +319,11 @@ watch_dir = "plugins"
 | MAX_AUS | 구분 최대 개수 | 30 |
 | PAGE_SIZE | 한 번에 불러오는 글 수 | 40 |
 | PW_ITERATIONS | 비밀번호 계산 반복 횟수 | 600000 |
-| SITE_URL | 사용자 지정 도메인 주소 | 비움 |
-| ALLOWED_ORIGINS | 화면을 다른 주소에 별도로 올린 경우 그 주소 | 비움 |
-| PLUGIN_CATALOG | 기본 플러그인 카탈로그(`index.json`) 주소(7.1) | 비움 |
+| SITE_URL | 사용자 지정 도메인 주소 | 없음(필요할 때 대시보드에서 추가) |
+| ALLOWED_ORIGINS | 화면을 다른 주소에 별도로 올린 경우 그 주소 | 없음(필요할 때 대시보드에서 추가) |
+| PLUGIN_CATALOG | 기본 플러그인 카탈로그(`index.json`) 주소(7.1) | 없음(`wrangler.toml`의 `# PLUGIN_CATALOG` 줄에서 #를 지우고 입력) |
 
-- SITE_URL을 비워 두면 사이트는 처음 접속한 주소를 사이트 주소로 기억합니다.
+- SITE_URL이 없으면 사이트는 처음 접속한 주소를 사이트 주소로 기억합니다.
 - PW_ITERATIONS를 늘리면 각 사용자의 다음 로그인 때 새 반복 횟수로 바뀌며, 비밀번호는 그대로 사용합니다.
 
 ### 8.2 사용자 지정 도메인 연결

@@ -1,0 +1,34 @@
+# 플러그인 지우기: plugins/<id>/ 폴더를 뺍니다. 사이트의 설정 → 플러그인에서 '끄기'만 해도 바로 멈춰요.
+# 쓰는 법: 이 저장소 → Actions → '플러그인 지우기' → Run workflow → 플러그인 id(예: poll)
+name: 플러그인 지우기
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: '지울 플러그인 id(예: poll)'
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  remove:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 지우기
+        env:
+          PLUGIN_ID: ${{ inputs.id }}
+        run: |
+          set -e
+          if ! printf '%s' "$PLUGIN_ID" | grep -Eq '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'; then
+            echo "플러그인 id는 영문 소문자·숫자·- 3~40자여야 합니다."; exit 1
+          fi
+          if [ ! -d "plugins/$PLUGIN_ID" ]; then
+            echo "plugins/$PLUGIN_ID 폴더가 없습니다."; exit 1
+          fi
+          git rm -r -q "plugins/$PLUGIN_ID"
+          git config user.name "lychee-plugins"
+          git config user.email "lychee-plugins@users.noreply.github.com"
+          git commit -m "플러그인 지우기: $PLUGIN_ID"
+          git push origin HEAD
+          echo "삭제했습니다. Cloudflare가 곧 다시 배포합니다."

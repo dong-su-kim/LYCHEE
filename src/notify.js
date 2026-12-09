@@ -1,0 +1,212 @@
+// 알림: 사이트를 닫아 두었을 때 앱 알림(웹 푸시)·이메일(구글 도우미)로 알려 줍니다.
+// 설정과 기기 구독은 사람별로 암호화해 settings 표에 둡니다(시트 버전과 같은 암호문이라 그대로 옮겨짐).
+import { q, all, batch, takeRate } from './db.js';
+import { enc, dec } from './crypto.js';
+import { auth, publicUser } from './accounts.js';
+import { rowToAu, publicAu } from './aus.js';
+import { parseTheme } from './theme.js';
+import { normSite } from './util.js';
+import { PUSH_HOSTS, PUSH_MAX, vapid, validSub, pushId, sendPush } from './webpush.js';
+import { helperReady, helperCall } from './helper.js';
+import { roomStub } from './room.js';
+
+/** 시험용(.dev.vars의 DEV_ALLOW_LOCAL=1): 내 컴퓨터 주소로도 보내 볼 수 있게 */
+function localOk(env, url) { return !!env.DEV_ALLOW_LOCAL && /^http:\/\/127\.0\.0\.1:\d+\//.test(url); }
+
+export function notifyDefault() {
+  return { email: '', events: 'mentions', onlyAway: true, preview: false };
+}
+
+async function cleanNotify(env, f) {
+  f = f || {};
+  const out = notifyDefault();
+  const email = String(f.email || '').trim();
+  if (email && (email.length > 120 || !/^[^\s@<>()"',;:\\]+@[^\s@<>()"',;:\\]+\.[A-Za-z]{2,}$/.test(email))) {
+    throw new Error('이메일 주소 형식이 맞지 않습니다.');
+  }
+  if (email && !(await helperReady(env))) throw new Error('이메일 알림은 구글 도우미를 연결해야 사용할 수 있습니다(설정 → 구글 도우미).');
+  out.email = email;
+  out.events = f.events === 'all' ? 'all' : 'mentions';
+  out.onlyAway = f.onlyAway !== false;
+  out.preview = f.preview === true;
+  return out;
+}
+
+/** settings 행들 → { notify(없으면 null), push[] } */
+async function readSettings(env, uid, rows) {
+  const r = { notify: null, push: [] };
+  for (const row of rows) {
+    if (Number(row.user_id) !== uid) continue;
+    try {
+      if (row.k === 'notify') { const v = JSON.parse(await dec(env, row.v, 'notify:' + uid)); r.notify = notifyDefault(); for (const k in r.notify) if (k in v) r.notify[k] = v[k]; }
+      if (row.k === 'push') { const v = JSON.parse(await dec(env, row.v, 'push:' + uid)); r.push = Array.isArray(v) ? v : []; }
+    } catch (e) { /* 풀 수 없는 값은 없는 것으로 */ }
+  }
+  return r;
+}
+const SETTINGS_SQL = "SELECT user_id, k, v FROM settings WHERE user_id = ? AND k IN ('notify', 'push')";
+/** 로그인 확인과 같은 왕복에 내 알림 설정·기기 구독을 함께 읽기 */
+const mine = env => th => [q(env, "SELECT st.user_id, st.k, st.v FROM sessions s JOIN settings st ON st.user_id = s.user_id WHERE s.token_hash = ? AND st.k IN ('notify', 'push')", th)];
+async function writePushStmt(env, uid, list) {
+  return list.length
+    ? q(env, "INSERT INTO settings (user_id, k, v) VALUES (?, 'push', ?) ON CONFLICT(user_id, k) DO UPDATE SET v = excluded.v", uid, await enc(env, JSON.stringify(list), 'push:' + uid))
+    : q(env, "DELETE FROM settings WHERE user_id = ? AND k = 'push'", uid);
+}
+
+async function notifyForClient(env, n, push) {
+  n = n || notifyDefault();
+  const v = await vapid(env);
+  return {
+    email: n.email, events: n.events, onlyAway: n.onlyAway, preview: n.preview, mailQuota: null,
+    mailReady: await helperReady(env),
+    push: { key: v.pub, devices: await Promise.all(push.map(async x => ({ id: await pushId(x.endpoint), label: x.label || '', at: x.at || 0 }))) },
+  };
+}
+
+export async function apiGetNotify(c, token) {
+  const me = await auth(c, token, mine(c.env));
+  const s = await readSettings(c.env, me.id, c.extra[0]);
+  return notifyForClient(c.env, s.notify, s.push);
+}
+
+export async function apiSaveNotify(c, token, form) {
+  const me = await auth(c, token, mine(c.env));
+  const n = await cleanNotify(c.env, form);
+  await q(c.env, "INSERT INTO settings (user_id, k, v) VALUES (?, 'notify', ?) ON CONFLICT(user_id, k) DO UPDATE SET v = excluded.v",
+    me.id, await enc(c.env, JSON.stringify(n), 'notify:' + me.id)).run();
+  const s = await readSettings(c.env, me.id, c.extra[0]);
+  return notifyForClient(c.env, n, s.push);
+}
+
+async function siteInfo(c) {
+  const m = {};
+  (await all(c.env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url')")).forEach(r => { m[r.k] = r.v; });
+  const site = c.conf.siteUrl || normSite(m.site_url);
+  let origin = '';
+  try { origin = c.req ? new URL(c.req.url).origin + '/' : ''; } catch (e) { origin = ''; }
+  return { name: parseTheme(m.theme).siteTitle || c.conf.title, site, subject: (/^https:/.test(site) ? site : '') || (/^https:/.test(origin) ? origin : 'https://workers.dev/') };
+}
+const linkUrl = (info, postId) => (info.site ? info.site + (postId ? '#/post/' + postId : '') : '');
+
+export async function apiTestNotify(c, token) {
+  const me = await auth(c, token, mine(c.env));
+  await takeRate(c.env, 'ntest_' + me.id, 5, 600);
+  const s = await readSettings(c.env, me.id, c.extra[0]);
+  const n = s.notify || notifyDefault();
+  if (!(n.email || s.push.length)) throw new Error('알림 받을 곳을 먼저 저장해 주세요.');
+  const info = await siteInfo(c);
+  return sendNotify(c, n, { title: info.name, text: '시험 알림입니다. 이 알림이 보이면 알림 설정이 완료된 것입니다.', url: linkUrl(info, 0), tag: 'rp-test' }, me.id, s.push, info);
+}
+
+/** 이 기기에서 알림 켜기. sub: PushSubscription.toJSON() */
+export async function apiSavePush(c, token, sub, label) {
+  const me = await auth(c, token, mine(c.env));
+  const env = c.env;
+  sub = sub || {};
+  const endpoint = String(sub.endpoint || '').trim();
+  const keys = sub.keys || {};
+  if (endpoint.length > 800 || !(PUSH_HOSTS.test(endpoint) || localOk(env, endpoint))) throw new Error('지원하지 않는 알림 서비스 주소입니다.');
+  const p256dh = String(keys.p256dh || '').trim();
+  const authKey = String(keys.auth || '').trim();
+  if (!(await validSub(p256dh, authKey))) throw new Error('알림 구독 정보가 올바르지 않습니다.');
+  label = String(label || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40);
+  await takeRate(env, 'push_' + me.id, 40, 3600);
+  await vapid(env);
+  const s = await readSettings(env, me.id, c.extra[0]);
+  const list = s.push.filter(x => x.endpoint !== endpoint);
+  list.push({ endpoint, p256dh, auth: authKey, label, at: Date.now() });
+  const keep = list.slice(-PUSH_MAX);
+  await (await writePushStmt(env, me.id, keep)).run();
+  return notifyForClient(env, s.notify, keep);
+}
+
+/** 이 기기 알림 끄기(endpoint) 또는 모든 기기 끄기('all') */
+export async function apiDeletePush(c, token, endpoint) {
+  const me = await auth(c, token, mine(c.env));
+  endpoint = String(endpoint || '');
+  const s = await readSettings(c.env, me.id, c.extra[0]);
+  const keep = endpoint === 'all' ? [] : s.push.filter(x => x.endpoint !== endpoint);
+  await (await writePushStmt(c.env, me.id, keep)).run();
+  return notifyForClient(c.env, s.notify, keep);
+}
+
+/** 정해 둔 곳들로 한꺼번에 보냅니다. 받는 곳마다 성공 여부를 돌려줍니다 */
+async function sendNotify(c, n, msg, uid, pushList, info) {
+  const env = c.env;
+  const text = msg.text + (msg.url ? '\n\n' + msg.url : '');
+  const jobs = [];
+  const fail = via => e => ({ via, ok: false, error: String((e && e.message) || e) });
+  if (n.email) {
+    jobs.push(helperCall(env, 'mail', { to: n.email, subject: msg.title + ' 알림', body: text, name: msg.title })
+      .then(() => ({ via: 'email', ok: true }), fail('email')));
+  }
+  // 웹 푸시는 기기에서만 풀리게 암호화해 보냅니다. 누르면 그 글로 갑니다
+  const data = { title: msg.title, body: msg.text, hash: msg.postId ? '#/post/' + msg.postId : '', tag: msg.tag || 'rp' };
+  for (const sub of pushList || []) {
+    jobs.push(sendPush(env, sub, data, info.subject).then(
+      r => ({ via: 'push', label: sub.label || '', ok: r.ok, error: r.ok ? '' : (r.gone ? '구독이 만료되어 삭제했습니다' : 'HTTP ' + r.status), gone: r.gone ? sub.endpoint : '' }),
+      e => ({ via: 'push', label: sub.label || '', ok: false, error: String((e && e.message) || e) })));
+  }
+  const results = await Promise.all(jobs);
+  const gone = new Set(results.filter(r => r.gone).map(r => r.gone));
+  if (uid && gone.size) {
+    // 기기에서 알림을 끈 구독(404·410)은 지웁니다. 그사이 새로 켠 기기가 있을 수 있어 다시 읽고 고칩니다
+    const s = await readSettings(env, uid, await all(env, SETTINGS_SQL, uid));
+    await (await writePushStmt(env, uid, s.push.filter(x => !gone.has(x.endpoint)))).run();
+  }
+  return results.map(r => { const o = Object.assign({}, r); delete o.gone; if (o.via !== 'push') delete o.label; return o; });
+}
+
+/** 알림 미리보기용: 굵게(**글자**)·기울임(__글자__) 기호 빼기. 화면 표시 규칙(JavaScript.html markEmphasis)과 같은 조건 */
+export function plainEm(t) {
+  return String(t || '')
+    .replace(/\*\*(?=\S)((?:[^\n*]|\*(?!\*)|\n(?![ \t]*\n))*?[^\s*])\*\*/g, '$1')
+    .replace(/(^|[^A-Za-z0-9_/@.=?&#:%~-])__(?=\S)((?:[^\n_]|_(?!_)|\n(?![ \t]*\n))*?[^\s_])__(?![A-Za-z0-9_])/g, '$1$2');
+}
+
+/** 세계관 속 이름(있으면) */
+async function personaName(env, user, auRow) {
+  const base = (await publicUser(env, user)).displayName;
+  if (!auRow) return { name: base, au: '' };
+  const pa = await publicAu(env, rowToAu(auRow));
+  const p = pa.profiles[user.id];
+  return { name: (p && p.name) || base, au: pa.name };
+}
+
+/** 새 글이 올라오면: 받을 사람이 알림을 켜 두었고, 지금(또는 45초 안에) 사이트를 보고 있지 않으면 보냅니다. 같은 사람에게 5분에 한 번까지 */
+export async function notifyNewPost(c, post, author, looking) {
+  const env = c.env;
+  const others = (c.users || []).filter(u => u.id !== author.id);
+  if (!others.length) return;
+  const rows = await all(env, `SELECT user_id, k, v FROM settings WHERE k IN ('notify', 'push') AND user_id IN (${others.map(() => '?').join(',')})`, ...others.map(u => u.id));
+  const cands = [];
+  for (const u of others) {
+    const s = await readSettings(env, u.id, rows);
+    const n = s.notify || notifyDefault();
+    if (!(n.email || s.push.length)) continue;
+    const mentioned = post.mentions.indexOf(u.id) >= 0;
+    if (n.events !== 'all' && !mentioned) continue;
+    if (n.onlyAway && looking && looking[u.id]) continue;
+    cands.push({ u, n, push: s.push, mentioned });
+  }
+  if (!cands.length) return;
+  const gate = await roomStub(env).gate(cands.map(x => x.u.id));
+  const go = cands.filter(x => gate[x.u.id] && gate[x.u.id].send);
+  if (!go.length) return;
+  const [info, auRows] = await Promise.all([siteInfo(c), post.au ? all(env, 'SELECT * FROM aus WHERE id = ? AND deleted = 0', post.au) : []]);
+  const who = await personaName(env, author, auRows[0]);
+  await Promise.all(go.map(x => {
+    const missed = gate[x.u.id].missed || 0;
+    const what = x.mentioned && post.replyToId ? '답글을 달았습니다' : x.mentioned ? '나를 멘션했습니다' : '새 글을 올렸습니다';
+    let text = (who.au ? '[' + who.au + '] ' : '') + who.name + ' 님이 ' + what + '.';
+    if (missed) text += ' (그 전에 놓친 글 ' + missed + '개)';
+    if (x.n.preview && post.cw) text += '\n\n[CW] ' + post.cw; // 내용 경고 글은 본문 대신 경고 문구만
+    else if (x.n.preview && (post.content || post.media)) {
+      const t = plainEm(post.content || '');
+      const pics = post.media && post.media.length ? '(이미지 ' + post.media.length + '장)' : '';
+      text += '\n\n' + [t.slice(0, 120) + (t.length > 120 ? '…' : ''), pics].filter(Boolean).join(' ');
+    }
+    return sendNotify(c, x.n, { title: info.name, text, url: linkUrl(info, post.id), postId: post.id, tag: 'rp-' + post.rootId }, x.u.id, x.push, info)
+      .catch(e => console.error('notify', e));
+  }));
+}

@@ -1,0 +1,22 @@
+{
+  "name": "lychee",
+  "private": true,
+  "description": "리치(lychee) — 두 사람이 번갈아 이어 쓰는 역극 단문 사이트",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:migrations:apply": "wrangler d1 migrations apply DB --remote",
+    "deploy": "npm run db:migrations:apply && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DB": { "description": "글·계정·설정을 담는 데이터베이스입니다. 이름은 그대로 두어도 됩니다." },
+      "INVITE_CODE": { "description": "가입 코드: 계정을 만들 때 입력하는 코드입니다. 두 사람만 아는 값으로 정하세요." },
+      "SITE_TITLE": { "description": "사이트 이름입니다." },
+      "MAX_ACCOUNTS": { "description": "만들 수 있는 계정 수입니다. 두 사람이면 2." }
+    }
+  }
+}

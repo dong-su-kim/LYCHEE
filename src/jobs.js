@@ -1,0 +1,408 @@
+// 무거운 일: 마스토돈 가져오기·타래 다시 잇기·보관함 목록·내보내기·통째 백업.
+// 이 함수들은 Worker(한 번에 계산 10ms)가 아니라 작업용 Durable Object 'Job'(한 번에 30초) 안에서 돕니다.
+// 한 번에 하나씩만 돌아서 시트 버전의 '잠금'과 같은 역할도 합니다.
+import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_IMPORT_MAX, cleanText, cleanLine, mentionStr } from './util.js';
+import { q, all, first, batch, BUMP_REV, REV_NOW, getMeta, setMetaStmt, takeRate } from './db.js';
+import { enc, idx } from './crypto.js';
+import { auth, publicUsers } from './accounts.js';
+import { auId, publicAus } from './aus.js';
+import { rowsToPosts } from './posts.js';
+import { helperReady, helperCall } from './helper.js';
+import { cleanMedia, r2Keys, encMedia, attachStmt, dropPostMedia, MEDIA_MAX } from './media.js';
+
+const VISIBILITY = { public: 1, unlisted: 1, private: 1, direct: 1 };
+const REMOVED = 'removed'; // 가져온 글을 하나씩 지운 표시(다시 가져와도 되살리지 않음)
+const ID_CHUNK = 90;       // D1 한 문장에 넣을 수 있는 값은 100개까지
+
+async function actorMap(env) {
+  try { return JSON.parse((await getMeta(env, 'masto_actors')) || '{}'); } catch (e) { return {}; }
+}
+function chunks(list, n) { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; }
+
+/** 여러 문장을 나눠 실행. 묶음마다 변경 번호를 올려서 동기화 중인 화면이 중간 상태를 놓치지 않게 합니다 */
+async function writeInGroups(c, stmts, size) {
+  let rev = 0;
+  for (const g of chunks(stmts, size || 150)) {
+    const res = await batch(c.env, [q(c.env, BUMP_REV), ...g]);
+    rev = Number(res[0][0].n);
+  }
+  if (rev) c.changed(rev);
+  return rev;
+}
+
+/**
+ * 가져온 글 묶음(최대 500개)을 넣습니다. 같은 글(원래 주소 기준)은 건너뜁니다.
+ * meta: { actorUri, au }  chunk: [{ uri, createdAt, content, cw, replyUri, mentions: [actorUri], visibility }]
+ */
+export async function apiImportMastodon(c, token, meta, chunk) {
+  const me = await auth(c, token);
+  const env = c.env;
+  const actorUri = String((meta && meta.actorUri) || '').trim();
+  const importAu = await auId(env, meta && meta.au);
+  if (!/^https?:\/\/\S+$/.test(actorUri) || actorUri.length > 300) throw new Error('마스토돈 계정 주소를 읽지 못했습니다.');
+  if (!Array.isArray(chunk) || chunk.length > 500) throw new Error('한 번에 500개까지 보낼 수 있습니다.');
+
+  const rows = [];
+  chunk.forEach(x => {
+    x = x || {};
+    const uri = String(x.uri || '').trim();
+    const createdAt = Number(x.createdAt);
+    if (!/^https?:\/\/\S+$/.test(uri) || uri.length > 500 || !(createdAt > 0)) return;
+    const content = cleanText(String(x.content || '').slice(0, IMPORT_MAX_LENGTH), IMPORT_MAX_LENGTH, '글');
+    const cw = cleanLine(String(x.cw || '').slice(0, CW_IMPORT_MAX), CW_IMPORT_MAX, 'CW 문구');
+    const replyUri = String(x.replyUri || '').trim();
+    const mentions = (Array.isArray(x.mentions) ? x.mentions : [])
+      .map(a => String(a || '').trim())
+      .filter(a => /^https?:\/\/\S+$/.test(a) && a.length <= 300)
+      .slice(0, 50);
+    let media = [];
+    try { media = cleanMedia(Array.isArray(x.media) ? x.media.slice(0, MEDIA_MAX) : []); } catch (e) { media = []; } // 사진이 이상하면 사진만 빼고 글은 가져옵니다
+    if (!content.trim() && !media.length) return;
+    rows.push({
+      uri, createdAt, content, cw, mentions, media,
+      replyUri: /^https?:\/\/\S+$/.test(replyUri) && replyUri.length <= 500 ? replyUri : '',
+      visibility: VISIBILITY[x.visibility] ? x.visibility : '',
+    });
+  });
+  // R2 사진은 내가 올렸고 아직 글에 붙지 않은 것만(아니면 그 사진만 뺍니다)
+  const askKeys = [].concat(...rows.map(r => r2Keys(r.media)));
+  if (askKeys.length) {
+    const ok = new Set();
+    for (const g of chunks(askKeys, ID_CHUNK)) {
+      (await all(env, `SELECT key FROM media_files WHERE key IN (${g.map(() => '?').join(',')}) AND user_id = ? AND post_id = 0`, ...g, me.id)).forEach(f => ok.add(f.key));
+    }
+    rows.forEach(r => { r.media = r.media.filter(m => !/^r2:/.test(m.u) || ok.has(m.u.slice(3))); });
+  }
+
+  // 계정 주소는 원문 대신 HMAC 색인으로만 남깁니다
+  const map = await actorMap(env);
+  const actorKey = await idx(env, actorUri);
+  if (map[actorKey] && map[actorKey] !== me.id) {
+    const other = c.users.find(u => u.id === map[actorKey]);
+    throw new Error('이 마스토돈 계정은 이미 @' + (other ? other.handle : '다른 사람') + ' 계정으로 불러왔습니다. 각자 자신의 계정으로 로그인해 불러오세요.');
+  }
+  if (map[actorKey] !== me.id) {
+    map[actorKey] = me.id;
+    await setMetaStmt(env, 'masto_actors', JSON.stringify(map)).run();
+  }
+  for (const r of rows) {
+    r.uriKey = await idx(env, r.uri);
+    r.replyKey = await idx(env, r.replyUri);
+    r.mentionKeys = (await Promise.all(r.mentions.map(a => idx(env, a)))).join('\n');
+  }
+
+  // 이미 있는 글 찾기(원래 주소 색인)
+  const known = new Map();
+  for (const g of chunks(Array.from(new Set(rows.map(r => r.uriKey))), ID_CHUNK)) {
+    (await all(env, `SELECT id, user_id, deleted, content, visibility, au, source_uri FROM posts WHERE source_uri IN (${g.map(() => '?').join(',')})`, ...g))
+      .forEach(f => known.set(f.source_uri, f));
+  }
+
+  const fresh = [];
+  const stmts = [];
+  let skipped = 0;
+  let revived = 0;
+  for (const r of rows) {
+    const old = known.get(r.uriKey);
+    if (old && old !== -1) {
+      // '내가 가져온 글 지우기'로 비운 글이면 같은 번호로 되살립니다(사이트에서 이어 쓴 답글이 다시 붙도록)
+      const cleared = Number(old.user_id) === me.id && Number(old.deleted) && old.content === '' && old.visibility !== REMOVED;
+      if (!cleared) { skipped++; continue; }
+      const oid = Number(old.id);
+      const [ec, eu, ecw, em] = await Promise.all([enc(env, r.content, 'post:' + oid), enc(env, r.uri, 'post:' + oid + ':uri'), enc(env, r.cw, 'post:' + oid + ':cw'), encMedia(env, r.media, oid)]);
+      stmts.push(q(env, `UPDATE posts SET content = ?, created_at = ?, deleted = 0, edited_at = 0, source_uri = ?, source_reply = ?, source_mentions = ?,
+          visibility = ?, source_enc = ?, cw = ?, media = ?, au = CASE WHEN ? > 0 AND au = 0 THEN ? ELSE au END, rev = ${REV_NOW} WHERE id = ?`,
+      ec, r.createdAt, r.uriKey, r.replyKey, r.mentionKeys, r.visibility, eu, ecw, em, importAu, importAu, oid));
+      const rk = r2Keys(r.media);
+      if (rk.length) stmts.push(attachStmt(env, rk, me.id, oid));
+      known.set(r.uriKey, -1);
+      revived++;
+      continue;
+    }
+    if (old === -1) { skipped++; continue; } // 같은 묶음 안의 중복
+    known.set(r.uriKey, -1);
+    fresh.push(r);
+  }
+  if (fresh.length) {
+    const end = Number((await first(env, "UPDATE counters SET n = n + ? WHERE k = 'import_seq' RETURNING n", fresh.length)).n);
+    let id = end - fresh.length + 1;
+    for (const r of fresh) {
+      const [ec, eu, ecw, em] = await Promise.all([enc(env, r.content, 'post:' + id), enc(env, r.uri, 'post:' + id + ':uri'), enc(env, r.cw, 'post:' + id + ':cw'), encMedia(env, r.media, id)]);
+      stmts.push(q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, edited_at, deleted, au, cw, pub, rev, crev,
+          imported, source_uri, source_reply, source_mentions, visibility, source_enc, media)
+        VALUES (?, ?, ?, ?, 0, ?, '', 0, 0, ?, ?, 0, ${REV_NOW}, ${REV_NOW}, 1, ?, ?, ?, ?, ?, ?)`,
+      id, me.id, ec, r.createdAt, id, importAu, ecw, r.uriKey, r.replyKey, r.mentionKeys, r.visibility, eu, em));
+      const rk = r2Keys(r.media);
+      if (rk.length) stmts.push(attachStmt(env, rk, me.id, id));
+      id++;
+    }
+  }
+  if (stmts.length) await writeInGroups(c, stmts, 120);
+  return { added: fresh.length + revived, skipped: skipped + (chunk.length - rows.length) };
+}
+
+/**
+ * 가져오기 전에: 보낼 글 중 실제로 들어갈 글(새 글, 또는 '내가 가져온 글 지우기'로 비운 글)의 원래 주소.
+ * 브라우저는 이 글들의 사진만 올립니다(이미 있는 글의 사진을 다시 올리지 않게).
+ */
+export async function apiImportPending(c, token, uris) {
+  const me = await auth(c, token);
+  const env = c.env;
+  if (!Array.isArray(uris) || uris.length > 1000) throw new Error('한 번에 1000개까지 확인할 수 있습니다.');
+  const list = uris.map(u => String(u || '').trim()).filter(u => /^https?:\/\/\S+$/.test(u) && u.length <= 500);
+  const keyOf = new Map();
+  for (const u of list) keyOf.set(u, await idx(env, u));
+  const known = new Map();
+  for (const g of chunks(Array.from(new Set(keyOf.values())), ID_CHUNK)) {
+    (await all(env, `SELECT user_id, deleted, content, visibility, source_uri FROM posts WHERE source_uri IN (${g.map(() => '?').join(',')})`, ...g))
+      .forEach(f => known.set(f.source_uri, f));
+  }
+  const pending = list.filter(u => {
+    const old = known.get(keyOf.get(u));
+    return !old || (Number(old.user_id) === me.id && Number(old.deleted) && old.content === '' && old.visibility !== REMOVED);
+  });
+  return { pending };
+}
+
+/** 다 보낸 뒤 한 번 부릅니다. 두 사람 아카이브를 통틀어 답글·타래·멘션·세계관을 다시 잇습니다 */
+export async function apiImportFinish(c, token) {
+  await auth(c, token);
+  return relinkArchive(c);
+}
+
+/** 몇 번을 돌려도 결과가 같습니다(시트 버전과 같은 규칙) */
+export async function relinkArchive(c) {
+  const env = c.env;
+  const [arch, site] = await batch(env, [
+    q(env, 'SELECT id, user_id, created_at, reply_to, root_id, mentions, source_uri, source_reply, source_mentions, au FROM posts WHERE id > ? ORDER BY id', ARCHIVE_BASE),
+    q(env, 'SELECT id, reply_to, root_id, au FROM posts WHERE id < ? ORDER BY id', ARCHIVE_BASE),
+  ]);
+  if (!arch.length) return { posts: 0, threads: 0, linked: 0 };
+  const actors = await actorMap(env);
+  const byUri = {};
+  const byId = {};
+  const recs = arch.map(r => {
+    const x = {
+      id: Number(r.id), userId: Number(r.user_id), createdAt: Number(r.created_at) || 0,
+      reply: Number(r.reply_to) || 0, root: Number(r.root_id) || 0, mentions: r.mentions || '',
+      uri: r.source_uri || '', replyUri: r.source_reply || '', actors: r.source_mentions || '', au: Number(r.au) || 0, newRoot: 0,
+    };
+    if (x.uri) byUri[x.uri] = x;
+    byId[x.id] = x;
+    return x;
+  });
+  // 1) 답글 대상: 원래 주소로 찾되, 자기보다 늦게 쓴 글은 부모로 보지 않습니다
+  recs.forEach(x => {
+    const parent = x.replyUri ? byUri[x.replyUri] : null;
+    x.newReply = parent && parent.id !== x.id && parent.createdAt <= x.createdAt ? parent.id : 0;
+  });
+  // 2) 타래 첫 글
+  recs.forEach(x => {
+    if (x.newRoot) return;
+    const chain = [];
+    const seen = {};
+    let cur = x;
+    while (!cur.newRoot && cur.newReply && !seen[cur.id]) {
+      seen[cur.id] = true;
+      chain.push(cur);
+      cur = byId[cur.newReply];
+    }
+    const root = cur.newRoot || cur.id;
+    if (!cur.newRoot) cur.newRoot = root;
+    chain.forEach(ch => { ch.newRoot = root; });
+  });
+  // 3) 멘션: 가져온 계정끼리만 사이트 계정으로 바꿉니다
+  recs.forEach(x => {
+    const set = {};
+    x.actors.split('\n').forEach(a => { if (actors[a]) set[actors[a]] = true; });
+    if (x.newReply) set[byId[x.newReply].userId] = true;
+    delete set[x.userId];
+    x.newMentions = mentionStr(Object.keys(set).map(Number).sort((a, b) => a - b));
+  });
+  // 3-1) 세계관: 타래 첫 글의 세계관을 따릅니다(첫 글에 없으면 가장 먼저 쓴 글 중 세계관이 있는 글)
+  const rootAu = {};
+  recs.forEach(x => { if (x.id === x.newRoot && x.au) rootAu[x.newRoot] = x.au; });
+  recs.slice().sort((a, b) => a.createdAt - b.createdAt || a.id - b.id).forEach(x => {
+    if (!(x.newRoot in rootAu) && x.au) rootAu[x.newRoot] = x.au;
+  });
+  const stmts = [];
+  recs.forEach(x => {
+    const want = rootAu[x.newRoot] || 0;
+    if (x.newReply !== x.reply || x.newRoot !== x.root || x.newMentions !== x.mentions || want !== x.au) {
+      stmts.push(q(env, `UPDATE posts SET reply_to = ?, root_id = ?, mentions = ?, au = ?, rev = ${REV_NOW} WHERE id = ?`, x.newReply, x.newRoot, x.newMentions, want, x.id));
+    }
+  });
+  // 4) 보관함 타래에 사이트에서 이어 쓴 글도 같은 타래로 맞춥니다
+  const liveRoot = {};
+  site.forEach(r => {
+    const id = Number(r.id);
+    const rep = Number(r.reply_to) || 0;
+    const oldRoot = Number(r.root_id) || id;
+    let root = id;
+    if (rep > ARCHIVE_BASE) root = byId[rep] ? byId[rep].newRoot : oldRoot;
+    else if (rep) root = liveRoot[rep] || oldRoot;
+    liveRoot[id] = root;
+    const oldAu = Number(r.au) || 0;
+    const au = root > ARCHIVE_BASE && byId[root] ? (rootAu[root] || 0) : oldAu;
+    if (root !== oldRoot || au !== oldAu) stmts.push(q(env, `UPDATE posts SET root_id = ?, au = ?, rev = ${REV_NOW} WHERE id = ?`, root, au, id));
+  });
+  if (stmts.length) await writeInGroups(c, stmts, 400); // 무료 요금제는 요청 하나에 DB 호출 50번까지라 크게 묶습니다
+  const roots = {};
+  recs.forEach(x => { roots[x.newRoot] = true; });
+  return { posts: recs.length, threads: Object.keys(roots).length, linked: recs.filter(x => x.newReply).length };
+}
+
+/**
+ * 보관함: 가져온 글을 타래별로 묶은 목록
+ * filter: 'shared'(두 사람 이상이 쓴 타래) | 'all' | 'auto'(두 사람 모두 가져왔으면 shared)
+ */
+export async function apiArchive(c, token, offset, order, filter, au) {
+  const me = await auth(c, token);
+  const env = c.env;
+  const res = { threads: [], total: 0, totalAll: 0, posts: 0, mine: 0, nextOffset: 0, importers: 0, filter: 'all' };
+  // 묶을 때는 본문 없이 번호·시각만 읽고, 화면에 보낼 첫 글만 풉니다
+  const [arch, site] = await batch(env, [
+    q(env, 'SELECT id, user_id, created_at, root_id, au FROM posts WHERE id > ? AND deleted = 0', ARCHIVE_BASE),
+    q(env, 'SELECT id, user_id, created_at, root_id, au FROM posts WHERE id < ? AND root_id > ? AND deleted = 0', ARCHIVE_BASE, ARCHIVE_BASE),
+  ]);
+  if (!arch.length) return res;
+  const groups = {};
+  const add = p => {
+    let g = groups[p.rootId];
+    if (!g) g = groups[p.rootId] = { rootId: p.rootId, count: 0, firstAt: Infinity, lastAt: 0, users: {}, root: null, first: null };
+    g.count++;
+    g.users[p.userId] = true;
+    if (p.createdAt < g.firstAt) { g.firstAt = p.createdAt; g.first = p; }
+    if (p.createdAt > g.lastAt) g.lastAt = p.createdAt;
+    if (p.id === p.rootId) g.root = p;
+  };
+  const meta = r => ({ id: Number(r.id), userId: Number(r.user_id), createdAt: Number(r.created_at) || 0, rootId: Number(r.root_id) || Number(r.id), au: Number(r.au) || 0 });
+  const importers = {};
+  arch.map(meta).forEach(p => {
+    res.posts++;
+    if (p.userId === me.id) res.mine++;
+    importers[p.userId] = true;
+    add(p);
+  });
+  site.map(meta).forEach(p => { if (groups[p.rootId]) add(p); });
+  res.importers = Object.keys(importers).length;
+  res.filter = filter === 'shared' || filter === 'all' ? filter : (res.importers >= 2 ? 'shared' : 'all');
+  let list = Object.values(groups);
+  res.totalAll = list.length;
+  if (res.filter === 'shared') list = list.filter(g => Object.keys(g.users).length >= 2);
+  if (au !== undefined && au !== null && au !== '' && au !== 'all') {
+    const want = Number(au) || 0;
+    list = list.filter(g => ((g.root || g.first).au || 0) === want);
+  }
+  list.sort((a, b) => (order === 'asc' ? a.firstAt - b.firstAt : b.firstAt - a.firstAt));
+  offset = Math.max(0, Number(offset) || 0);
+  const size = 30;
+  res.total = list.length;
+  const page = list.slice(offset, offset + size);
+  const heads = page.map(g => (g.root || g.first).id);
+  const full = new Map();
+  if (heads.length) (await rowsToPosts(env, await all(env, `SELECT * FROM posts WHERE id IN (${heads.map(() => '?').join(',')})`, ...heads))).forEach(p => full.set(p.id, p));
+  res.threads = page.map((g, i) => ({ rootId: g.rootId, post: full.get(heads[i]), count: g.count, firstAt: g.firstAt, lastAt: g.lastAt, userIds: Object.keys(g.users).map(Number) }));
+  res.nextOffset = offset + size < list.length ? offset + size : 0;
+  return res;
+}
+
+/**
+ * 내가 가져온 글을 모두 지웁니다. 번호와 연결 정보는 남기고 내용만 비웁니다.
+ * 같은 아카이브를 다시 가져오면 같은 번호로 되살아나 타래가 그대로 이어집니다.
+ */
+export async function apiClearMyImport(c, token) {
+  const me = await auth(c, token);
+  const env = c.env;
+  const res = await batch(env, [
+    q(env, BUMP_REV),
+    q(env, `UPDATE posts SET content = '', cw = '', media = '', deleted = 1, pub = CASE WHEN pub > 0 THEN -pub ELSE pub END, rev = ${REV_NOW}
+      WHERE id > ? AND user_id = ? AND NOT (deleted = 1 AND content = '') AND IFNULL(visibility, '') != ? RETURNING id`, ARCHIVE_BASE, me.id, REMOVED),
+  ]);
+  await dropPostMedia(env, res[1].map(r => Number(r.id))); // R2에 둔 사진 파일도(다시 가져오면 다시 올라감)
+  c.changed(Number(res[0][0].n));
+  const map = await actorMap(env);
+  Object.keys(map).forEach(a => { if (map[a] === me.id) delete map[a]; });
+  await setMetaStmt(env, 'masto_actors', JSON.stringify(map)).run();
+  const linked = await relinkArchive(c);
+  return { cleared: res[1].length, left: linked.posts };
+}
+
+/** 내보내기(나눠서): cursor = { t: 작성 시각, id } 다음부터 1000개. 첫 쪽에 사람·세계관도 */
+export async function apiExportPage(c, token, cursor) {
+  await auth(c, token);
+  const env = c.env;
+  const t = Number(cursor && cursor.t) || 0;
+  const id = Number(cursor && cursor.id) || 0;
+  const size = 1000;
+  const rows = await all(env, 'SELECT * FROM posts WHERE deleted = 0 AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at, id LIMIT ?', t, t, id, size + 1);
+  const posts = await rowsToPosts(env, rows.slice(0, size));
+  const out = { posts, next: rows.length > size ? { t: posts[posts.length - 1].createdAt, id: posts[posts.length - 1].id } : null };
+  if (!cursor) {
+    out.site = c.conf.title;
+    out.exportedAt = Date.now();
+    out.users = await publicUsers(env, c.users);
+    out.aus = await publicAus(env, await all(env, 'SELECT * FROM aus WHERE deleted = 0 ORDER BY id'));
+  }
+  return out;
+}
+
+// ───── 통째 백업(암호문 그대로) → 구글 드라이브 ─────
+const BACKUP_TABLES = ['counters', 'meta', 'users', 'posts', 'mentions', 'aus', 'settings', 'media_files'];
+
+function stamp() {
+  const d = new Date(Date.now() + 9 * 3600e3); // 한국 시각
+  const p = n => String(n).padStart(2, '0');
+  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + p(d.getUTCMinutes());
+}
+
+/** 데이터베이스를 통째로(로그인 기록 빼고, 글은 암호문 그대로) JSON으로 만들어 도우미에게 맡깁니다 */
+export async function dbBackup(c, label) {
+  const env = c.env;
+  if (!(await helperReady(env))) throw new Error('구글 도우미가 연결되지 않아 드라이브에 백업할 수 없습니다. 설정 → 구글 도우미에서 먼저 연결하세요.');
+  const tables = {};
+  for (const t of BACKUP_TABLES) {
+    const rows = [];
+    // 한 번에 너무 많이 읽지 않도록 나눠 읽습니다
+    for (let off = 0; ; off += 2000) {
+      const part = await all(env, `SELECT * FROM ${t} LIMIT 2000 OFFSET ?`, off);
+      rows.push(...part);
+      if (part.length < 2000) break;
+    }
+    tables[t] = rows;
+  }
+  const name = c.conf.title + ' 백업 ' + stamp() + ' ' + label + '.json';
+  const content = JSON.stringify({ format: 'rp-d1-backup', v: 1, at: Date.now(), note: '글은 암호문 그대로입니다. 복원할 때 같은 암호화 키(ENC_KEY)가 필요합니다.', tables });
+  const r = await helperCall(env, 'file', { name, mime: 'application/json', content, folder: 'backup' });
+  await setMetaStmt(env, 'last_backup', JSON.stringify({ at: Date.now(), name: r.name, url: r.url, label })).run();
+  return r;
+}
+
+export async function apiDriveBackup(c, token) {
+  const me = await auth(c, token);
+  await takeRate(c.env, 'backup', 1, 60);
+  void me;
+  return dbBackup(c, '수동');
+}
+
+export async function apiBackupInfo(c, token) {
+  await auth(c, token);
+  const [auto, last] = await Promise.all([getMeta(c.env, 'auto_backup'), getMeta(c.env, 'last_backup')]);
+  let l = null;
+  try { l = last ? JSON.parse(last) : null; } catch (e) { l = null; }
+  return { helper: await helperReady(c.env), auto: auto === '1', last: l };
+}
+
+export async function apiSetAutoBackup(c, token, on) {
+  await auth(c, token);
+  if (on && !(await helperReady(c.env))) throw new Error('구글 도우미를 먼저 연결해야 자동 백업을 켤 수 있습니다.');
+  await setMetaStmt(c.env, 'auto_backup', on ? '1' : '0').run();
+  return apiBackupInfo(c, token);
+}
+
+/** 하루 한 번(예약 실행): 켜져 있으면 통째 백업 */
+export async function dailyJob(c) {
+  if ((await getMeta(c.env, 'auto_backup')) === '1' && await helperReady(c.env)) {
+    try { await dbBackup(c, '자동'); } catch (e) { console.error('auto backup', e); }
+  }
+}

@@ -1,0 +1,463 @@
+// 글: 첫 화면, 타임라인, 타래, 알림 목록, 쓰기·고치기·지우기, 바뀐 것 받기(동기화)
+//
+// 동기화 방식: 글이 바뀔 때마다 counters.rev를 1 올리고 그 글의 rev 칸에 적습니다(만든 때는 crev에도).
+// 브라우저는 마지막으로 받은 rev만 보내고, 서버는 그보다 큰 rev의 글만 돌려줍니다(색인으로 바로 찾음).
+import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_MAX, CW_IMPORT_MAX, DEFAULT_COLORS, cleanText, cleanLine, mentionIds, mentionStr, parseMentions, normSite } from './util.js';
+import { q, first, batch, BUMP_REV, REV_NOW, nextSeq, setMetaStmt, takeRate } from './db.js';
+import { enc, dec, pubKey } from './crypto.js';
+import { auth, publicUser, publicUsers, rowToUser } from './accounts.js';
+import { liveAusStmt, publicAus, publicAu, rowToAu, auId } from './aus.js';
+import { BOT_ID, BOT_META_SQL, botFromRows, publicBot, callsBot, runCommands } from './bot.js';
+import { PLUGINS_SQL, pluginsFromRows, botExtras, publicPlugins, publicCode, decoratePosts } from './plugins.js';
+import { parseTheme } from './theme.js';
+import { cleanMedia, r2Keys, encMedia, decMedia, checkR2, attachStmt, dropR2, dropPostMedia, mediaInfo } from './media.js';
+
+const POLL_MAX_ROWS = 150; // 한 번에 받을 바뀐 글 수. 넘으면 처음부터 다시 받게 합니다
+const MAX_SITE_ID = "SELECT IFNULL(MAX(id), 0) AS n FROM posts WHERE id < " + ARCHIVE_BASE;
+
+// ───── 글 행 → 화면용 ─────
+export async function rowToPost(env, r) {
+  const id = Number(r.id);
+  const deleted = !!Number(r.deleted);
+  const [content, cw, media] = deleted ? ['', '', []] : await Promise.all([dec(env, r.content, 'post:' + id), dec(env, r.cw, 'post:' + id + ':cw'), decMedia(env, r.media, id)]);
+  const p = {
+    id, userId: Number(r.user_id), content, createdAt: Number(r.created_at) || 0,
+    replyToId: Number(r.reply_to) || 0, rootId: Number(r.root_id) || id, mentions: parseMentions(r.mentions),
+    editedAt: Number(r.edited_at) || 0, deleted, au: Number(r.au) || 0, cw,
+  };
+  if (media.length) p.media = media; // 사진이 있을 때만(대부분의 글은 없음)
+  const v = Number(r.pub) || 0;
+  p.pub = v > 0 && !deleted;
+  p.pubKey = p.pub ? await pubKey(env, id, v) : '';
+  if (Number(r.imported)) {
+    p.imported = true;
+    const legacy = String(r.source_uri || '');
+    p.sourceUri = (await dec(env, r.source_enc, 'post:' + id + ':uri')) || (/^https?:\/\//.test(legacy) ? legacy : '');
+    if (!p.replyToId && r.source_reply) p.orphan = true;
+  }
+  return p;
+}
+export function rowsToPosts(env, rows) { return Promise.all(rows.map(r => rowToPost(env, r))); }
+
+// ───── 설정(브라우저로 보내는 값) ─────
+export function publicConfig(c, storedSite) {
+  const C = c.conf;
+  const site = C.siteUrl || normSite(storedSite);
+  return {
+    title: C.title, maxPost: C.maxPost, pageSize: C.pageSize,
+    pollMs: 2000, pollHiddenMs: 0, livePollMs: 30000,
+    needInvite: true, // 가입 코드는 늘 필요(없거나 약하면 가입이 막힘) maxAccounts: C.maxAccounts, colors: DEFAULT_COLORS,
+    importMax: IMPORT_MAX_LENGTH, archiveBase: ARCHIVE_BASE,
+    appUrl: site, siteUrl: site, gasUrl: '', siteFixed: !!C.siteUrl, maxAus: C.maxAus,
+    bot: true, plugins: true, edition: 'github', // 자동봇·플러그인(설정형+코드형)
+    backend: 'cf', live: true, pwIt: C.pwIterations,
+  };
+}
+
+/** 사이트 주소 기억하기: 처음 들어온 주소, 또는 *.pages.dev에서 내 도메인으로 옮겼을 때 */
+function rememberSiteStmt(c, client, stored) {
+  if (c.conf.siteUrl || !client) return null;
+  const https = v => (/^https:/.test(v) ? v : '');
+  const cur = normSite(stored);
+  const explicit = https(normSite(client.siteUrl));
+  if (explicit) return cur !== explicit ? setMetaStmt(c.env, 'site_url', explicit) : null;
+  const origin = https(normSite(client.origin));
+  if (!origin || origin === cur) return null;
+  const pagesDev = u => /\.pages\.dev\/$/.test(u);
+  return !cur || (pagesDev(cur) && !pagesDev(origin)) ? setMetaStmt(c.env, 'site_url', origin) : null;
+}
+
+function counterMap(rows) {
+  const m = {};
+  rows.forEach(r => { m[r.k] = Number(r.n) || 0; });
+  return m;
+}
+function metaMap(rows) {
+  const m = {};
+  rows.forEach(r => { m[r.k] = r.v; });
+  return m;
+}
+
+export async function apiPublic(c) {
+  const [cnt, meta] = await batch(c.env, [
+    q(c.env, "SELECT k, n FROM counters WHERE k = 'theme_v'"),
+    q(c.env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url')"),
+  ]);
+  const M = metaMap(meta);
+  return { cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: counterMap(cnt).theme_v || 0 };
+}
+
+// ───── 목록 ─────
+function pageSize(c) { return c.conf.pageSize; }
+
+function timelineStmt(c, beforeId, au) {
+  const before = Math.min(Number(beforeId) || ARCHIVE_BASE, ARCHIVE_BASE);
+  const lim = pageSize(c) + 1;
+  if (au === undefined || au === null || au === '' || au === 'all') {
+    return q(c.env, 'SELECT * FROM posts WHERE id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?', before, lim);
+  }
+  return q(c.env, 'SELECT * FROM posts WHERE au = ? AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?', Number(au) || 0, before, lim);
+}
+function isAuArg(au) { return !(au === undefined || au === null || au === '' || au === 'all'); }
+
+async function page(c, rows) {
+  const size = pageSize(c);
+  const hasMore = rows.length > size;
+  const posts = await decoratePosts(c, await rowsToPosts(c.env, rows.slice(0, size)));
+  return { posts, hasMore, cursor: posts.length ? posts[posts.length - 1].id : 0 };
+}
+
+export async function apiBootstrap(c, token, client) {
+  const env = c.env;
+  await auth(c, token, [
+    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v')"),
+    q(env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url', 'media_store')"),
+    liveAusStmt(env),
+    timelineStmt(c, 0),
+    q(env, MAX_SITE_ID),
+    q(env, BOT_META_SQL),
+    q(env, PLUGINS_SQL),
+  ]);
+  const [cnt, meta, aus, rows, last, botRows, plugRows] = c.extra;
+  const C = counterMap(cnt);
+  const M = metaMap(meta);
+  const remember = rememberSiteStmt(c, client, M.site_url);
+  if (remember) { await remember.run(); M.site_url = (await first(env, "SELECT v FROM meta WHERE k = 'site_url'") || {}).v; }
+  const [me, users, ausOut, pg, bot, media] = await Promise.all([publicUser(env, c.me), publicUsers(env, c.users), publicAus(env, aus), page(c, rows), botFromRows(env, botRows), mediaInfo(env, M.media_store)]);
+  return {
+    me, users, aus: ausOut, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
+    posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
+    now: Date.now(), cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: C.theme_v || 0,
+  };
+}
+
+export async function apiTimeline(c, token, beforeId, au) {
+  await auth(c, token, [timelineStmt(c, beforeId, au), q(c.env, MAX_SITE_ID)]);
+  const [rows, last] = c.extra;
+  const pg = await page(c, rows);
+  const out = { posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore };
+  if (isAuArg(au)) out.au = Number(au) || 0;
+  return out;
+}
+
+export async function apiUserPosts(c, token, userId, beforeId, au) {
+  userId = Number(userId) || 0;
+  const before = Math.min(Number(beforeId) || ARCHIVE_BASE, ARCHIVE_BASE);
+  const lim = pageSize(c) + 1;
+  const stmt = isAuArg(au)
+    ? q(c.env, 'SELECT * FROM posts WHERE user_id = ? AND au = ? AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?', userId, Number(au) || 0, before, lim)
+    : q(c.env, 'SELECT * FROM posts WHERE user_id = ? AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?', userId, before, lim);
+  await auth(c, token, [stmt]);
+  return page(c, c.extra[0]);
+}
+
+export async function apiNotifications(c, token, beforeId) {
+  const before = Math.min(Number(beforeId) || ARCHIVE_BASE, ARCHIVE_BASE);
+  // 로그인 확인과 함께 읽으므로 내 번호는 토큰으로 찾습니다
+  await auth(c, token, th => [q(c.env, `SELECT p.* FROM sessions s JOIN mentions m ON m.user_id = s.user_id JOIN posts p ON p.id = m.post_id
+    WHERE s.token_hash = ?1 AND m.post_id < ?2 AND p.deleted = 0 AND p.user_id != s.user_id ORDER BY m.post_id DESC LIMIT ?3`,
+  th, before, pageSize(c) + 1)]);
+  return page(c, c.extra[0]);
+}
+
+export async function apiThread(c, token, postId) {
+  postId = Number(postId) || 0;
+  await auth(c, token, [q(c.env, 'SELECT * FROM posts WHERE root_id = (SELECT root_id FROM posts WHERE id = ?) ORDER BY created_at, id', postId)]);
+  const rows = c.extra[0];
+  const focus = rows.find(r => Number(r.id) === postId);
+  if (!focus) throw new Error('글을 찾을 수 없습니다.');
+  const rootId = Number(focus.root_id) || postId;
+  // 지운 글은 그 아래에 아직 남은 답글이 있을 때만 '삭제된 글' 자리로 남깁니다(타래가 끊기지 않게)
+  const parentOf = new Map(rows.map(r => [Number(r.id), Number(r.reply_to) || 0]));
+  const needed = new Set();
+  rows.forEach(r => {
+    if (Number(r.deleted)) return;
+    for (let up = parentOf.get(Number(r.id)), guard = 0; up && !needed.has(up) && guard < 10000; up = parentOf.get(up), guard++) needed.add(up);
+  });
+  const keep = rows.filter(r => !Number(r.deleted) || needed.has(Number(r.id)));
+  const posts = await decoratePosts(c, await rowsToPosts(c.env, keep));
+  const root = posts.find(p => p.id === rootId);
+  return { rootId, focusId: postId, posts, au: root ? root.au : Number(focus.au) || 0 };
+}
+
+// ───── 바뀐 것 받기 ─────
+export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _visible) {
+  const env = c.env;
+  sinceRev = Number(sinceRev);
+  sinceId = Number(sinceId) || 0;
+  const valid = Number.isFinite(sinceRev) && sinceRev >= 0;
+  await auth(c, token, [
+    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v')"),
+    q(env, 'SELECT * FROM posts WHERE rev > ? ORDER BY rev, id LIMIT ?', valid ? sinceRev : Number.MAX_SAFE_INTEGER, POLL_MAX_ROWS + 1),
+    q(env, BOT_META_SQL),
+    q(env, PLUGINS_SQL),
+  ]);
+  const [cnt, rows, botRows, plugRows] = c.extra;
+  const C = counterMap(cnt);
+  const out = { rev: C.rev || 0, now: Date.now(), themeV: C.theme_v || 0 };
+  if (Number(themeV) !== out.themeV) out.theme = parseTheme((await first(env, "SELECT v FROM meta WHERE k = 'theme'") || {}).v);
+  if (valid && out.rev === sinceRev) return out;
+  // 처음 보는 번호(데이터를 옮겼거나 오래 쉬었음)이거나 바뀐 글이 너무 많으면 처음부터 다시 받게 합니다
+  if (!valid || sinceRev > out.rev || rows.length > POLL_MAX_ROWS) {
+    out.resync = true;
+    return out;
+  }
+  // 새 글: 브라우저가 마지막으로 받은 뒤에 만들어진 글(crev). 나머지는 고친·지운 글
+  const fresh = rows.filter(r => Number(r.crev) > sinceRev && Number(r.id) < ARCHIVE_BASE);
+  const upd = rows.filter(r => !(Number(r.crev) > sinceRev && Number(r.id) < ARCHIVE_BASE));
+  const [posts, updated, users, aus, bot] = await Promise.all([
+    rowsToPosts(env, fresh.sort((a, b) => a.id - b.id)), rowsToPosts(env, upd),
+    publicUsers(env, c.users), (async () => publicAus(env, (await liveAusStmt(env).all()).results || []))(),
+    botFromRows(env, botRows),
+  ]);
+  await decoratePosts(c, posts.concat(updated));
+  out.posts = posts;
+  out.updated = updated;
+  out.lastId = posts.reduce((m, p) => Math.max(m, p.id), sinceId);
+  out.users = users;
+  out.aus = aus;
+  out.bot = publicBot(bot);
+  out.plugins = publicPlugins(pluginsFromRows(plugRows));
+  out.code = publicCode(pluginsFromRows(plugRows));
+  return out;
+}
+
+// ───── 쓰기 ─────
+export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, mediaArg) {
+  const env = c.env;
+  content = cleanText(content, c.conf.maxPost, '글');
+  const media = cleanMedia(mediaArg);
+  if (!content.trim() && !media.length) throw new Error('내용을 입력해 주세요.');
+  cw = cleanLine(cw, CW_MAX, 'CW 문구');
+  replyToId = Number(replyToId) || 0;
+  // 명령([ ])이 있을 때만 봇 설정을 함께 읽습니다
+  const maybeBot = content.indexOf('[') >= 0;
+  const me = await auth(c, token, [
+    q(env, 'SELECT id, user_id, root_id, au, deleted, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid FROM posts p WHERE id = ?', replyToId),
+    ...(maybeBot ? [q(env, BOT_META_SQL), q(env, PLUGINS_SQL)] : []),
+  ]);
+  const keys = r2Keys(media);
+  if (keys.length) await checkR2(env, keys, me.id, 0);
+  let parent = null;
+  let au = 0;
+  if (replyToId) {
+    const r = c.extra[0][0];
+    if (!r || Number(r.deleted)) throw new Error('답글을 달 글이 없거나 삭제되었습니다.');
+    parent = { id: Number(r.id), userId: Number(r.user_id), rootId: Number(r.root_id) || Number(r.id), au: Number(r.au) || 0 };
+    // 봇 답글에 이어 쓰면, 봇을 부른 사람에게 답글을 단 것으로 봅니다(알림이 그 사람에게 가도록)
+    if (parent.userId === BOT_ID) parent.userId = Number(r.parent_uid) || 0;
+    au = parent.au;
+  } else {
+    au = await auId(env, auIdArg);
+  }
+  const id = await nextSeq(env, 'post_seq');
+  if (id >= ARCHIVE_BASE) throw new Error('글 번호가 가득 찼습니다.');
+  const rootId = parent ? parent.rootId : id;
+  const mentions = mentionIds(content, c.users, me.id, parent);
+  const now = Date.now();
+  const [encContent, encCw, encM] = await Promise.all([enc(env, content, 'post:' + id), enc(env, cw, 'post:' + id + ':cw'), encMedia(env, media, id)]);
+  const stmts = [
+    q(env, BUMP_REV),
+    // 답글이면 넣는 순간 원글이 아직 있는지 한 번 더 확인합니다
+    q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, au, cw, rev, crev, media)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV_NOW}, ${REV_NOW}, ?
+      WHERE ? = 0 OR EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0) RETURNING rev`,
+    id, me.id, encContent, now, replyToId, rootId, mentionStr(mentions), au, encCw, encM, replyToId, replyToId),
+    ...mentions.map(uid => q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)', uid, id, id)),
+  ];
+  if (keys.length) stmts.push(attachStmt(env, keys, me.id, id));
+  // 자동봇: 이 글이 봇을 불렀고 명령이 있으면, 결과를 서버에서 뽑아 바로 답글로 붙입니다(같은 묶음이라 글이 들어갈 때만 들어감)
+  let botPost = null;
+  if (maybeBot) {
+    const b = await botFromRows(env, c.extra[1]);
+    const lines = callsBot(content, b, c.users) ? runCommands(content, b, botExtras(pluginsFromRows(c.extra[2]))) : [];
+    if (lines.length) {
+      const bid = await nextSeq(env, 'post_seq');
+      const text = lines.join('\n').slice(0, c.conf.maxPost);
+      const [encB, encBcw] = await Promise.all([enc(env, text, 'post:' + bid), enc(env, cw, 'post:' + bid + ':cw')]);
+      stmts.push(q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, au, cw, rev, crev)
+        SELECT ?, ?, ?, ?, ?, ?, '', ?, ?, ${REV_NOW}, ${REV_NOW} WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)`,
+      bid, BOT_ID, encB, now + 1, id, rootId, au, encBcw, id));
+      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId, mentions: [], editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '' };
+    }
+  }
+  const res = await batch(env, stmts);
+  if (!res[1].length) throw new Error('답글을 달 글이 없거나 삭제되었습니다.');
+  const post = {
+    id, userId: me.id, content, createdAt: now, replyToId, rootId, mentions,
+    editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '',
+  };
+  if (media.length) post.media = media;
+  c.changed(Number(res[0][0].n), { newPost: post }); // 알림은 사람이 쓴 글로만
+  if (botPost) post.bot = botPost;
+  return post;
+}
+
+const POST_AND_PARENT = 'SELECT p.*, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid, ' +
+  '(SELECT user_id FROM posts WHERE id = (SELECT reply_to FROM posts WHERE id = p.reply_to)) AS gparent_uid FROM posts p WHERE p.id = ?';
+
+export async function apiEditPost(c, token, postId, content, cw, mediaArg) {
+  const env = c.env;
+  postId = Number(postId) || 0;
+  const archived = postId > ARCHIVE_BASE;
+  content = cleanText(content, archived ? IMPORT_MAX_LENGTH : c.conf.maxPost, '글');
+  cw = cleanLine(cw, archived ? CW_IMPORT_MAX : CW_MAX, 'CW 문구');
+  const keep = mediaArg === undefined || mediaArg === null; // 사진 목록을 보내지 않으면 그대로 둡니다
+  const asked = keep ? null : cleanMedia(mediaArg);
+  const me = await auth(c, token, [q(env, POST_AND_PARENT, postId)]);
+  const r = c.extra[0][0];
+  if (!r || Number(r.deleted)) throw new Error('글을 찾을 수 없습니다.');
+  if (Number(r.user_id) !== me.id) throw new Error('내 글만 수정할 수 있습니다.');
+  const before = await decMedia(env, r.media, postId);
+  const media = keep ? before : asked;
+  if (!content.trim() && !media.length) throw new Error('내용을 입력해 주세요.');
+  const oldKeys = r2Keys(before);
+  const newKeys = r2Keys(media);
+  const added = newKeys.filter(k => oldKeys.indexOf(k) < 0);
+  const removed = oldKeys.filter(k => newKeys.indexOf(k) < 0);
+  if (added.length) await checkR2(env, added, me.id, postId);
+  const parent = r.parent_uid != null ? { userId: Number(r.parent_uid) === BOT_ID ? Number(r.gparent_uid) || 0 : Number(r.parent_uid) } : null;
+  const mentions = mentionIds(content, c.users, me.id, parent);
+  const now = Date.now();
+  const [encContent, encCw, encM] = await Promise.all([enc(env, content, 'post:' + postId), enc(env, cw, 'post:' + postId + ':cw'), keep ? '' : encMedia(env, media, postId)]);
+  const stmts = [
+    q(env, BUMP_REV),
+    keep
+      ? q(env, `UPDATE posts SET content = ?, cw = ?, mentions = ?, edited_at = ?, rev = ${REV_NOW} WHERE id = ? AND user_id = ? AND deleted = 0 RETURNING id`,
+        encContent, encCw, mentionStr(mentions), now, postId, me.id)
+      : q(env, `UPDATE posts SET content = ?, cw = ?, mentions = ?, edited_at = ?, media = ?, rev = ${REV_NOW} WHERE id = ? AND user_id = ? AND deleted = 0 RETURNING id`,
+        encContent, encCw, mentionStr(mentions), now, encM, postId, me.id),
+  ];
+  if (!archived) {
+    stmts.push(q(env, 'DELETE FROM mentions WHERE post_id = ?', postId));
+    mentions.forEach(uid => stmts.push(q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)', uid, postId, postId)));
+  }
+  if (added.length) stmts.push(attachStmt(env, added, me.id, postId));
+  const res = await batch(env, stmts);
+  if (!res[1].length) throw new Error('글을 찾을 수 없습니다.');
+  if (removed.length) await dropR2(env, removed);
+  c.changed(Number(res[0][0].n));
+  const p = await rowToPost(env, r);
+  Object.assign(p, { content, cw, mentions, editedAt: now });
+  if (media.length) p.media = media; else delete p.media;
+  return p;
+}
+
+/** 글 번호는 남기고 내용·CW·멘션을 바로 비웁니다. 답글이 달린 글이면 타래에 '삭제된 글' 자리만 남습니다 */
+export async function apiDeletePost(c, token, postId) {
+  const env = c.env;
+  postId = Number(postId) || 0;
+  const me = await auth(c, token, [q(env, POST_AND_PARENT, postId)]);
+  const r = c.extra[0][0];
+  if (!r || Number(r.deleted)) return { id: postId, deleted: true };
+  const owner = Number(r.user_id);
+  const botOfMine = owner === BOT_ID && Number(r.parent_uid) === me.id; // 내가 부른 봇의 답글
+  if (owner !== me.id && !botOfMine) throw new Error('내 글만 삭제할 수 있습니다.');
+  const hadMedia = !!r.media;
+  const res = await batch(env, [
+    q(env, BUMP_REV),
+    q(env, `UPDATE posts SET deleted = 1, content = '', cw = '', mentions = ''${hadMedia ? ", media = ''" : ''},
+        pub = CASE WHEN pub > 0 THEN -pub ELSE pub END,
+        source_enc = CASE WHEN imported = 1 THEN '' ELSE source_enc END,
+        visibility = CASE WHEN imported = 1 THEN 'removed' ELSE visibility END,
+        rev = ${REV_NOW}
+      WHERE id = ? AND user_id = ?`, postId, owner),
+    q(env, 'DELETE FROM mentions WHERE post_id = ?', postId),
+  ]);
+  if (hadMedia) await dropPostMedia(env, [postId]); // R2에 둔 사진은 파일까지 지웁니다(드라이브 사진은 드라이브에 남음)
+  c.changed(Number(res[0][0].n));
+  const p = await rowToPost(env, Object.assign({}, r, { deleted: 1 }));
+  return p;
+}
+
+// ───── 공개 링크 ─────
+// 글쓴이가 글마다 켜고 끕니다. 켜면 '번호-열쇠' 링크로 로그인 없이 그 글 하나만 볼 수 있습니다.
+// 열쇠는 HMAC(번호, 버전)이라 DB에는 버전 숫자만 남고, 끄면 바로 막히며, 다시 켜면 새 열쇠가 됩니다.
+export async function apiSetPublic(c, token, postId, on) {
+  postId = Number(postId) || 0;
+  const me = await auth(c, token, [q(c.env, 'SELECT * FROM posts WHERE id = ?', postId)]);
+  const r = c.extra[0][0];
+  if (!r || Number(r.deleted)) throw new Error('글을 찾을 수 없습니다.');
+  if (Number(r.user_id) !== me.id) throw new Error('공개 링크는 글쓴이만 켜고 끌 수 있습니다.');
+  const v = Number(r.pub) || 0;
+  const nv = on ? (v > 0 ? v : Math.abs(v) + 1) : (v > 0 ? -v : v);
+  if (nv !== v) {
+    const res = await batch(c.env, [q(c.env, BUMP_REV), q(c.env, `UPDATE posts SET pub = ?, rev = ${REV_NOW} WHERE id = ?`, nv, postId)]);
+    c.changed(Number(res[0][0].n));
+  }
+  return rowToPost(c.env, Object.assign({}, r, { pub: nv }));
+}
+
+/** 로그인 없이: 공개 링크로 글 하나 */
+export async function apiPublicPost(c, ref) {
+  const nope = () => new Error('존재하지 않는 글이거나 공개가 꺼진 글입니다.');
+  const m = String(ref || '').match(/^(\d{1,9})-([A-Za-z0-9_-]{16,40})$/);
+  if (!m) throw nope();
+  const env = c.env;
+  const id = Number(m[1]);
+  const [rows, cnt, meta] = await batch(env, [
+    q(env, 'SELECT * FROM posts WHERE id = ?', id),
+    q(env, "SELECT k, n FROM counters WHERE k = 'theme_v'"),
+    q(env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url')"),
+  ]);
+  const r = rows[0];
+  const v = r ? Number(r.pub) || 0 : 0;
+  if (!r || !(v > 0) || Number(r.deleted)) throw nope();
+  const want = await pubKey(env, id, v);
+  let diff = want.length ^ m[2].length;
+  for (let i = 0; i < Math.min(want.length, m[2].length); i++) diff |= want.charCodeAt(i) ^ m[2].charCodeAt(i);
+  if (diff) throw nope();
+  const p = await rowToPost(env, r);
+  const [urow, arow] = await batch(env, [
+    q(env, 'SELECT * FROM users WHERE id = ?', p.userId),
+    q(env, 'SELECT * FROM aus WHERE id = ? AND deleted = 0', p.au || 0),
+  ]);
+  const base = urow[0] ? await publicUser(env, rowToUser(urow[0])) : { handle: 'unknown', displayName: '알 수 없음', avatarUrl: '', color: '#8a879c' };
+  const author = { handle: base.handle, displayName: base.displayName, avatarUrl: base.avatarUrl, color: base.color };
+  let auName = '';
+  if (p.au && arow[0]) {
+    const pa = await publicAu(env, rowToAu(arow[0]));
+    auName = pa.name;
+    const pr = pa.profiles[p.userId];
+    if (pr) {
+      if (pr.name) author.displayName = pr.name;
+      if (pr.avatarUrl) author.avatarUrl = pr.avatarUrl;
+      if (pr.color) author.color = pr.color;
+    }
+  }
+  const M = metaMap(meta);
+  return {
+    post: { id: p.id, content: p.content, cw: p.cw, createdAt: p.createdAt, editedAt: p.editedAt, imported: !!p.imported, media: p.media || [] },
+    author, auName,
+    cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: counterMap(cnt).theme_v || 0,
+  };
+}
+
+// ───── 사이트 주소 ─────
+export async function apiSaveSiteUrl(c, token, url) {
+  const me = await auth(c, token);
+  const env = c.env;
+  if (c.conf.siteUrl) throw new Error('사이트 주소는 서버 설정(wrangler.toml의 SITE_URL)으로 지정되어 있습니다. 변경하려면 그 값을 수정한 뒤 다시 배포하세요.');
+  url = String(url || '').trim();
+  if (!url) {
+    await q(env, "DELETE FROM meta WHERE k = 'site_url'").run();
+    return publicConfig(c, '');
+  }
+  if (!/^[a-z]+:\/\//i.test(url)) url = 'https://' + url;
+  url = url.replace(/^(https:\/\/[^/?#]+)[/?#].*$/i, '$1/');
+  const v = /^https:/.test(url) ? normSite(url) : '';
+  if (!v) throw new Error('https://로 시작하는 도메인 주소를 입력해 주세요. 예: https://rp.example.com');
+  await takeRate(env, 'site_' + me.id, 10, 3600);
+  let found = false;
+  try {
+    const r = await fetch(v, { redirect: 'follow', headers: { 'User-Agent': 'rp-api site check' } });
+    const body = await r.text();
+    found = r.status === 200 && /<script src="config\.js/.test(body) && /manifest\.webmanifest/.test(body);
+  } catch (e) { found = false; }
+  if (!found) {
+    throw new Error('그 주소에서 이 사이트를 찾지 못했습니다. Cloudflare에서 도메인 연결이 완료되어 https로 열리는지 확인하세요. ' +
+      '확인이 계속 되지 않으면 site/config.js의 siteUrl에 주소를 입력해 다시 올려도 됩니다.');
+  }
+  await setMetaStmt(env, 'site_url', v).run();
+  return publicConfig(c, v);
+}

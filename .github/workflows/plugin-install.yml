@@ -1,0 +1,43 @@
+# 플러그인 설치: 코드 플러그인(투표·링크 미리보기 등)을 이 저장소의 plugins/ 폴더에 넣습니다.
+# 쓰는 법: 이 저장소 → Actions → '플러그인 설치' → Run workflow → 카탈로그 id(예: poll)나 플러그인 폴더 주소를 넣고 실행
+# 넣으면 Cloudflare가 자동으로 다시 배포합니다(1~3분). 같은 id를 다시 입력하면 새 버전으로 업데이트합니다.
+# 코드 플러그인은 사이트의 모든 글과 로그인 정보에 접근할 수 있습니다. 신뢰할 수 있는 곳에서 받은 것만 설치하세요.
+# (봇 명령·테마 같은 설정형 플러그인은 사이트의 설정 → 플러그인에서 설치합니다)
+name: 플러그인 설치
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: '카탈로그 id(예: poll) 또는 플러그인 폴더 주소(https://…)'
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 플러그인 받기
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: node tools/plugin-get.mjs "$SOURCE"
+      - name: 묶어 보기(문제가 있으면 여기서 멈춰요)
+        run: node tools/build-plugins.mjs
+      - name: 저장소에 넣기
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          git config user.name "lychee-plugins"
+          git config user.email "lychee-plugins@users.noreply.github.com"
+          git add plugins
+          if git diff --cached --quiet; then
+            echo "변경된 내용이 없습니다(이미 같은 버전이 설치되어 있습니다)."
+            exit 0
+          fi
+          git commit -m "플러그인 설치: ${SOURCE}"
+          git push origin HEAD
+          echo "설치했습니다. Cloudflare가 곧 다시 배포합니다."

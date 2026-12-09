@@ -1,0 +1,13 @@
+{
+  "lychee": 1,
+  "id": "poll",
+  "name": "투표",
+  "version": "1.0.0",
+  "author": "리치",
+  "description": "글에 [투표](항목1, 항목2)를 작성하면 글 아래에 투표 칸이 생깁니다. 한 사람 한 표, 변경·취소 가능.",
+  "kind": "code",
+  "server": "server.js",
+  "client": "client.js",
+  "style": "style.css",
+  "permissions": []
+}

@@ -1,0 +1,160 @@
+// 리치(lychee) — Cloudflare Worker
+//   POST /api  {fn, args} → {ok:true, value} | {ok:false, error}   (시트 버전 Apps Script와 같은 약속)
+//   GET  /ws   실시간 연결(WebSocket) → Durable Object 'Room'
+import { Room, roomStub } from './room.js';
+import { Job, HEAVY, jobStub } from './job.js';
+import { makeCtx, afterWrite } from './context.js';
+import { q, batch } from './db.js';
+import { publicError } from './util.js';
+import { ensureSchema, isMissingTable } from './schema.js';
+import * as accounts from './accounts.js';
+import * as posts from './posts.js';
+import { apiSaveTheme } from './theme.js';
+import * as aus from './aus.js';
+import * as notify from './notify.js';
+import * as jobs from './jobs.js';
+import { apiHelperTicket, apiGetHelper, apiSetHelper } from './helper.js';
+import { apiGetBot, apiSaveBot } from './bot.js';
+import { apiMediaInfo, apiSetMediaStore, apiMediaTickets, mediaUpload, mediaGet, mediaProxy, cleanOrphans } from './media.js';
+import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginCall } from './plugins.js';
+
+export { Room, Job };
+
+const API = {
+  apiPublic: posts.apiPublic,
+  apiLoginSalt: accounts.apiLoginSalt,
+  apiSignup: accounts.apiSignup,
+  apiLogin: accounts.apiLogin,
+  apiLogout: accounts.apiLogout,
+  apiChangePassword: accounts.apiChangePassword,
+  apiShowKey: accounts.apiShowKey,
+  apiUpdateProfile: accounts.apiUpdateProfile,
+  apiBootstrap: posts.apiBootstrap,
+  apiTimeline: posts.apiTimeline,
+  apiPoll: posts.apiPoll,
+  apiCreatePost: posts.apiCreatePost,
+  apiEditPost: posts.apiEditPost,
+  apiDeletePost: posts.apiDeletePost,
+  apiThread: posts.apiThread,
+  apiNotifications: posts.apiNotifications,
+  apiUserPosts: posts.apiUserPosts,
+  apiSaveTheme,
+  apiGetBot,
+  apiSaveBot,
+  apiPlugins,
+  apiPluginInstall,
+  apiPluginRefresh,
+  apiPluginSet,
+  apiPluginRemove,
+  apiPluginCatalog,
+  apiPluginSetCatalog,
+  apiPluginCall,
+  apiSaveAu: aus.apiSaveAu,
+  apiDeleteAu: aus.apiDeleteAu,
+  apiSaveAuProfile: aus.apiSaveAuProfile,
+  apiSetThreadAu: aus.apiSetThreadAu,
+  apiSetPublic: posts.apiSetPublic,
+  apiPublicPost: posts.apiPublicPost,
+  apiSaveSiteUrl: posts.apiSaveSiteUrl,
+  apiGetNotify: notify.apiGetNotify,
+  apiSaveNotify: notify.apiSaveNotify,
+  apiTestNotify: notify.apiTestNotify,
+  apiSavePush: notify.apiSavePush,
+  apiDeletePush: notify.apiDeletePush,
+  apiHelperTicket,
+  apiMediaInfo,
+  apiSetMediaStore,
+  apiMediaTickets,
+  apiGetHelper,
+  apiSetHelper,
+  apiBackupInfo: jobs.apiBackupInfo,
+  apiSetAutoBackup: jobs.apiSetAutoBackup,
+};
+
+const MAX_BODY = 8 * 1024 * 1024;
+
+/** 이 서버를 부를 수 있는 사이트인지. null이면 거절 */
+function corsHeaders(req, env) {
+  const origin = req.headers.get('Origin');
+  const allowed = String(env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean);
+  if (!origin) return {};
+  if (allowed.length && !allowed.includes(origin.toLowerCase())) return null;
+  return { 'Access-Control-Allow-Origin': allowed.length ? origin : '*', Vary: 'Origin' };
+}
+
+function json(obj, headers, status) {
+  return new Response(JSON.stringify(obj), {
+    status: status || 200,
+    headers: Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }, headers || {}),
+  });
+}
+
+async function rpc(req, env, ctx, cors) {
+  let body;
+  let text = '';
+  try {
+    const len = Number(req.headers.get('Content-Length') || 0);
+    if (len > MAX_BODY) throw new Error('too big');
+    text = await req.text();
+    if (text.length > MAX_BODY) throw new Error('too big');
+    // 무거운 일은 내용을 풀지 않고 그대로 작업용 Durable Object로 넘깁니다(이 Worker의 계산 시간 아끼기)
+    const peek = text.slice(0, 80).match(/^\{\s*"fn"\s*:\s*"(\w+)"/);
+    if (peek && Object.prototype.hasOwnProperty.call(HEAVY, peek[1])) {
+      return json(await jobStub(env).rpc(text, req.url), cors);
+    }
+    body = JSON.parse(text);
+  } catch (e) {
+    return json({ ok: false, error: '요청 형식이 올바르지 않거나 너무 큽니다.' }, cors);
+  }
+  const name = body && body.fn;
+  if (typeof name === 'string' && Object.prototype.hasOwnProperty.call(HEAVY, name)) return json(await jobStub(env).rpc(text, req.url), cors);
+  const fn = typeof name === 'string' && Object.prototype.hasOwnProperty.call(API, name) ? API[name] : null;
+  if (!fn || !Array.isArray(body.args) || body.args.length > 10) return json({ ok: false, error: '지원하지 않는 기능입니다: ' + String(name).slice(0, 40) }, cors);
+  const c = makeCtx(req, env, ctx);
+  try {
+    let value;
+    try { value = await fn(c, ...body.args); } catch (e) {
+      if (!isMissingTable(e)) throw e;
+      await ensureSchema(env); // 설치 때 표 만들기가 빠졌으면 지금 만들고 한 번 더
+      value = await fn(c, ...body.args);
+    }
+    if (c.rev) ctx.waitUntil(afterWrite(c));
+    return json({ ok: true, value: value === undefined ? null : value }, cors);
+  } catch (e) {
+    if (c.rev) ctx.waitUntil(afterWrite(c));
+    return json({ ok: false, error: publicError(name, e) }, cors);
+  }
+}
+
+export default {
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    const cors = corsHeaders(req, env);
+    if (cors === null) return new Response('이 사이트에서는 사용할 수 없습니다(ALLOWED_ORIGINS).', { status: 403 });
+    if (req.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: Object.assign({ 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Token', 'Access-Control-Max-Age': '86400' }, cors) });
+    }
+    if (url.pathname === '/ws') {
+      if ((req.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') return new Response('websocket only', { status: 426 });
+      return roomStub(env).fetch(req);
+    }
+    if (url.pathname === '/api' && req.method === 'POST') return rpc(req, env, ctx, cors);
+    // 글에 붙인 사진(R2를 연결했을 때): 올리기·보기, 내보내기용 드라이브 사진 받아 오기
+    if (url.pathname === '/media/upload' && req.method === 'POST') return mediaUpload(req, env, ctx, cors);
+    if (url.pathname === '/media/proxy' && req.method === 'POST') return mediaProxy(req, env, ctx, cors);
+    if (url.pathname.startsWith('/media/m/') && (req.method === 'GET' || req.method === 'HEAD')) return mediaGet(req, env, url.pathname.slice('/media/'.length));
+    if (url.pathname === '/' && req.method === 'GET') return new Response('리치(lychee) 서버가 동작 중입니다.', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    return new Response('not found', { status: 404 });
+  },
+
+  /** 하루 한 번: 만료된 로그인·시도 기록 정리, 글에 붙지 않은 R2 사진 정리, (켜 두었으면) 드라이브에 통째 백업 */
+  async scheduled(_event, env, ctx) {
+    const now = Date.now();
+    await batch(env, [
+      q(env, 'DELETE FROM sessions WHERE expires_at < ?', now),
+      q(env, 'DELETE FROM rate WHERE reset_at < ?', now),
+    ]);
+    if (env.MEDIA) ctx.waitUntil(cleanOrphans(env).catch(e => console.error('media cleanup', e)));
+    ctx.waitUntil(jobStub(env).daily(String(env.SITE_URL || '')));
+  },
+};

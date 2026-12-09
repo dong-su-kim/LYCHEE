@@ -1,0 +1,6 @@
+.dev.vars
+.wrangler/
+node_modules
+
+# 개발용 원본으로 만든 리치 lite 화면
+dev/site/

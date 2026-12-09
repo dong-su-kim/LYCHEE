@@ -1,0 +1,419 @@
+// 플러그인
+// - 설정형(JSON): 설정 화면에서 설치합니다. 서버가 형식을 검사하고 정해진 칸만 읽습니다(봇 매크로·문구 목록, 테마).
+//   저장: meta 'plug:<id>' = { m: 검사한 설명서, on: 켜짐, src: 받은 주소, at: 설치 시각 }
+// - 코드형: 저장소의 plugins/<id>/ 에 넣고 배포할 때 묶습니다(tools/build-plugins.mjs → plugins.gen.js).
+//   Cloudflare Workers는 실행 중에 문자열을 코드로 바꾸지 못하기 때문입니다. 끈 코드 플러그인은 meta 'plugins_off'.
+// - 카탈로그: index.json 하나(설정 PLUGIN_CATALOG, 화면에서 바꾼 값은 meta 'plugin_catalog')
+import { q, first, all, batch, BUMP_REV, REV_NOW, setMetaStmt, delMetaStmt, takeRate } from './db.js';
+import { auth } from './accounts.js';
+import { enc, dec } from './crypto.js';
+import { randInt } from './bot.js';
+import { rowToPost } from './posts.js';
+import { CODE_PLUGINS } from './plugins.gen.js';
+
+export const PLUGIN_FORMAT = 1;
+export const PLUGINS_SQL = "SELECT k, v FROM meta WHERE k LIKE 'plug:%' OR k = 'plugins_off'";
+const ID_RE = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
+const THEME_ID_RE = /^[a-z0-9][a-z0-9-]{0,29}$/;
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+const COLOR_KEYS = ['bg', 'surface', 'ink', 'muted', 'accent', 'rule'];
+export const DICE_EXPR = /^\s*(\d{1,4})?\s*[dD]\s*(\d{1,6})\s*(?:([+-])\s*(\d{1,7})\s*)?$/;
+const LIM = { bytes: 64 * 1024, macros: 50, lists: 30, items: 200, itemLen: 300, nameLen: 20, themes: 20, installed: 30 };
+
+// ───── 설명서 검사 ─────
+const str = (v, max, label, need) => {
+  const s = String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  if (need && !s) throw new Error(`플러그인 설명서에 ${label}이(가) 없습니다.`);
+  if (s.length > max) throw new Error(`플러그인 ${label}은(는) ${max}자까지 가능합니다.`);
+  return s;
+};
+/** 명령으로 보일 수 있는 이름(주사위 식, 선택)은 봇 명령 이름으로 쓰지 않습니다 */
+export function badCommandName(name) {
+  return /^\s*\d*\s*[dD]\s*\d+/.test(name) || /^\s*선택\s*$/.test(name) || /[[\]()]/.test(name);
+}
+
+/** plugin.json 하나를 검사해 정리한 설명서를 돌려줍니다. 문제가 있으면 한국어 오류 */
+export function validateManifest(raw) {
+  let j = raw;
+  if (typeof raw === 'string') {
+    if (raw.length > LIM.bytes) throw new Error('플러그인 파일은 64KB까지 가능합니다.');
+    try { j = JSON.parse(raw); } catch (e) { throw new Error('플러그인 파일이 올바른 JSON이 아닙니다.'); }
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('플러그인 파일의 형식이 맞지 않습니다.');
+  if (Number(j.lychee) !== PLUGIN_FORMAT) throw new Error(`이 리치가 지원하지 않는 플러그인 형식입니다(lychee: ${j.lychee}). 리치를 업데이트하거나 다른 버전을 받아 주세요.`);
+  const id = String(j.id || '');
+  if (!ID_RE.test(id)) throw new Error('플러그인 id는 영문 소문자·숫자·-로 3~40자여야 합니다.');
+  const kind = j.kind === 'code' ? 'code' : j.kind === 'data' || j.kind == null ? 'data' : '';
+  if (!kind) throw new Error("플러그인 kind는 'data' 또는 'code'여야 합니다.");
+  const out = {
+    lychee: PLUGIN_FORMAT, id, kind,
+    name: str(j.name, 40, '이름', true),
+    version: str(j.version, 20, '버전') || '0',
+    author: str(j.author, 40, '만든 사람'),
+    description: str(j.description, 200, '설명'),
+    homepage: /^https:\/\/[^\s"'<>]{1,300}$/.test(String(j.homepage || '')) ? String(j.homepage) : '',
+    bot: { macros: [], lists: [] },
+    themes: [],
+  };
+  if (kind === 'code') {
+    out.permissions = (Array.isArray(j.permissions) ? j.permissions : []).map(p => str(p, 20, '권한')).filter(Boolean).slice(0, 10);
+    return out;
+  }
+  const names = new Set();
+  const useName = (n, what) => {
+    const name = str(n, LIM.nameLen, what + ' 이름', true);
+    if (badCommandName(name)) throw new Error(`'${name}'은(는) 주사위·선택 명령과 겹치거나 [ ] ( )가 있어 ${what} 이름으로 사용할 수 없습니다.`);
+    if (names.has(name.toLowerCase())) throw new Error(`플러그인 안에 같은 이름의 명령이 두 개 있습니다: ${name}`);
+    names.add(name.toLowerCase());
+    return name;
+  };
+  const bot = j.bot && typeof j.bot === 'object' ? j.bot : {};
+  const macros = Array.isArray(bot.macros) ? bot.macros : [];
+  if (macros.length > LIM.macros) throw new Error(`봇 매크로는 ${LIM.macros}개까지 가능합니다.`);
+  macros.forEach(m => {
+    const name = useName(m && m.name, '매크로');
+    const roll = String((m && m.roll) || '').trim();
+    if (!DICE_EXPR.test(roll)) throw new Error(`'${name}' 매크로의 주사위 식이 맞지 않습니다: ${roll.slice(0, 30)} (예: 2d6, 1d100+5, d20)`);
+    out.bot.macros.push({ name, roll: roll.replace(/\s+/g, '') });
+  });
+  const lists = Array.isArray(bot.lists) ? bot.lists : [];
+  if (lists.length > LIM.lists) throw new Error(`봇 문구 목록은 ${LIM.lists}개까지 가능합니다.`);
+  lists.forEach(l => {
+    const name = useName(l && l.name, '문구 목록');
+    const items = (Array.isArray(l && l.items) ? l.items : []).map(s => String(s == null ? '' : s).replace(/[\r\n\t]+/g, ' ').trim()).filter(Boolean);
+    if (!items.length) throw new Error(`'${name}' 목록에 문구가 없습니다.`);
+    if (items.length > LIM.items) throw new Error(`'${name}' 목록의 문구는 ${LIM.items}줄까지 가능합니다.`);
+    if (items.some(s => s.length > LIM.itemLen)) throw new Error(`'${name}' 목록에 ${LIM.itemLen}자가 넘는 문구가 있습니다.`);
+    out.bot.lists.push({ name, items });
+  });
+  const themes = Array.isArray(j.themes) ? j.themes : [];
+  if (themes.length > LIM.themes) throw new Error(`테마는 ${LIM.themes}개까지 가능합니다.`);
+  const tids = new Set();
+  themes.forEach(t => {
+    const tid = String((t && t.id) || '');
+    if (!THEME_ID_RE.test(tid)) throw new Error('테마 id는 영문 소문자·숫자·-로 1~30자여야 합니다.');
+    if (tids.has(tid)) throw new Error(`같은 id의 테마가 두 개 있습니다: ${tid}`);
+    tids.add(tid);
+    const c = (t && t.colors) || {};
+    const colors = {};
+    COLOR_KEYS.forEach(k => {
+      if (!HEX_RE.test(String(c[k] || ''))) throw new Error(`'${tid}' 테마의 ${k} 색이 #rrggbb 형식이 아닙니다.`);
+      colors[k] = String(c[k]).toLowerCase();
+    });
+    out.themes.push({ id: tid, name: str(t.name, 20, '테마 이름', true), colors });
+  });
+  if (!out.bot.macros.length && !out.bot.lists.length && !out.themes.length) throw new Error('이 플러그인에는 사용할 수 있는 내용(봇 명령·테마)이 없습니다.');
+  return out;
+}
+
+// ───── 읽기 ─────
+/** meta 행들 → { data: [설치된 설정형, 설치 순], off: Set(끈 코드형 id) } */
+export function pluginsFromRows(rows) {
+  const data = [];
+  let off = new Set();
+  (rows || []).forEach(r => {
+    if (r.k === 'plugins_off') { try { off = new Set(JSON.parse(r.v)); } catch (e) { /* 망가진 값 */ } return; }
+    try {
+      const p = JSON.parse(r.v);
+      if (p && p.m && p.m.id) data.push(p);
+    } catch (e) { /* 망가진 값은 건너뜀 */ }
+  });
+  data.sort((a, b) => (a.at || 0) - (b.at || 0));
+  return { data, off };
+}
+/** 켜진 코드 플러그인(배포에 들어 있고 끄지 않은 것) */
+export function activeCode(off) {
+  return CODE_PLUGINS.filter(p => !(off && off.has(p.manifest.id)));
+}
+/** 자동봇이 쓸 추가 명령: 켜진 설정형의 매크로·문구 목록 + 켜진 코드형의 botCommands */
+export function botExtras(P) {
+  const macros = new Map();
+  const lists = new Map();
+  P.data.filter(p => p.on).forEach(p => {
+    p.m.bot.macros.forEach(m => { const k = m.name.toLowerCase(); if (!macros.has(k) && !lists.has(k)) macros.set(k, m); });
+    p.m.bot.lists.forEach(l => { const k = l.name.toLowerCase(); if (!macros.has(k) && !lists.has(k)) lists.set(k, l); });
+  });
+  const commands = [];
+  activeCode(P.off).forEach(p => {
+    const cmds = p.server && Array.isArray(p.server.botCommands) ? p.server.botCommands : [];
+    cmds.forEach(cmd => { if (cmd && cmd.pattern instanceof RegExp && typeof cmd.run === 'function') commands.push({ id: p.manifest.id, cmd }); });
+  });
+  return { macros, lists, commands };
+}
+/** 화면에 보낼 것: 켜진 설정형의 테마(꾸미기 프리셋으로 보임) */
+export function publicPlugins(P) {
+  // 테마(꾸미기 프리셋)와 봇 명령 이름(자동봇 설명에 표시)만 화면으로 보냅니다
+  return P.data.filter(p => p.on && (p.m.themes.length || p.m.bot.macros.length || p.m.bot.lists.length)).map(p => ({
+    id: p.m.id, name: p.m.name, themes: p.m.themes, cmds: p.m.bot.macros.map(m => m.name).concat(p.m.bot.lists.map(l => l.name)),
+  }));
+}
+
+// ───── 받기 ─────
+/** 시험용(.dev.vars의 DEV_ALLOW_LOCAL=1): 내 컴퓨터 주소(http://127.0.0.1:포트/)도 받기 */
+const httpsOk = (env, url) => /^https:\/\/[^\s"'<>]{1,500}$/.test(String(url || '')) || (!!(env && env.DEV_ALLOW_LOCAL) && /^http:\/\/127\.0\.0\.1:\d+\/[^\s"'<>]{0,500}$/.test(String(url || '')));
+async function fetchText(env, url, max, what) {
+  if (!httpsOk(env, url)) throw new Error(`${what} 주소는 https://로 시작해야 합니다.`);
+  let res;
+  try {
+    res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10000), headers: { accept: 'application/json, text/plain, */*' } });
+  } catch (e) { throw new Error(`${what}을(를) 받지 못했습니다. 주소가 맞는지, 그 사이트가 열려 있는지 확인해 주세요.`); }
+  if (!res.ok) throw new Error(`${what}을(를) 받지 못했습니다(응답 ${res.status}). 주소를 확인해 주세요.`);
+  const len = Number(res.headers.get('content-length') || 0);
+  if (len > max) throw new Error(`${what}이(가) 너무 큽니다(${Math.round(max / 1024)}KB까지).`);
+  const text = await res.text();
+  if (text.length > max) throw new Error(`${what}이(가) 너무 큽니다(${Math.round(max / 1024)}KB까지).`);
+  return text;
+}
+function catalogUrl(c, rows) {
+  const m = (rows || []).find(r => r.k === 'plugin_catalog');
+  return m ? String(m.v || '') : String(c.conf.pluginCatalog || '');
+}
+const baseOf = url => url.replace(/[^/]*$/, '');
+
+// ───── API ─────
+async function load(c, token) {
+  const me = await auth(c, token, [q(c.env, PLUGINS_SQL), q(c.env, "SELECT k, v FROM meta WHERE k = 'plugin_catalog'")]);
+  return { me, P: pluginsFromRows(c.extra[0]), catalog: catalogUrl(c, c.extra[1]) };
+}
+function listOut(P, catalog) {
+  return {
+    catalog,
+    data: P.data.map(p => ({
+      id: p.m.id, name: p.m.name, version: p.m.version, author: p.m.author, description: p.m.description, homepage: p.m.homepage,
+      on: !!p.on, src: p.src || '', at: p.at || 0,
+      macros: p.m.bot.macros.map(m => m.name), lists: p.m.bot.lists.map(l => l.name), themes: p.m.themes.map(t => t.name),
+    })),
+    code: CODE_PLUGINS.map(p => ({
+      id: p.manifest.id, name: p.manifest.name, version: p.manifest.version, author: p.manifest.author || '',
+      description: p.manifest.description || '', homepage: p.manifest.homepage || '', permissions: p.manifest.permissions || [],
+      on: !P.off.has(p.manifest.id),
+    })),
+  };
+}
+async function save(c, stmts) {
+  const res = await batch(c.env, [q(c.env, BUMP_REV), ...stmts]);
+  c.changed(Number(res[0][0].n)); // 상대 화면도 다시 받도록
+}
+
+export async function apiPlugins(c, token) {
+  const { P, catalog } = await load(c, token);
+  return listOut(P, catalog);
+}
+
+/** 설치: { url } (plugin.json 주소) 또는 { text } (올린 파일 내용) */
+export async function apiPluginInstall(c, token, form) {
+  form = form || {};
+  const { me, P, catalog } = await load(c, token);
+  await takeRate(c.env, 'plugin_' + me.id, 30, 600);
+  const url = String(form.url || '').trim();
+  const text = url ? await fetchText(c.env, url, LIM.bytes, '플러그인 파일') : String(form.text || '');
+  if (!text.trim()) throw new Error('플러그인 파일 주소를 입력하거나 파일을 선택해 주세요.');
+  const m = validateManifest(text);
+  if (m.kind === 'code') {
+    throw new Error(`'${m.name}'은(는) 코드 플러그인이라 설정 화면에서 설치할 수 없습니다. GitHub 저장소의 Actions → [플러그인 설치]로 설치해 주세요.`);
+  }
+  if (P.data.some(p => p.m.id === m.id) || CODE_PLUGINS.some(p => p.manifest.id === m.id)) {
+    throw new Error(`'${m.id}' 플러그인은 이미 설치되어 있습니다. 새 버전으로 업데이트하려면 [다시 받기]를 눌러 주세요.`);
+  }
+  if (P.data.length >= LIM.installed) throw new Error(`플러그인은 ${LIM.installed}개까지 설치할 수 있습니다.`);
+  P.data.push({ m, on: true, src: url, at: Date.now() });
+  await save(c, [setMetaStmt(c.env, 'plug:' + m.id, JSON.stringify(P.data.at(-1)))]);
+  return Object.assign(listOut(P, catalog), { installed: m.id });
+}
+
+/** 다시 받기: 설치한 주소에서 새 판을 받아 바꿉니다(켜짐 상태·설치 순서는 그대로) */
+export async function apiPluginRefresh(c, token, id) {
+  const { me, P, catalog } = await load(c, token);
+  await takeRate(c.env, 'plugin_' + me.id, 30, 600);
+  const p = P.data.find(x => x.m.id === id);
+  if (!p) throw new Error('설치되지 않은 플러그인입니다.');
+  if (!p.src) throw new Error('파일로 업로드한 플러그인은 다시 받을 주소가 없습니다. 새 파일을 업로드하려면 삭제한 뒤 다시 설치해 주세요.');
+  const m = validateManifest(await fetchText(c.env, p.src, LIM.bytes, '플러그인 파일'));
+  if (m.id !== id) throw new Error(`받은 파일의 id(${m.id})가 설치된 플러그인(${id})과 다릅니다.`);
+  if (m.kind !== 'data') throw new Error('받은 파일이 코드 플러그인으로 바뀌었습니다. 설정 화면에서는 변경할 수 없습니다.');
+  p.m = m;
+  await save(c, [setMetaStmt(c.env, 'plug:' + id, JSON.stringify(p))]);
+  return Object.assign(listOut(P, catalog), { refreshed: id, version: m.version });
+}
+
+/** 켜고 끄기(설정형·코드형 모두) */
+export async function apiPluginSet(c, token, id, on) {
+  const { P, catalog } = await load(c, token);
+  on = !!on;
+  const p = P.data.find(x => x.m.id === id);
+  if (p) {
+    p.on = on;
+    await save(c, [setMetaStmt(c.env, 'plug:' + id, JSON.stringify(p))]);
+  } else if (CODE_PLUGINS.some(x => x.manifest.id === id)) {
+    if (on) P.off.delete(id); else P.off.add(id);
+    await save(c, [setMetaStmt(c.env, 'plugins_off', JSON.stringify(Array.from(P.off)))]);
+  } else throw new Error('설치되지 않은 플러그인입니다.');
+  return listOut(P, catalog);
+}
+
+/** 지우기(설정형만. 이미 쓴 글과 골라 둔 테마 색은 그대로 남습니다) */
+export async function apiPluginRemove(c, token, id) {
+  const { P, catalog } = await load(c, token);
+  if (CODE_PLUGINS.some(x => x.manifest.id === id)) throw new Error('코드 플러그인은 GitHub 저장소의 Actions → [플러그인 지우기]로 제거할 수 있습니다. 이곳에서는 끄기만 가능합니다.');
+  if (!P.data.some(x => x.m.id === id)) throw new Error('설치되지 않은 플러그인입니다.');
+  P.data = P.data.filter(x => x.m.id !== id);
+  await save(c, [delMetaStmt(c.env, 'plug:' + id)]);
+  return listOut(P, catalog);
+}
+
+/** 카탈로그 목록 받기 */
+export async function apiPluginCatalog(c, token) {
+  const { me, P, catalog } = await load(c, token);
+  if (!catalog) return { catalog: '', name: '', plugins: [] };
+  await takeRate(c.env, 'plugin_' + me.id, 30, 600);
+  let j;
+  try { j = JSON.parse(await fetchText(c.env, catalog, 512 * 1024, '카탈로그')); } catch (e) {
+    throw new Error(/[가-힣]/.test(e.message) ? e.message : '카탈로그가 올바른 JSON이 아닙니다.');
+  }
+  if (!j || Number(j.lychee) !== PLUGIN_FORMAT || !Array.isArray(j.plugins)) throw new Error('카탈로그 형식이 맞지 않습니다(index.json의 lychee: 1, plugins 목록).');
+  const base = baseOf(catalog);
+  const have = new Set(P.data.map(p => p.m.id).concat(CODE_PLUGINS.map(p => p.manifest.id)));
+  const plugins = j.plugins.slice(0, 200).filter(x => x && ID_RE.test(String(x.id || '')) && /^[A-Za-z0-9._/-]{1,200}$/.test(String(x.path || '')) && !/\.\./.test(String(x.path))).map(x => ({
+    id: String(x.id), name: String(x.name || x.id).slice(0, 40), version: String(x.version || '').slice(0, 20),
+    kind: x.kind === 'code' ? 'code' : 'data', description: String(x.description || '').slice(0, 200), author: String(x.author || '').slice(0, 40),
+    url: base + String(x.path).replace(/^\/+|\/+$/g, '') + '/plugin.json', installed: have.has(String(x.id)),
+  }));
+  return { catalog, name: String(j.name || '').slice(0, 60), plugins };
+}
+
+/** 카탈로그 주소 바꾸기('' = 설치 설정의 기본값으로) */
+export async function apiPluginSetCatalog(c, token, url) {
+  url = String(url || '').trim();
+  if (url && !httpsOk(c.env, url)) throw new Error('카탈로그 주소는 https://로 시작해야 합니다.');
+  await load(c, token);
+  await save(c, [url ? setMetaStmt(c.env, 'plugin_catalog', url) : delMetaStmt(c.env, 'plugin_catalog')]);
+  const { P, catalog } = await load(c, token);
+  return listOut(P, catalog);
+}
+
+// ═════════ 코드 플러그인 실행 ═════════
+const KV_KEY_RE = /^[A-Za-z0-9._:-]{1,100}$/;
+const KV_MAX = 32 * 1024;
+function offFromRows(rows) {
+  const r = (rows || []).find(x => x.k === 'plugins_off');
+  try { return new Set(r ? JSON.parse(r.v) : []); } catch (e) { return new Set(); }
+}
+/** 화면에 보낼 것: 배포에 든 코드 플러그인과 켜짐 상태 */
+export function publicCode(P) {
+  return CODE_PLUGINS.map(p => ({ id: p.manifest.id, on: !P.off.has(p.manifest.id) }));
+}
+
+/** 플러그인에게 주는 도구(ctx). 저장소(kv)는 플러그인마다 따로이고, 값은 글처럼 암호화해 둡니다 */
+export function pluginCtx(c, id) {
+  const env = c.env;
+  const pre = 'pkv:' + id + ':';
+  const keyOf = k => {
+    k = String(k == null ? '' : k);
+    if (!KV_KEY_RE.test(k)) throw new Error('플러그인 저장소의 이름은 영문·숫자·._:-로 1~100자입니다.');
+    return pre + k;
+  };
+  const read = async (full, v) => { try { return JSON.parse(await dec(env, v, full)); } catch (e) { return null; } };
+  return {
+    plugin: id,
+    me: c.me ? { id: c.me.id, handle: c.me.handle } : null,
+    users: (c.users || []).map(u => ({ id: Number(u.id), handle: u.handle })),
+    randInt,
+    now: () => Date.now(),
+    /** 화면으로 가는 글에 이 플러그인의 자료를 붙입니다(post.ext.<id>) */
+    setExt(post, data) { if (post && typeof post === 'object') { post.ext = post.ext || {}; post.ext[id] = data; } },
+    kv: {
+      async get(k) { const full = keyOf(k); const r = await first(env, 'SELECT v FROM meta WHERE k = ?', full); return r ? read(full, r.v) : null; },
+      async getMany(keys) {
+        const fulls = (keys || []).slice(0, 500).map(keyOf);
+        const out = {};
+        if (!fulls.length) return out;
+        const rows = await all(env, `SELECT k, v FROM meta WHERE k IN (${fulls.map(() => '?').join(',')})`, ...fulls);
+        for (const r of rows) out[r.k.slice(pre.length)] = await read(r.k, r.v);
+        return out;
+      },
+      async put(k, value) {
+        const full = keyOf(k);
+        const json = JSON.stringify(value === undefined ? null : value);
+        if (json.length > KV_MAX) throw new Error('플러그인 저장소의 값 하나는 32KB까지 가능합니다.');
+        await setMetaStmt(env, full, await enc(env, json, full)).run();
+      },
+      async del(k) { await delMetaStmt(env, keyOf(k)).run(); },
+      async list(prefix) {
+        const p0 = pre + String(prefix || '');
+        const rows = await all(env, "SELECT k FROM meta WHERE substr(k, 1, ?) = ? ORDER BY k LIMIT 1000", p0.length, p0);
+        return rows.map(r => r.k.slice(pre.length));
+      },
+    },
+    /**
+     * 바깥 주소 받기(permissions에 network를 적은 플러그인용): https만, 8초 안에, 512KB까지.
+     * 돌려주는 것: { ok, status, url, type, text }
+     */
+    async fetch(url, opts) {
+      // plugin.json의 permissions에 network를 적은 플러그인만 씁니다(설치하는 사람이 보고 고르도록)
+      const man = (CODE_PLUGINS.find(x => x.manifest.id === id) || {}).manifest || {};
+      if (!(man.permissions || []).includes('network')) throw new Error('이 플러그인에는 외부 주소에 접속할 권한(network)이 없습니다. plugin.json의 permissions에 "network"를 추가해 주세요.');
+      if (!httpsOk(env, url)) throw new Error('https:// 주소만 받을 수 있습니다.');
+      opts = opts || {};
+      let res;
+      try {
+        res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(8000), headers: Object.assign({ 'user-agent': 'lychee-plugin/1 (+https://github.com)', accept: 'text/html,application/json;q=0.9,*/*;q=0.5' }, opts.headers || {}) });
+      } catch (e) { return { ok: false, status: 0, url, type: '', text: '' }; }
+      const max = Math.min(Number(opts.max) || 512 * 1024, 2 * 1024 * 1024);
+      let text = '';
+      if (res.body) {
+        const reader = res.body.getReader();
+        const dec8 = new TextDecoder();
+        let got = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          got += value.length;
+          text += dec8.decode(value, { stream: true });
+          if (got >= max) { try { await reader.cancel(); } catch (e) { /* 이미 닫힘 */ } break; }
+        }
+      }
+      return { ok: res.ok, status: res.status, url: res.url || url, type: res.headers.get('content-type') || '', text };
+    },
+    /** 글 하나 읽기(지운 글은 내용 없이) */
+    async post(postId) { const r = await first(env, 'SELECT * FROM posts WHERE id = ?', Number(postId) || 0); return r ? rowToPost(env, r) : null; },
+    /** 이 글을 두 사람 화면에서 다시 받게 합니다(투표 결과가 바뀌었을 때 등) */
+    async touchPost(postId) {
+      const res = await batch(env, [q(env, BUMP_REV), q(env, `UPDATE posts SET rev = ${REV_NOW} WHERE id = ?`, Number(postId) || 0)]);
+      c.changed(Number(res[0][0].n));
+    },
+  };
+}
+
+/** 화면으로 보내는 글 목록에 켜진 코드 플러그인의 자료를 붙입니다. 플러그인 하나가 오류를 내도 그 플러그인만 건너뜁니다 */
+export async function decoratePosts(c, posts) {
+  const hooks = CODE_PLUGINS.filter(p => p.server && typeof p.server.decoratePosts === 'function');
+  if (!hooks.length || !posts || !posts.length) return posts;
+  const off = offFromRows(await all(c.env, "SELECT k, v FROM meta WHERE k = 'plugins_off'"));
+  const live = posts.filter(p => p && !p.deleted);
+  for (const p of hooks) {
+    if (off.has(p.manifest.id) || !live.length) continue;
+    try { await p.server.decoratePosts(pluginCtx(c, p.manifest.id), live); } catch (e) { console.error('플러그인 decoratePosts 오류', p.manifest.id, e && e.stack ? e.stack : e); }
+  }
+  return posts;
+}
+
+/** 화면의 플러그인 코드가 부르는 서버 함수: api.<fn>(ctx, ...args). 로그인한 사람만 */
+export async function apiPluginCall(c, token, id, fn, args) {
+  const me = await auth(c, token, [q(c.env, "SELECT k, v FROM meta WHERE k = 'plugins_off'")]);
+  const p = CODE_PLUGINS.find(x => x.manifest.id === String(id || ''));
+  if (!p) throw new Error('설치되지 않은 플러그인입니다.');
+  if (offFromRows(c.extra[0]).has(p.manifest.id)) throw new Error(`‘${p.manifest.name}’ 플러그인은 꺼져 있습니다.`);
+  const api = p.server && p.server.api;
+  fn = String(fn || '');
+  if (!api || !Object.prototype.hasOwnProperty.call(api, fn) || typeof api[fn] !== 'function') throw new Error('플러그인에 해당 기능이 없습니다.');
+  await takeRate(c.env, 'papi_' + me.id, 300, 60);
+  try {
+    const out = await api[fn](pluginCtx(c, p.manifest.id), ...(Array.isArray(args) ? args.slice(0, 8) : []));
+    return out === undefined ? null : out;
+  } catch (e) {
+    const msg = String((e && e.message) || e || '');
+    if (/[가-힣]/.test(msg)) throw new Error(msg);
+    console.error('플러그인 api 오류', p.manifest.id, fn, e && e.stack ? e.stack : e);
+    throw new Error(`‘${p.manifest.name}’ 플러그인에서 문제가 발생했습니다.`);
+  }
+}

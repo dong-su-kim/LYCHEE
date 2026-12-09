@@ -402,6 +402,13 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .p-handle { color: var(--muted); }
 .p-bio { margin: 12px 0 0; font: var(--body-size)/var(--body-line) var(--font-body); letter-spacing: var(--body-track); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 .p-meta { margin-top: 10px; color: var(--muted); font-size: 0.9rem; }
+/* 프로필 항목: 라벨은 캐릭터 색으로 옅게, 내용은 본문 글꼴 */
+.p-fields { margin: 14px 0 0; border-top: 1px solid var(--rule); }
+.p-fields > div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); align-items: baseline; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.p-fields dt { color: color-mix(in srgb, var(--c) 60%, var(--muted)); font-size: 0.8667rem; font-weight: 600; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.p-fields dd { margin: 0; font: var(--body-size)/var(--body-line) var(--font-body); letter-spacing: var(--body-track); word-break: keep-all; overflow-wrap: anywhere; }
+.pf-fields { display: grid; gap: 8px; }
+.pf-field { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; }
 .p-tabs { display: flex; border-bottom: 1px solid var(--rule); }
 .p-tabs span { padding: 12px 20px; font-weight: 600; border-bottom: 3px solid var(--c); }
 

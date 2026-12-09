@@ -4,7 +4,7 @@
 // (Cloudflare Worker는 한 번에 쓸 수 있는 계산 시간이 짧아, 시트 버전처럼 서버에서 60만 번을 돌릴 수 없습니다)
 // 서버에는 증명값을 한 번 더 SHA-256으로 섞은 값만 저장합니다: pbkdf2c$반복$솔트$SHA256(증명값)
 // 반복 횟수(PW_ITERATIONS)를 올리면, 각자 다음 로그인 때 브라우저가 새 횟수로 계산한 값으로 바뀝니다.
-import { HANDLE_RE, BOT_HANDLE_DEFAULT, DEFAULT_COLORS, authErr, cleanLine, cleanText, cleanUrl, cleanColor, inviteIssue } from './util.js';
+import { HANDLE_RE, BOT_HANDLE_DEFAULT, DEFAULT_COLORS, authErr, cleanLine, cleanText, cleanUrl, cleanColor, cleanFields, parseFields, inviteIssue } from './util.js';
 import { q, first, all, batch, takeRate, clearRateStmt, clientIp, BUMP_REV, nextSeq } from './db.js';
 import { enc, dec, decRaw, b64enc, b64dec, sha256, sha256Hex, hex, randomBytes, sameBytes, utf8, fakeSalt } from './crypto.js';
 import { secrets } from './vault.js';
@@ -47,7 +47,7 @@ export async function sessionUser(env, token) {
 
 export function rowToUser(r) {
   return {
-    id: Number(r.id), handle: String(r.handle), displayName: r.display_name || '', bio: r.bio || '',
+    id: Number(r.id), handle: String(r.handle), displayName: r.display_name || '', bio: r.bio || '', fields: r.fields || '',
     avatarUrl: r.avatar_url || '', headerUrl: r.header_url || '', color: r.color || DEFAULT_COLORS[0],
     pw: r.pw || '', createdAt: Number(r.created_at) || 0, updatedAt: Number(r.updated_at) || 0,
   };
@@ -59,12 +59,13 @@ export async function readUsers(env) { return (await all(env, 'SELECT * FROM use
 export async function publicUser(env, u) {
   const ad = 'user:' + u.id + ':';
   const url = v => /^https:\/\//.test(v) ? v : '';
-  const [dn, bio, av, hd] = await Promise.all([
+  const [dn, bio, av, hd, fl] = await Promise.all([
     dec(env, u.displayName, ad + 'displayName'), dec(env, u.bio, ad + 'bio'),
     decRaw(env, u.avatarUrl, ad + 'avatarUrl'), decRaw(env, u.headerUrl, ad + 'headerUrl'),
+    u.fields ? dec(env, u.fields, ad + 'fields') : '',
   ]);
   return {
-    id: u.id, handle: u.handle, displayName: dn || u.handle, bio,
+    id: u.id, handle: u.handle, displayName: dn || u.handle, bio, fields: parseFields(fl),
     avatarUrl: url(av.text), headerUrl: url(hd.text),
     color: u.color, createdAt: u.createdAt, updatedAt: u.updatedAt,
   };
@@ -215,22 +216,27 @@ export async function apiUpdateProfile(c, token, form) {
   const displayName = cleanLine(form.displayName, 30, '이름');
   if (!displayName) throw new Error('이름을 입력해 주세요.');
   const bio = cleanText(form.bio, 300, '소개');
+  // 프로필 항목을 보내지 않으면(마스토돈 가져오기 등) 있던 것을 그대로 둡니다
+  const fields = form.fields === undefined ? null : cleanFields(form.fields);
   const avatarUrl = cleanUrl(form.avatarUrl);
   const headerUrl = cleanUrl(form.headerUrl);
   const color = cleanColor(form.color) || me.color;
   const ad = 'user:' + me.id + ':';
   const env = c.env;
-  const [dn, b, av, hd] = await Promise.all([
+  const [dn, b, av, hd, fl] = await Promise.all([
     enc(env, displayName, ad + 'displayName'), enc(env, bio, ad + 'bio'),
     enc(env, avatarUrl, ad + 'avatarUrl'), enc(env, headerUrl, ad + 'headerUrl'),
+    fields === null ? me.fields : fields.length ? enc(env, JSON.stringify(fields), ad + 'fields') : '',
   ]);
   const now = Date.now();
   const res = await batch(env, [
-    q(env, 'UPDATE users SET display_name = ?, bio = ?, avatar_url = ?, header_url = ?, color = ?, updated_at = ? WHERE id = ?', dn, b, av, hd, color, now, me.id),
+    fields === null
+      ? q(env, 'UPDATE users SET display_name = ?, bio = ?, avatar_url = ?, header_url = ?, color = ?, updated_at = ? WHERE id = ?', dn, b, av, hd, color, now, me.id)
+      : q(env, 'UPDATE users SET display_name = ?, bio = ?, avatar_url = ?, header_url = ?, color = ?, fields = ?, updated_at = ? WHERE id = ?', dn, b, av, hd, color, fl, now, me.id),
     q(env, BUMP_REV),
   ]);
   c.changed(Number(res[1][0].n));
-  return publicUser(env, Object.assign({}, me, { displayName: dn, bio: b, avatarUrl: av, headerUrl: hd, color, updatedAt: now }));
+  return publicUser(env, Object.assign({}, me, { displayName: dn, bio: b, avatarUrl: av, headerUrl: hd, color, fields: fl, updatedAt: now }));
 }
 
 /**

@@ -33,7 +33,7 @@ const DEFAULT_COLORS = ['#c8456b', '#2f78b7', '#2b9468', '#b9800f', '#8456c2', '
 // ─────────────────────────────── 시트 구조 ───────────────────────────────
 const SH = { USERS: 'Users', POSTS: 'Posts', SESSIONS: 'Sessions', ARCHIVE: 'Archive', AUS: 'Aus', MARKS: 'Marks' };
 const COLS = {
-  Users: ['id', 'handle', 'displayName', 'bio', 'avatarUrl', 'headerUrl', 'color', 'pwHash', 'salt', 'createdAt', 'updatedAt'],
+  Users: ['id', 'handle', 'displayName', 'bio', 'avatarUrl', 'headerUrl', 'color', 'pwHash', 'salt', 'createdAt', 'updatedAt', 'fields'],
   // au: 세계관 번호(비어 있으면 기본). 타래 안의 글은 모두 같은 값입니다
   // cw: 내용 경고 문구(암호문). pub: 공개 링크 상태(빈칸·0 = 없음, 양수 = 켜짐(링크 버전), 음수 = 꺼짐)
   Posts: ['id', 'userId', 'content', 'createdAt', 'replyToId', 'rootId', 'mentions', 'editedAt', 'deleted', 'au', 'cw', 'pub'],
@@ -52,7 +52,7 @@ const UI = colIndex_(COLS.Users);
 const PI = colIndex_(COLS.Posts);
 const AI = colIndex_(COLS.Archive);
 const AUI = colIndex_(COLS.Aus);
-const SCHEMA_V = '5'; // 2: 세계관(au) 칸, 3: 내용 경고(cw)·공개 링크(pub) 칸, 4: 세계관 보기 방식(view: 'chat'이면 채팅 형식), 5: 예전에 지운 글의 내용 비우기
+const SCHEMA_V = '6'; // 2: 세계관(au) 칸, 3: 내용 경고(cw)·공개 링크(pub) 칸, 4: 세계관 보기 방식(view: 'chat'이면 채팅 형식), 5: 예전에 지운 글의 내용 비우기, 6: 프로필 항목(Users의 fields) 칸
 const CW_MAX = 100;           // 사이트에서 쓰는 CW 문구 최대 글자 수
 const CW_IMPORT_MAX = 500;    // 마스토돈에서 가져온 CW
 // 가져온 글 번호는 1000001부터 (Archive 시트 행 번호 + 999999). 사이트 글 번호와 겹치지 않습니다
@@ -309,7 +309,7 @@ function ensureSchema_() {
   if (props_().getProperty('SCHEMA_V') === SCHEMA_V) return;
   withLock_(function () {
     if (props_().getProperty('SCHEMA_V') === SCHEMA_V) return;
-    [SH.POSTS, SH.ARCHIVE, SH.AUS].forEach(function (name) {
+    [SH.USERS, SH.POSTS, SH.ARCHIVE, SH.AUS].forEach(function (name) {
       const sh = name === SH.AUS ? ensureSheet_(name) : ss_().getSheetByName(name);
       if (!sh) return;
       const need = COLS[name].length;
@@ -432,6 +432,35 @@ function cleanLine_(v, max, label) {
   v = String(v == null ? '' : v).replace(/[\r\n\t]+/g, ' ').trim();
   if (v.length > max) throw new Error(label + '은(는) ' + max + '자까지 작성할 수 있습니다.');
   return v;
+}
+
+// 프로필 항목: 자기소개 아래 라벨·내용 칸(마스토돈의 프로필 메타데이터)
+const FIELDS_MAX = 3, FIELD_NAME_MAX = 20, FIELD_VALUE_MAX = 100;
+/** 화면에서 받은 프로필 항목을 다듬습니다. 둘 다 빈 줄은 버리고, 한쪽만 있으면 오류 */
+function cleanFields_(list) {
+  if (list == null || list === '') return [];
+  if (!Array.isArray(list) || list.length > 10) throw new Error('프로필 항목 형식이 올바르지 않습니다.');
+  const out = [];
+  list.forEach(function (f) {
+    f = f && typeof f === 'object' ? f : {};
+    const name = cleanLine_(f.name, FIELD_NAME_MAX, '프로필 항목의 라벨');
+    const value = cleanLine_(f.value, FIELD_VALUE_MAX, '프로필 항목의 내용');
+    if (!name && !value) return;
+    if (!name || !value) throw new Error('프로필 항목은 라벨과 내용을 모두 입력해 주세요.');
+    out.push({ name: name, value: value });
+  });
+  if (out.length > FIELDS_MAX) throw new Error('프로필 항목은 ' + FIELDS_MAX + '개까지 추가할 수 있습니다.');
+  return out;
+}
+/** 저장된 값(JSON)을 화면에 보낼 모양으로. 깨진 값은 빈 목록 */
+function parseFields_(json) {
+  try {
+    const v = JSON.parse(json || '[]');
+    if (!Array.isArray(v)) return [];
+    return v.filter(function (f) { return f && typeof f.name === 'string' && typeof f.value === 'string' && f.name && f.value; })
+      .slice(0, FIELDS_MAX)
+      .map(function (f) { return { name: f.name.slice(0, FIELD_NAME_MAX), value: f.value.slice(0, FIELD_VALUE_MAX) }; });
+  } catch (e) { return []; }
 }
 
 function cleanText_(v, max, label) {
@@ -1236,6 +1265,7 @@ function readUsers_() {
       handle: str_(r[UI.handle]),
       displayName: str_(r[UI.displayName]),
       bio: str_(r[UI.bio]),
+      fields: str_(r[UI.fields]),
       avatarUrl: str_(r[UI.avatarUrl]),
       headerUrl: str_(r[UI.headerUrl]),
       color: str_(r[UI.color]) || DEFAULT_COLORS[0],
@@ -1259,6 +1289,7 @@ function publicUser_(u) {
     id: u.id, handle: u.handle,
     displayName: dec_(u.displayName, ad + 'displayName') || u.handle,
     bio: dec_(u.bio, ad + 'bio'),
+    fields: parseFields_(u.fields ? dec_(u.fields, ad + 'fields') : ''),
     avatarUrl: url(decRaw_(u.avatarUrl, ad + 'avatarUrl').text),
     headerUrl: url(decRaw_(u.headerUrl, ad + 'headerUrl').text),
     color: u.color, createdAt: u.createdAt, updatedAt: u.updatedAt,
@@ -1514,7 +1545,7 @@ function apiSignup(form) {
     const now = Date.now();
     const color = DEFAULT_COLORS[(id - 1) % DEFAULT_COLORS.length];
     sh.getRange(id + 1, 1, 1, COLS.Users.length).setValues([[
-      id, txt_(handle), txt_(enc_(handle, 'user:' + id + ':displayName')), '', '', '', txt_(color), txt_(pwHash), '', now, now,
+      id, txt_(handle), txt_(enc_(handle, 'user:' + id + ':displayName')), '', '', '', txt_(color), txt_(pwHash), '', now, now, '',
     ]]);
     clearUsersCache_();
     const token = insertSession_(id);
@@ -1574,6 +1605,8 @@ function apiUpdateProfile(token, form) {
   const displayName = cleanLine_(form.displayName, 30, '이름');
   if (!displayName) throw new Error('이름을 입력해 주세요.');
   const bio = cleanText_(form.bio, 300, '소개');
+  // 프로필 항목을 보내지 않으면(마스토돈 가져오기 등) 있던 것을 그대로 둡니다
+  const fields = form.fields === undefined ? null : cleanFields_(form.fields);
   const avatarUrl = cleanUrl_(form.avatarUrl);
   const headerUrl = cleanUrl_(form.headerUrl);
   const color = cleanColor_(form.color) || me.color;
@@ -1584,6 +1617,7 @@ function apiUpdateProfile(token, form) {
       txt_(enc_(displayName, ad + 'displayName')), txt_(enc_(bio, ad + 'bio')),
       txt_(enc_(avatarUrl, ad + 'avatarUrl')), txt_(enc_(headerUrl, ad + 'headerUrl')), txt_(color),
     ]]);
+    if (fields !== null) sh.getRange(me.id + 1, UI.fields + 1).setValue(fields.length ? txt_(enc_(JSON.stringify(fields), ad + 'fields')) : '');
     sh.getRange(me.id + 1, UI.updatedAt + 1).setValue(Date.now());
     clearUsersCache_();
     bumpRev_([]);

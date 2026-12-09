@@ -51,6 +51,35 @@ export function cleanLine(v, max, label) {
   return v;
 }
 
+// 프로필 항목: 자기소개 아래 라벨·내용 칸(마스토돈의 프로필 메타데이터)
+export const FIELDS_MAX = 3, FIELD_NAME_MAX = 20, FIELD_VALUE_MAX = 100;
+/** 화면에서 받은 프로필 항목을 다듬습니다. 둘 다 빈 줄은 버리고, 한쪽만 있으면 오류 */
+export function cleanFields(list) {
+  if (list == null || list === '') return [];
+  if (!Array.isArray(list) || list.length > 10) throw new Error('프로필 항목 형식이 올바르지 않습니다.');
+  const out = [];
+  list.forEach(f => {
+    f = f && typeof f === 'object' ? f : {};
+    const name = cleanLine(f.name, FIELD_NAME_MAX, '프로필 항목의 라벨');
+    const value = cleanLine(f.value, FIELD_VALUE_MAX, '프로필 항목의 내용');
+    if (!name && !value) return;
+    if (!name || !value) throw new Error('프로필 항목은 라벨과 내용을 모두 입력해 주세요.');
+    out.push({ name, value });
+  });
+  if (out.length > FIELDS_MAX) throw new Error('프로필 항목은 ' + FIELDS_MAX + '개까지 추가할 수 있습니다.');
+  return out;
+}
+/** 저장된 값(JSON)을 화면에 보낼 모양으로. 깨진 값은 빈 목록 */
+export function parseFields(json) {
+  try {
+    const v = JSON.parse(json || '[]');
+    if (!Array.isArray(v)) return [];
+    return v.filter(f => f && typeof f.name === 'string' && typeof f.value === 'string' && f.name && f.value)
+      .slice(0, FIELDS_MAX)
+      .map(f => ({ name: f.name.slice(0, FIELD_NAME_MAX), value: f.value.slice(0, FIELD_VALUE_MAX) }));
+  } catch (e) { return []; }
+}
+
 export function cleanText(v, max, label) {
   v = String(v == null ? '' : v)
     .replace(/\r\n?/g, '\n')

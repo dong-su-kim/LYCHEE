@@ -33,12 +33,13 @@ const shared = {};
 const ctx = vm.createContext(Object.assign({ console, TextEncoder, crypto: globalThis.crypto, Buffer, setTimeout, BigInt }, shared));
 vm.runInContext(fs.readFileSync(path.join(SRC, 'Code.gs'), 'utf8').replace("INVITE_CODE: 'change-me'", "INVITE_CODE: 'lychee-test-invite-2026'"), ctx);
 require('./exec-reset')(ctx);
+const SCHEMA_NOW = vm.runInContext('SCHEMA_V', ctx); // 지금 판의 시트 구조 번호
 const J = v => JSON.parse(JSON.stringify(v));
 const sheet = n => M.ss.sheets.find(s => s.name === n);
 
 const boot = J(ctx.apiBootstrap(tA, { siteUrl: 'http://evil.example/' }));
 check('bootstrap after upgrade works, no AUs yet', boot.aus.length === 0 && boot.posts.length === 2 && boot.posts.every(p => p.au === 0));
-check('schema upgraded: au header on Posts, Aus sheet created', sheet('Posts').data[0][9] === 'au' && !!sheet('Aus') && M.props.SCHEMA_V === '5');
+check('schema upgraded: au header on Posts, Aus sheet created', sheet('Posts').data[0][9] === 'au' && !!sheet('Aus') && M.props.SCHEMA_V === SCHEMA_NOW);
 check('bootstrap carries cfg + theme for the static site', boot.cfg && boot.cfg.maxAus === 30 && boot.theme && typeof boot.themeV === 'number');
 check('http site address is not remembered', !M.props.SITE_URL);
 
@@ -211,7 +212,7 @@ check('test notification reaches push devices', tr.some(x => x.via === 'push' &&
 check('turn off all devices', J(ctx.apiDeletePush(tB, 'all')).push.devices.length === 0);
 
 // ── 10. 내용 경고(CW)·공개 링크·글자 수 ──
-check('schema v3: cw and pub columns', sheet('Posts').data[0][10] === 'cw' && sheet('Posts').data[0][11] === 'pub' && sheet('Archive').data[0][15] === 'cw' && sheet('Archive').data[0][16] === 'pub' && M.props.SCHEMA_V === '5');
+check('schema v3: cw and pub columns', sheet('Posts').data[0][10] === 'cw' && sheet('Posts').data[0][11] === 'pub' && sheet('Archive').data[0][15] === 'cw' && sheet('Archive').data[0][16] === 'pub' && M.props.SCHEMA_V === SCHEMA_NOW);
 const cwp = J(ctx.apiCreatePost(tA, '피가 튀는 장면 묘사', 0, 0, '유혈 묘사'));
 check('post with CW', cwp.cw === '유혈 묘사' && J(ctx.apiThread(tB, cwp.id)).posts[0].cw === '유혈 묘사');
 check('CW stored encrypted', !JSON.stringify(sheet('Posts').data).includes('유혈') && /^enc1:/.test(sheet('Posts').data[cwp.id][10]));
@@ -374,7 +375,7 @@ check('typing no longer stored or returned', !M.cache.has('typing_1') && !('typi
   P()[old.id][8] = true;               // 예전처럼 '지움' 표시만
   M.props.SCHEMA_V = '4';
   ctx.apiBootstrap(tA);
-  check('upgrade: old deleted rows are blanked once', P()[old.id][2] === '' && P()[old.id][10] === '' && M.props.SCHEMA_V === '5', P()[old.id].slice(0, 11));
+  check('upgrade: old deleted rows are blanked once', P()[old.id][2] === '' && P()[old.id][10] === '' && M.props.SCHEMA_V === SCHEMA_NOW, P()[old.id].slice(0, 11));
   // 하루 한 번(자동 백업과 함께)
   const old2 = J(ctx.apiCreatePost(tB, '또 남은 글', 0, 0, ''));
   P()[old2.id][8] = true;

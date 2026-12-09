@@ -98,7 +98,10 @@ async function openImport(page, mobile) {
   await A.click('#imp-go');
   await A.waitForFunction(() => /새로/.test(document.querySelector('#imp-result').textContent), null, { timeout: 15000 });
   check('lothar import result', (await A.textContent('#imp-result')).includes('새로 4개'), await A.textContent('#imp-result'));
-  check('profile taken from actor.json', (await A.textContent('.rail')).length >= 0 && (await run('apiBootstrap', [await A.evaluate(() => localStorage.getItem('rp.token'))])).value.me.displayName === '로타르 폰 데어 라우에');
+  const meAfter = (await run('apiBootstrap', [await A.evaluate(() => localStorage.getItem('rp.token'))])).value.me;
+  check('profile taken from actor.json', meAfter.displayName === '로타르 폰 데어 라우에');
+  check('profile fields taken from actor.json (first 3, HTML to text)', JSON.stringify(meAfter.fields) === JSON.stringify([
+    { name: '소속', value: '제국 북부 기사단' }, { name: '나이', value: '32' }, { name: '테마곡', value: 'https://example.com/song' }]), meAfter.fields);
 
   // ── 3. 보관함에서 이어진 타래 ──
   await A.click('#imp-result [data-nav="archive"]');

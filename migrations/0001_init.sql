@@ -63,6 +63,22 @@ CREATE TABLE IF NOT EXISTS mentions (
   PRIMARY KEY (user_id, post_id)
 );
 
+-- 알림창에서 삭제한 알림(글은 그대로)
+CREATE TABLE IF NOT EXISTS notif_hidden (
+  user_id INTEGER NOT NULL,
+  post_id INTEGER NOT NULL,
+  PRIMARY KEY (user_id, post_id)
+);
+
+-- 북마크(사람마다)
+CREATE TABLE IF NOT EXISTS bookmarks (
+  user_id INTEGER NOT NULL,
+  post_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, post_id)
+);
+CREATE INDEX IF NOT EXISTS bookmarks_time ON bookmarks (user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS aus (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,                      -- 암호문
@@ -82,7 +98,7 @@ CREATE TABLE IF NOT EXISTS settings (
   PRIMARY KEY (user_id, k)
 );
 
--- 사진을 R2에 둘 때: 올린 파일과 붙은 글. post_id가 0이면 아직 글에 붙지 않은 것(하루 지나면 정리)
+-- 이미지를 R2에 둘 때: 올린 파일과 붙은 글. post_id가 0이면 아직 글에 붙지 않은 것(하루 지나면 정리)
 CREATE TABLE IF NOT EXISTS media_files (
   key TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL,

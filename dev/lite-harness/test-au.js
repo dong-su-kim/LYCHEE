@@ -280,6 +280,7 @@ function decryptPush(bytes) {
 
   // ── 8. 이 기기로 바로 받는 알림 ──
   await A.click('.rail [data-nav="settings"]');
+  await A.click('.set-list [data-set="notify"]');
   await A.waitForSelector('#push-box');
   await A.waitForFunction(() => !document.querySelector('[data-act="push-on"]').hidden);
   check('알림 설정 맨 위에 "이 기기로 바로 받기"', (await A.textContent('#push-state')).includes('꺼져'));
@@ -318,6 +319,7 @@ function decryptPush(bytes) {
   check('알림을 누르면 그 글이 있는 타래로', A.url().endsWith(msg.hash));
   // 끄기
   await A.click('.rail [data-nav="settings"]');
+  await A.click('.set-list [data-set="notify"]');
   await A.waitForFunction(() => !document.querySelector('[data-act="push-off"]').hidden);
   await A.click('[data-act="push-off"]');
   await A.waitForFunction(() => document.querySelector('#push-state').textContent.includes('꺼져'));
@@ -325,7 +327,9 @@ function decryptPush(bytes) {
   // 다시 켜고 로그아웃하면 꺼짐
   await A.click('[data-act="push-on"]');
   await A.waitForFunction(() => document.querySelector('#push-state').textContent.includes('켜져'));
-  await A.click('[data-act="logout"]');
+  await A.click('.rail [data-nav="settings"]');
+  await A.click('.set-list [data-set="account"]');
+  await A.click('#view [data-act="logout"]');
   await A.click('#modal [data-c="1"]');
   await A.waitForSelector('#auth:not([hidden])');
   const tA2 = (await run('apiLogin', [{ handle: 'lothar', password: 'secret12' }])).value.token;
@@ -351,7 +355,7 @@ function decryptPush(bytes) {
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1' });
   await ctxI.addInitScript(t => localStorage.setItem('rp.token', t), tB);
   const I = await ctxI.newPage();
-  await I.goto(BASE + '#/settings');
+  await I.goto(BASE + '#/settings/notify');
   await I.waitForSelector('#push-box');
   await I.waitForFunction(() => document.querySelector('#push-state').textContent.includes('홈 화면'));
   check('아이폰 사파리: 홈 화면에 추가해야 켤 수 있다고 안내', !(await I.isVisible('[data-act="push-on"]')) && await I.isVisible('[data-push-install]'));

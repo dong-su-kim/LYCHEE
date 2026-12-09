@@ -232,7 +232,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // ── 12. 로그아웃·로그인 ──
   await A.click('.rail [data-nav="settings"]');
-  await A.click('[data-act="logout"]');
+  await A.click('.set-list [data-set="account"]');
+  await A.click('#view [data-act="logout"]');
   await A.click('#modal [data-c="1"]');
   await A.waitForSelector('#auth:not([hidden])');
   await A.fill('#login-form [name=handle]', 'LOTHAR');

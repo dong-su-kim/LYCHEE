@@ -97,6 +97,7 @@ const run = (fn, args) => fetch(BASE + 'run/' + fn, { method: 'POST', body: JSON
   await run('apiCreatePost', [tA, '스포일러 본문', 0, 0, '3장 스포일러']);
   await B.waitForSelector('#feed .post .cw-box', { timeout: 15000 });
   await B.click('.rail [data-nav="settings"]');
+  await B.click('.set-list [data-set="device"]');
   await B.waitForSelector('#cw-open-all');
   await B.check('#cw-open-all');
   await B.click('.rail [data-nav="home"]');

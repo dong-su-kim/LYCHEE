@@ -437,6 +437,16 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .menu-list { display: grid; }
 .menu-list button { display: flex; align-items: center; gap: 14px; padding: 16px 20px; border-bottom: 1px solid var(--rule); text-align: left; font-size: 1.0333rem; }
 .menu-list button:hover { background: var(--sunk); }
+/* 설정 분류 목록: 아이콘 · 이름과 들어 있는 설정 · 들어가기 표시 */
+.page-flush { padding: 0 0 48px; max-width: none; }
+.set-list { display: grid; }
+.set-list button { display: grid; grid-template-columns: 22px minmax(0, 1fr) 16px; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--rule); text-align: left; }
+@media (hover: hover) { .set-list button:hover { background: var(--sunk); } }
+.set-list button > svg:first-child { color: var(--muted); }
+.set-text { display: grid; gap: 2px; min-width: 0; }
+.set-text b { font-weight: 600; font-size: 1.0333rem; }
+.set-text small { color: var(--muted); font-size: 0.8667rem; line-height: 1.45; }
+.set-list .set-go { width: 16px; height: 16px; color: var(--muted); transform: scaleX(-1); }
 
 .backup-table { width: 100%; border-collapse: collapse; }
 .backup-table td { padding: 14px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }

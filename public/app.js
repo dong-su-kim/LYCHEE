@@ -1320,7 +1320,7 @@ const VIEWS = {
   profile: { title: p => persona(p.uid, p.au || 0).displayName, nav: p => (S.me && p.uid === S.me.id ? 'profile' : ''), render: renderProfile },
   thread: { title: () => '타래', nav: '', render: renderThread },
   backup: { title: () => '백업', nav: 'backup', render: renderBackup },
-  settings: { title: p => (p.onboarding ? '프로필 만들기' : '설정'), nav: 'settings', render: renderSettings },
+  settings: { title: p => (p.onboarding ? '프로필 만들기' : (settingsSec(p.section) || { title: '설정' }).title), nav: 'settings', render: renderSettings },
   more: { title: () => '더보기', nav: 'more', render: renderMore },
   archive: { title: () => '보관함', nav: 'archive', render: renderArchive },
   import: { title: () => '마스토돈에서 가져오기', nav: 'archive', render: renderImport },
@@ -1382,18 +1382,26 @@ function routeHash(name, params) {
   if (name === 'thread') return '#/post/' + params.id;
   if (name === 'profile') return '#/user/' + params.uid;
   if (name === 'home' || (name === 'settings' && params.onboarding)) return '#/';
+  if (name === 'settings' && params.section) return '#/settings/' + params.section;
   return '#/' + name;
 }
 function parseHash(h) {
-  const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|more|aus|plugins)(?:\/(\d+))?\/?$/);
+  const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|more|aus|plugins)(?:\/(\d+|[a-z]+))?\/?$/);
   if (!m) return null;
   if (m[1] === 'post') return m[2] ? ['thread', { id: +m[2] }] : null;
   if (m[1] === 'user') return m[2] && S.users.has(+m[2]) ? ['profile', { uid: +m[2] }] : null;
+  if (m[1] === 'settings' && m[2] && settingsSec(m[2])) return ['settings', { section: m[2] }];
   return [m[1], {}];
 }
 function openHash(h, opts) {
   const r = parseHash(h);
   if (!r) return false;
+  // 설정의 한 분류를 주소로 바로 열면 뒤로 가기가 분류 목록으로 가도록 목록을 먼저 깝니다
+  if (r[0] === 'settings' && r[1].section && !(S.view && S.view.name === 'settings' && !S.view.params.section)) {
+    go('settings', {}, opts);
+    go('settings', r[1]);
+    return true;
+  }
   go(r[0], r[1], opts);
   return true;
 }
@@ -2051,14 +2059,30 @@ function profileFormUser(form) {
     avatarUrl: form.elements.avatarUrl.value.trim(),
   });
 }
-function renderSettings(el, params) {
-  const u = S.me;
-  const ob = !!params.onboarding;
+// 설정: 분류 목록 → 분류를 누르면 그 설정만. 구분·플러그인은 각자의 화면으로 바로 갑니다
+const SETTINGS_SECS = [
+  { id: 'profile', title: '프로필', icon: 'i-user', sub: () => '이름, 소개, 프로필 항목, 캐릭터 색, 이미지' },
+  { id: 'notify', title: '알림', icon: 'i-bell', sub: () => (STATIC ? '앱 알림, 이메일, 알림 조건' : '이메일, 알림 조건') },
+  { id: 'device', title: '이 기기', icon: 'i-device', sub: () => 'CW 펼치기, 빠른 시작, 홈 화면에 추가' },
+  { id: 'site', title: '사이트', icon: 'i-link', sub: () => ['사이트 주소', CF ? '구글 도우미' : '', mediaOn() ? '이미지 저장 위치' : ''].filter(Boolean).join(', ') },
+  { id: 'bot', title: '자동봇', icon: 'i-dice', show: () => !!CFG.bot, sub: () => '봇 아이디와 이름, 문구 목록' },
+  { id: 'aus', title: '구분', icon: 'i-globe', nav: 'aus', sub: () => '구분별 이름·이미지·색' },
+  { id: 'plugins', title: '플러그인', icon: 'i-puzzle', nav: 'plugins', show: () => !!CFG.plugins, sub: () => '자동봇 명령, 꾸미기 테마 추가' },
+  { id: 'account', title: '계정', icon: 'i-key', sub: () => '비밀번호 변경, 로그아웃' },
+];
+function settingsSec(id) {
+  const sec = SETTINGS_SECS.find(x => x.id === id && !x.nav);
+  return sec && (!sec.show || sec.show()) ? sec : null;
+}
+function settingsListHTML() {
+  return `<div class="set-list">${SETTINGS_SECS.filter(x => !x.show || x.show()).map(x =>
+    `<button type="button" data-set="${x.id}"><svg><use href="#${x.icon}"/></svg>
+      <span class="set-text"><b>${esc(x.title)}</b><small>${esc(x.sub())}</small></span><svg class="set-go"><use href="#i-back"/></svg></button>`).join('')}</div>`;
+}
+function settingsProfileHTML(u, ob) {
   const colors = CFG.colors.slice();
   const custom = colors.indexOf(u.color) < 0;
-  el.innerHTML = `<div class="page">
-    ${ob ? '<p class="lead">타임라인에 표시될 이름과 프로필을 설정해 주세요. 설정에서 언제든 변경할 수 있습니다.</p>' : '<h3>프로필</h3>'}
-    <form id="profile-form" class="stack" data-color="${esc(u.color)}" novalidate>
+  return `    <form id="profile-form" class="stack" data-color="${esc(u.color)}" novalidate>
       <div class="compact" id="pf-preview"></div>
       <label>이름 <small>타임라인에 표시되는 이름, 30자까지</small>
         <input name="displayName" maxlength="30" value="${esc(u.displayName)}" required></label>
@@ -2103,10 +2127,10 @@ function renderSettings(el, params) {
       </fieldset>
       <p class="form-err" role="alert"></p>
       <div><button class="btn btn-primary" type="submit">${ob ? '시작하기' : '프로필 저장'}</button></div>
-    </form>
-    ${ob ? '' : `
-    <h3>알림 받기</h3>
-    <p class="lead">사이트를 닫아 두었을 때 앱 알림이나 이메일로 알려 드립니다. 설정은 계정별로 적용되며 암호화하여 저장됩니다.</p>
+    </form>`;
+}
+function settingsBodyHTML(id) {
+  if (id === 'notify') return `    <p class="lead">사이트를 닫아 두었을 때 앱 알림이나 이메일로 알려 드립니다. 설정은 계정별로 적용되며 암호화하여 저장됩니다.</p>
     <form id="notify-form" class="stack" novalidate>
       ${STATIC ? `<div class="push-box" id="push-box">
         <p class="push-title"><b>이 기기로 바로 받기</b> <small>별도의 앱을 설치하지 않아도 이 사이트 이름으로 알림을 받습니다.</small></p>
@@ -2129,11 +2153,14 @@ function renderSettings(el, params) {
       <p class="form-err" role="alert"></p>
       <div class="row"><button type="submit" class="btn btn-primary">알림 설정 저장</button><button type="button" class="btn" data-act="notify-test">시험 알림 보내기</button></div>
       <p class="result" id="notify-result" role="status"></p>
-    </form>
-    <h3>읽기</h3>
+    </form>`;
+  if (id === 'device') return `    <h3>읽기</h3>
     <label class="check"><input type="checkbox" id="cw-open-all"${S.cwOpenAll ? ' checked' : ''}><span>CW(내용 경고) 글 항상 펼치기 <small>이 기기에만 적용됩니다</small></span></label>
     <label class="check"><input type="checkbox" id="fast-start"${fastStartOn() ? ' checked' : ''}><span>빠른 시작 <small>마지막으로 본 타임라인을 이 기기에 저장해 두었다가 사이트를 열면 바로 표시합니다. 글 내용이 이 기기의 브라우저에 암호화 없이 저장되며, 로그아웃하거나 기능을 끄면 삭제됩니다.</small></span></label>
-    <h3>사이트 주소와 공유 링크</h3>
+    <h3>앱처럼 쓰기</h3>
+    <p class="lead">휴대폰 홈 화면에 추가하면 아이콘을 눌러 주소창 없이 바로 열 수 있습니다.</p>
+    <button type="button" class="btn" data-act="${S.installEvt ? 'install-now' : 'install-help'}">${S.installEvt ? '앱 설치' : '홈 화면에 추가하는 방법'}</button>`;
+  if (id === 'site') return `    <h3>사이트 주소와 공유 링크</h3>
     <p class="lead">글의 ‘공유’ 링크와 알림이 이 주소로 열립니다. Cloudflare에 연결한 도메인을 입력하세요. 링크를 받은 사람도 로그인해야 글을 열람할 수 있습니다.</p>
     ${siteFormHTML()}
     ${CF ? `<h3>구글 도우미 <small>선택</small></h3>
@@ -2151,12 +2178,8 @@ function renderSettings(el, params) {
       <label class="check"><input type="radio" name="store" value="drive"><span>구글 드라이브 <small>기본. 구글 도우미를 연결해야 사용할 수 있으며, 도우미를 만든 계정의 ‘역극 이미지’ 폴더에 저장됩니다</small></span></label>
       <label class="check"><input type="radio" name="store" value="r2"><span>Cloudflare R2 <small>설치 안내의 ‘이미지를 R2에 저장하기’대로 R2 버킷을 연결한 사이트에서만 선택할 수 있습니다</small></span></label>
       <p class="hint-line" id="media-state"></p>
-    </form>` : ''}
-    <h3>구분</h3>
-    <p class="lead">구분마다 캐릭터의 이름·이미지·색을 따로 설정하고, 타임라인을 구분별로 나눠 볼 수 있습니다.</p>
-    <button type="button" class="btn" data-nav="aus">구분 관리</button>
-    ${CFG.bot ? `<h3 id="bot-sec">자동봇</h3>
-    <p class="lead">글에서 봇을 호출하고 명령을 작성하면 봇이 결과를 답글로 답니다. 결과는 서버에서 정해지므로 누구도 미리 알거나 선택할 수 없으며, 글을 수정해도 다시 굴리지 않습니다.</p>
+    </form>` : ''}`;
+  if (id === 'bot') return `    <p class="lead">글에서 봇을 호출하고 명령을 작성하면 봇이 결과를 답글로 답니다. 결과는 서버에서 정해지므로 누구도 미리 알거나 선택할 수 없으며, 글을 수정해도 다시 굴리지 않습니다.</p>
     <div class="bot-help" id="bot-help">${botHelpHTML(botUser().handle)}</div>
     <form id="bot-form" class="stack" novalidate>
       <label>봇 아이디 <small>영문·숫자·_ 2~20자. 글에서 @아이디로 호출합니다</small><input name="handle" maxlength="20" autocapitalize="off" spellcheck="false" value="${esc(botUser().handle)}"></label>
@@ -2168,14 +2191,8 @@ function renderSettings(el, params) {
       </fieldset>
       <p class="form-err" role="alert"></p>
       <div><button class="btn btn-primary" type="submit">자동봇 저장</button></div>
-    </form>` : ''}
-    ${CFG.plugins ? `<h3>플러그인</h3>
-    <p class="lead">플러그인으로 자동봇 명령과 꾸미기 테마를 추가할 수 있습니다.</p>
-    <button type="button" class="btn" data-nav="plugins">플러그인 관리</button>` : ''}
-    <h3>앱처럼 쓰기</h3>
-    <p class="lead">휴대폰 홈 화면에 추가하면 아이콘을 눌러 주소창 없이 바로 열 수 있습니다.</p>
-    <button type="button" class="btn" data-act="${S.installEvt ? 'install-now' : 'install-help'}">${S.installEvt ? '앱 설치' : '홈 화면에 추가하는 방법'}</button>
-    <h3>비밀번호 변경</h3>
+    </form>`;
+  if (id === 'account') return `    <h3>비밀번호 변경</h3>
     <form id="pw-form" class="stack" novalidate>
       <label>현재 비밀번호<input name="old" type="password" autocomplete="current-password"></label>
       <label>새 비밀번호 <small>6자 이상</small><input name="pw1" type="password" autocomplete="new-password"></label>
@@ -2185,9 +2202,23 @@ function renderSettings(el, params) {
     </form>
     <h3>로그아웃</h3>
     <p class="lead">이 기기에서만 로그아웃합니다.</p>
-    <button type="button" class="btn btn-danger" data-act="logout">로그아웃</button>`}
+    <button type="button" class="btn btn-danger" data-act="logout">로그아웃</button>`;
+  return '';
+}
+function renderSettings(el, params) {
+  const u = S.me;
+  const ob = !!params.onboarding;
+  const sec = ob ? null : settingsSec(params.section);
+  if (!ob && !sec) {
+    el.innerHTML = `<div class="page page-flush">${settingsListHTML()}</div>`;
+    return;
+  }
+  el.innerHTML = `<div class="page">
+    ${ob ? '<p class="lead">타임라인에 표시될 이름과 프로필을 설정해 주세요. 설정에서 언제든 변경할 수 있습니다.</p>' : ''}
+    ${ob || sec.id === 'profile' ? settingsProfileHTML(u, ob) : settingsBodyHTML(sec.id)}
   </div>`;
-  bindProfileForm($('#profile-form', el), ob);
+  const pf = $('#profile-form', el);
+  if (pf) bindProfileForm(pf, ob);
   const pw = $('#pw-form', el);
   if (pw) bindPasswordForm(pw);
   const notifyForm = $('#notify-form', el);
@@ -2200,7 +2231,6 @@ function renderSettings(el, params) {
   if (mediaForm) bindMediaForm(mediaForm);
   const botForm = $('#bot-form', el);
   if (botForm) bindBotForm(botForm);
-  if (params.section === 'bot') requestAnimationFrame(() => { const h = $('#bot-sec'); if (h) h.scrollIntoView({ block: 'start' }); });
   const fast = $('#fast-start', el);
   if (fast) fast.addEventListener('change', () => {
     if (fast.checked) { store.del(K.fastStart); saveSnap(); toast('다음에 열 때 저장된 화면부터 바로 표시합니다.'); }
@@ -5741,6 +5771,13 @@ function bindGlobal() {
     if (pact && pact.closest('[data-plugin]')) { runPluginAct(pact); return; }
     const nav = t.closest('[data-nav]');
     if (nav) { closeModal(); navTo(nav.dataset.nav); return; }
+    // 설정 분류: 뒤로 가기가 분류 목록으로 오도록 쌓아서 엽니다
+    const set = t.closest('[data-set]');
+    if (set) {
+      const sec = SETTINGS_SECS.find(x => x.id === set.dataset.set);
+      if (sec) go(sec.nav || 'settings', sec.nav ? {} : { section: sec.id });
+      return;
+    }
     const act = t.closest('[data-act]');
     if (act) { onAct(act.dataset.act, act); return; }
     const msg = t.closest('#thread-list .msg[data-id]');

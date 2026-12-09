@@ -1,7 +1,8 @@
 # 업데이트 받기: 원본 저장소의 새 버전을 이 저장소로 가져옵니다.
 # 쓰는 법: 이 저장소 → Actions → '업데이트 받기' → Run workflow
 # 가져오면 Cloudflare가 자동으로 다시 배포합니다(1~3분).
-# 내 설정(wrangler.toml)은 변경하지 않습니다. 원본 주소는 UPSTREAM 파일에 기록되어 있습니다.
+# 내 설정(wrangler.toml)과 작업 파일(.github)은 변경하지 않습니다. 원본 주소는 UPSTREAM 파일에 기록되어 있습니다.
+# 원본은 git이 아니라 압축 파일로 받습니다. 그래서 두 저장소의 해시 방식(SHA-1·SHA-256)이 달라도 됩니다.
 name: 업데이트 받기
 on:
   workflow_dispatch:
@@ -12,21 +13,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - name: 원본에서 새 버전 가져오기
         run: |
           set -e
           src="$(head -n1 UPSTREAM | tr -d '[:space:]')"
+          src="${src%/}"
+          src="${src%.git}"
           case "$src" in
-            https://github.com/*|https://gitlab.com/*) ;;
+            https://github.com/*/*) url="$src/archive/refs/heads/main.tar.gz" ;;
+            https://gitlab.com/*/*) url="$src/-/archive/main/$(basename "$src")-main.tar.gz" ;;
             *) echo "UPSTREAM 파일에 원본 저장소 주소(https://github.com/…)가 없습니다."; exit 1 ;;
           esac
+          tmp="$(mktemp -d)"
+          if ! curl -fsSL --retry 2 "$url" -o "$tmp/src.tar.gz"; then
+            echo "원본 저장소를 내려받지 못했습니다. 원본 저장소가 공개 상태인지, UPSTREAM 파일의 주소가 맞는지 확인하세요: $src"
+            exit 1
+          fi
+          mkdir "$tmp/src"
+          tar -xzf "$tmp/src.tar.gz" -C "$tmp/src" --strip-components=1
+          if [ ! -f "$tmp/src/package.json" ] || [ ! -d "$tmp/src/src" ]; then
+            echo "받은 파일이 리치 원본이 아닙니다. UPSTREAM 파일의 주소를 확인하세요: $src"
+            exit 1
+          fi
+          # 내 설정과 작업 파일은 그대로 둡니다
+          rm -rf "$tmp/src/.github" "$tmp/src/wrangler.toml" "$tmp/src/UPSTREAM"
+          cp -a "$tmp/src/." .
           git config user.name "lychee-update"
           git config user.email "lychee-update@users.noreply.github.com"
-          git remote add upstream "$src"
-          git fetch --depth=1 upstream main
-          git checkout upstream/main -- . ':(exclude)wrangler.toml' ':(exclude).github' ':(exclude)UPSTREAM'
           git add -A
           if git diff --cached --quiet; then
             echo "이미 최신 버전입니다."

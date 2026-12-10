@@ -105,6 +105,16 @@
     constructor(name, maxRows) { this.name = name; this.data = []; this.maxRows = maxRows || 1000; this.maxCols = 26; }
     getMaxColumns() { return this.maxCols; }
     insertColumnsAfter(after, n) { this.maxCols += n; }
+    getLastColumn() {
+      let m = 0;
+      this.data.forEach(row => { if (row) for (let j = row.length; j > m; j--) if (row[j - 1] !== '' && row[j - 1] !== undefined) { m = j; break; } });
+      return m;
+    }
+    deleteColumns(from, n) {
+      if (from + n - 1 > this.maxCols) throw new Error('Those columns are out of bounds.');
+      this.data.forEach(row => { if (row) row.splice(from - 1, n); });
+      this.maxCols -= n;
+    }
     getName() { return this.name; }
     setName(n) { this.name = n; return this; }
     copyTo(dst) {
@@ -228,6 +238,7 @@
       getId: () => id, getName: () => f.name, getUrl: () => 'https://drive.google.com/file/d/' + id + '/view',
       getDateCreated: () => f.created, setTrashed: t => { f.trashed = t; }, isTrashed: () => f.trashed,
       setSharing: (a, p) => { f.sharing = [a, p]; },
+      getParents: () => { const list = f.folderId && folders[f.folderId] ? [folders[f.folderId]] : []; let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; },
       moveTo: folder => { f.folderId = folder.getId(); return f; },
       makeCopy: (n, folder) => mkFile(n, f.mime, JSON.stringify(active.sheets.map(s => [s.name, s.data])), folder.getId()),
     };
@@ -241,7 +252,7 @@
       getId: () => id, getName: () => name, isTrashed: () => d.trashed,
       createFile: blob => mkFile(blob.name, blob.mime, blob.data, id),
       getFiles: () => {
-        const list = Object.values(files).filter(f => f.folderId === id && !f.trashed);
+        const list = Array.from(new Set(Object.values(files))).filter(f => f.folderId === id && !f.trashed); // 시트 파일은 두 이름으로 들어 있음
         let i = 0;
         return { hasNext: () => i < list.length, next: () => list[i++] };
       },
@@ -252,8 +263,8 @@
   files[active.id] = Object.assign(mkFile('bound', 'sheet', '', null), {});
   files[active.id] = files['f' + seq]; // alias the bound sheet as a Drive file
   G.DriveApp = {
-    Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' },
-    Permission: { VIEW: 'VIEW' },
+    Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK', PRIVATE: 'PRIVATE' },
+    Permission: { VIEW: 'VIEW', NONE: 'NONE' },
     getRootFolder: () => ({}),
     createFolder: mkFolder,
     getFolderById: id => folders[id] || (() => { throw new Error('no folder'); })(),
@@ -270,6 +281,15 @@
   G.UrlFetchApp = {
     fetch: (url, opt) => {
       MOCK.fetches.push({ url, method: opt && opt.method, contentType: opt && opt.contentType, payload: opt && opt.payload, headers: opt && opt.headers });
+      // 드라이브 파일 영구 삭제(Drive API)
+      const dm = String(url).match(/^https:\/\/www\.googleapis\.com\/drive\/v3\/files\/([A-Za-z0-9_-]+)$/);
+      if (dm && opt && String(opt.method).toLowerCase() === 'delete') {
+        if (MOCK.driveDeleteFails) return { getResponseCode: () => 403, getContentText: () => '{}' };
+        const target = files[dm[1]];
+        const ok = !!target;
+        Object.keys(files).forEach(k => { if (files[k] === target) delete files[k]; }); // 같은 파일의 다른 이름(시트 id)도
+        return { getResponseCode: () => (ok ? 204 : 404), getContentText: () => '' };
+      }
       const hit = Object.keys(MOCK.fetchCodes || {}).find(k => url.indexOf(k) === 0);
       const code = hit ? MOCK.fetchCodes[hit] : MOCK.fetchCode;
       const bodyHit = Object.keys(MOCK.fetchBodies || {}).find(k => url.indexOf(k) === 0);
@@ -317,6 +337,7 @@
   };
   const triggers = [];
   G.ScriptApp = {
+    getOAuthToken: () => 'test-oauth-token',
     getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TESTID/exec' }),
     getProjectTriggers: () => triggers.slice(),
     deleteTrigger: t => { triggers.splice(triggers.indexOf(t), 1); },

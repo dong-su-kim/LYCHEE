@@ -7,9 +7,12 @@
 //     브라우저 → POST /media/upload → 'r2:m/<계정>/<무작위>.jpg' 로 적고, 화면은 GET /media/m/… 로 받아 봄
 //     R2 파일은 media_files 표에 붙은 글과 함께 적어 두고, 글을 지우거나 사진을 빼면 같이 지웁니다.
 //     올렸지만 글에 붙지 않은 파일(쓰다 만 글)은 하루 지나면 정리합니다.
-import { q, all, setMetaStmt, takeRate } from './db.js';
-import { enc, dec, b64enc, randomBytes } from './crypto.js';
-import { helperReady, imageTickets } from './helper.js';
+//   - 드라이브 사진도 새 도우미(2판)가 준 영수증으로 'g:<파일 id>'로 기록해 R2처럼 글과 함께 관리합니다.
+//     글을 지우거나 사진을 빼면 도우미에게 링크 공개를 끄고 휴지통으로 보내라고 하고(못 하면 하루 작업에서 다시),
+//     올렸지만 글에 붙지 않은 사진은 7일 지나면 같은 방법으로 정리합니다. 기록이 없는 사진(예전에 올린 것)은 건드리지 않습니다.
+import { q, all, batch, setMetaStmt, takeRate } from './db.js';
+import { enc, dec, b64enc, randomBytes, hmacKey, hmac, utf8, sameBytes } from './crypto.js';
+import { helperReady, helperConf, helperCall, imageTickets } from './helper.js';
 import { makeCtx } from './context.js';
 import { withSchema } from './schema.js';
 import { publicError } from './util.js';
@@ -19,6 +22,9 @@ const MAX_BYTES = 4 * 1024 * 1024; // 도우미와 같은 한도
 const DRIVE_RE = /^https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]{2,200}$/;
 const KEY_RE = /^m\/\d{1,9}\/[A-Za-z0-9_-]{22}\.(?:jpg|png|gif|webp)$/;
 const R2_RE = /^r2:(m\/\d{1,9}\/[A-Za-z0-9_-]{22}\.(?:jpg|png|gif|webp))$/;
+const DRIVE_ID_RE = /^https:\/\/lh3\.googleusercontent\.com\/d\/([A-Za-z0-9_-]{2,200})$/;
+const GKEY_RE = /^g:[A-Za-z0-9_-]{2,200}$/;
+const DRIVE_ORPHAN_DAYS = 7;
 const RATE = { post: ['mpost_', 120], import: ['mimp_', 3000] }; // 한 시간에
 
 function chunks(list, n) { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; }
@@ -47,6 +53,20 @@ export function cleanMedia(v) {
 }
 /** 목록 중 R2 파일 이름들 */
 export function r2Keys(list) { return (list || []).map(m => (String(m.u || '').match(R2_RE) || [])[1]).filter(Boolean); }
+/** 목록 중 드라이브 사진의 기록 이름 'g:<파일 id>'들(기록이 있는지는 따로 확인) */
+export function driveKeys(list) { return (list || []).map(m => (String(m.u || '').match(DRIVE_ID_RE) || [])[1]).filter(Boolean).map(id => 'g:' + id); }
+/** keys 중 media_files에 기록된 것 */
+export async function knownKeys(env, keys) {
+  const found = new Set();
+  for (const g of chunks(keys || [], 90)) (await all(env, `SELECT key FROM media_files WHERE key IN (${marks(g.length)})`, ...g)).forEach(r => found.add(r.key));
+  return found;
+}
+/** 글 사진 중 서버가 기록해 둔 파일: R2 전부 + 기록된 드라이브 사진 */
+export async function trackedKeys(env, list) {
+  const g = driveKeys(list);
+  const known = g.length ? await knownKeys(env, g) : new Set();
+  return r2Keys(list).concat(g.filter(k => known.has(k)));
+}
 
 export async function encMedia(env, list, id) { return list && list.length ? enc(env, JSON.stringify(list), 'post:' + id + ':media') : ''; }
 export async function decMedia(env, v, id) {
@@ -57,8 +77,8 @@ export async function decMedia(env, v, id) {
   } catch (e) { return []; }
 }
 
-/** 새로 붙일 R2 사진이 내가 올린 것이고 다른 글에 붙지 않았는지(이 글에 이미 붙은 것은 괜찮음) */
-export async function checkR2(env, keys, uid, postId) {
+/** 새로 붙일 사진(R2·기록된 드라이브)이 내가 올린 것이고 다른 글에 붙지 않았는지(이 글에 이미 붙은 것은 괜찮음) */
+export async function checkOwned(env, keys, uid, postId) {
   if (!keys.length) return;
   const rows = [];
   for (const g of chunks(keys, 90)) rows.push(...await all(env, `SELECT key, user_id, post_id FROM media_files WHERE key IN (${marks(g.length)})`, ...g));
@@ -70,40 +90,105 @@ export async function checkR2(env, keys, uid, postId) {
     }
   }
 }
-/** 같은 묶음 안에서 R2 사진을 글에 붙이는 문장 */
+/** 같은 묶음 안에서 사진(R2·기록된 드라이브)을 글에 붙이는 문장 */
 export function attachStmt(env, keys, uid, postId) {
   return q(env, `UPDATE media_files SET post_id = ? WHERE key IN (${marks(keys.length)}) AND user_id = ? AND post_id IN (0, ?)`, postId, ...keys, uid, postId);
 }
 
-/** R2 파일과 기록 지우기 */
-export async function dropR2(env, keys) {
-  keys = (keys || []).filter(k => KEY_RE.test(k));
-  if (!keys.length) return;
-  if (env.MEDIA) {
-    for (const g of chunks(keys, 1000)) {
-      try { await env.MEDIA.delete(g); } catch (e) { console.error('r2 delete', e); }
+/**
+ * 글에서 떨어진 사진 정리. R2는 파일과 기록을 바로 지웁니다.
+ * 드라이브는 기록을 '붙지 않음(오래됨)'으로 돌려 두고 도우미에게 링크 공개 끄기·휴지통을 맡깁니다(못 하면 하루 작업에서 다시).
+ * later: 응답을 보낸 뒤 할 일로 넘기는 함수(waitUntil). 없으면 끝날 때까지 기다립니다
+ */
+export async function dropMedia(env, keys, later) {
+  keys = keys || [];
+  const r2 = keys.filter(k => KEY_RE.test(k)), g = keys.filter(k => GKEY_RE.test(k));
+  if (r2.length) {
+    if (env.MEDIA) {
+      for (const part of chunks(r2, 1000)) {
+        try { await env.MEDIA.delete(part); } catch (e) { console.error('r2 delete', e); }
+      }
     }
+    for (const part of chunks(r2, 90)) await q(env, `DELETE FROM media_files WHERE key IN (${marks(part.length)})`, ...part).run();
   }
-  for (const g of chunks(keys, 90)) await q(env, `DELETE FROM media_files WHERE key IN (${marks(g.length)})`, ...g).run();
+  if (g.length) {
+    for (const part of chunks(g, 90)) await q(env, `UPDATE media_files SET post_id = 0, created_at = 0 WHERE key IN (${marks(part.length)})`, ...part).run();
+    const p = trashDrive(env, g).catch(e => console.error('drive trash', e));
+    if (later) later(p); else await p;
+  }
 }
-/** 글 번호들에 붙은 R2 파일 지우기 */
-export async function dropPostMedia(env, postIds) {
+export const dropR2 = dropMedia;
+
+/** 도우미에게 드라이브 사진 정리를 맡기고, 정리했거나 정리 대상이 아닌 것은 기록에서 뺍니다(다시 글에 붙은 것은 그대로) */
+export async function trashDrive(env, keys) {
+  const h = await helperConf(env);
+  if (!h) return 0;
+  let n = 0;
+  for (const part of chunks(keys, 100)) {
+    const r = await helperCall(env, 'trash', { ids: part.map(k => k.slice(2)) }, h);
+    const gone = [].concat((r && r.done) || [], (r && r.skipped) || []).map(id => 'g:' + id).filter(k => part.includes(k));
+    for (const gg of chunks(gone, 90)) await q(env, `DELETE FROM media_files WHERE key IN (${marks(gg.length)}) AND post_id = 0`, ...gg).run();
+    n += gone.length;
+  }
+  return n;
+}
+
+/** 글 번호들에 붙은 사진(R2·기록된 드라이브) 정리 */
+export async function dropPostMedia(env, postIds, later) {
   const keys = [];
   for (const g of chunks((postIds || []).filter(Boolean), 90)) {
     keys.push(...(await all(env, `SELECT key FROM media_files WHERE post_id IN (${marks(g.length)})`, ...g)).map(r => r.key));
   }
-  await dropR2(env, keys);
+  await dropMedia(env, keys, later);
 }
 
-/** 하루 한 번: 올렸지만 글에 붙지 않고 하루가 지난 R2 파일 정리 */
+/** 하루 한 번: 올렸지만 글에 붙지 않은 사진 정리(R2는 하루, 드라이브는 7일 지난 것) */
 export async function cleanOrphans(env) {
+  return withSchema(env, () => cleanOrphansNow(env));
+}
+async function cleanOrphansNow(env) {
   const old = Date.now() - 24 * 3600e3;
   for (let round = 0; round < 10; round++) {
-    const rows = await all(env, 'SELECT key FROM media_files WHERE post_id = 0 AND created_at < ? LIMIT 1000', old);
+    const rows = await all(env, "SELECT key FROM media_files WHERE post_id = 0 AND created_at < ? AND key NOT LIKE 'g:%' LIMIT 1000", old);
     if (!rows.length) break;
-    await dropR2(env, rows.map(r => r.key));
+    await dropMedia(env, rows.map(r => r.key));
     if (rows.length < 1000) break;
   }
+  // 시험용(.dev.vars의 DEV_ALLOW_LOCAL과 DEV_DRIVE_ORPHAN_MS): 기다리는 시간을 짧게
+  const wait = env.DEV_ALLOW_LOCAL && Number(env.DEV_DRIVE_ORPHAN_MS) > 0 ? Number(env.DEV_DRIVE_ORPHAN_MS) : DRIVE_ORPHAN_DAYS * 24 * 3600e3;
+  const oldDrive = Date.now() - wait;
+  for (let round = 0; round < 5; round++) {
+    const rows = await all(env, "SELECT key FROM media_files WHERE post_id = 0 AND created_at < ? AND key LIKE 'g:%' LIMIT 200", oldDrive);
+    if (!rows.length) break;
+    if (!(await trashDrive(env, rows.map(r => r.key)))) break; // 도우미가 없거나 하나도 정리하지 못함: 내일 다시
+    if (rows.length < 200) break;
+  }
+}
+
+/**
+ * 드라이브에 사진을 올린 뒤 브라우저가 부릅니다: 도우미 영수증이 맞으면 'g:<파일 id>'로 기록합니다(아직 글에 붙지 않음).
+ * 영수증은 도우미가 비밀값으로 서명한 것이라, 내가 올리지 않은 파일은 기록할 수 없습니다. 예전 도우미는 영수증이 없어 기록하지 않습니다.
+ */
+export async function apiMediaRegister(c, token, items) {
+  const me = await c.auth(token);
+  const h = await helperConf(c.env);
+  if (!h || !Array.isArray(items)) return { n: 0 };
+  const k = await hmacKey(utf8(String(h.secret)));
+  const now = Date.now();
+  const stmts = [];
+  for (const x of items.slice(0, 20)) {
+    const m = String((x && x.u) || '').match(DRIVE_ID_RE);
+    const rc = String((x && x.rc) || '');
+    if (!m || !rc || rc.length > 100) continue;
+    let ok = false;
+    for (const sub of ['post', 'import']) {
+      const want = b64enc(await hmac(k, utf8('rp-receipt|' + m[1] + '|' + me.id + '|' + sub)), true);
+      if (sameBytes(utf8(want), utf8(rc))) ok = true;
+    }
+    if (ok) stmts.push(q(c.env, 'INSERT OR IGNORE INTO media_files (key, user_id, post_id, size, created_at) VALUES (?, ?, 0, 0, ?)', 'g:' + m[1], me.id, now));
+  }
+  if (stmts.length) await batch(c.env, stmts);
+  return { n: stmts.length };
 }
 
 // ───── 저장 위치 ─────

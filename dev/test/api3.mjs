@@ -5,6 +5,7 @@ import fs from 'fs';
 import vm from 'vm';
 import http from 'http';
 import path from 'path';
+import zlib from 'zlib';
 import nodeCrypto, { webcrypto as wc } from 'crypto';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
@@ -64,14 +65,20 @@ const gasArch = gas('apiArchive', sA, 0, 'asc', 'all', null);
 
 // ── 2. 구글 도우미(실제 도우미.gs)를 웹 앱처럼 띄우기 ──
 const HX = gasContext([path.join(G, 'helper/도우미.gs')]);
+const OLD_HELPER = { on: false };
+const sigOf = (kind, ts, data) => nodeCrypto.createHmac('sha256', Buffer.from(helperSecret, 'utf8')).update('rp-helper|' + kind + '|' + ts + '|' + data).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const bkFileId = () => Object.values(HX.__MOCK.files).find(f => /\.json\.gz$/.test(f.name || '')).id;
 const helperSecret = HX.setup();
 const helper = http.createServer((req, res) => {
   const ch = [];
   req.on('data', c => ch.push(c));
   req.on('end', () => {
-    const out = HX.doPost({ postData: { contents: Buffer.concat(ch).toString() } });
+    const body = Buffer.concat(ch).toString();
+    let text = HX.doPost({ postData: { contents: body } }).getContent();
+    // 예전 도우미 흉내: ping에 판 번호가 없음
+    if (OLD_HELPER.on && JSON.parse(body).kind === 'ping') { const j = JSON.parse(text); delete j.value.v; text = JSON.stringify(j); }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-    res.end(out.getContent());
+    res.end(text);
   });
 }).listen(9911, '127.0.0.1');
 const HELPER = 'http://127.0.0.1:9911/exec';
@@ -124,13 +131,102 @@ const t2 = await call('apiHelperTicket', gA, 'file', {});
 const fsave = await fetch(t2.url, { method: 'POST', body: JSON.stringify({ kind: t2.kind, ts: t2.ts, data: t2.data, sig: t2.sig, name: '타래 기록.txt', content: '기록', mime: 'text/plain' }) }).then(r => r.json());
 check('백업 파일을 드라이브에', fsave.ok && fsave.value.name === '타래 기록.txt');
 const bk = await call('apiDriveBackup', gA);
-const bkFile = Object.values(HX.__MOCK.files).find(f => f.name === bk.name);
-const bkJson = bkFile ? JSON.parse(bkFile.content) : {};
+// 백업 묶음 읽기: '… 수동 1.json.gz', '… 수동 2.json.gz' … 를 풀어 표별 목록을 이어 붙입니다
+const readSet = name => {
+  const stem = name.replace(/(?: \d+)?\.json(?:\.gz)?$/, '');
+  const parts = Object.values(HX.__MOCK.files).filter(f => !f.trashed && (f.name === stem + '.json.gz' || new RegExp('^' + stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\d+\\.json\\.gz$').test(f.name || '')))
+    .map(f => JSON.parse(zlib.gunzipSync(Buffer.from(Array.from(f.content, x => x & 255))).toString('utf8'))).sort((a, b) => a.part - b.part);
+  const tables = {};
+  parts.forEach(p => Object.keys(p.tables).forEach(t => { tables[t] = (tables[t] || []).concat(p.tables[t]); }));
+  return { parts, tables };
+};
+const bkSet = readSet(bk.name);
+const bkJson = { format: bkSet.parts[0] && bkSet.parts[0].format, tables: bkSet.tables };
 check('통째 백업(암호문 그대로, 키·로그인 기록 없음)', bkJson.format === 'rp-d1-backup' && bkJson.tables.posts.length === 7 && !('sessions' in bkJson.tables) &&
   !JSON.stringify(bkJson).includes(key.key) && bkJson.tables.posts.some(p => /^enc1:/.test(p.content)), Object.keys(bkJson.tables || {}));
+check('gzip으로 압축해 .json.gz, 크면 여러 파일(파일마다 그대로 읽을 수 있는 JSON)', /수동 1\.json\.gz$/.test(bk.name) && bk.parts > 1 && bkSet.parts.length === bk.parts &&
+  bkSet.parts.every((p, i) => p.v === 2 && p.part === i + 1 && p.last === (i === bk.parts - 1)), { name: bk.name, parts: bk.parts, got: bkSet.parts.map(p => [p.part, p.last]) });
+const ids = bkJson.tables.posts.map(p => p.id);
+check('나눠 읽어도 빠지거나 겹친 행 없음(rowid 순서)', new Set(ids).size === ids.length && ids.join() === ids.slice().sort((a, b) => a - b).join() && !bkJson.tables.posts.some(p => '_r' in p), ids);
 check('1분 안에 또 백업은 막힘', /너무 많습니다/.test(await fails('apiDriveBackup', gA)));
 const info = await call('apiSetAutoBackup', gA, true);
-check('매일 자동 백업 켜기', info.auto === true && info.helper === true && info.last && info.last.name === bk.name);
+check('매일 자동 백업 켜기', info.auto === true && info.helper === true && info.last && info.last.name === bk.name && info.last.parts === bk.parts);
+// 자동 백업: 지난 백업 16묶음이 있다고 치고 하루 작업을 돌리면 최근 14묶음만 남김(수동 백업은 그대로)
+const bfolder = Object.values(HX.__MOCK.files).find(f => /\.json\.gz$/.test(f.name || '')).folderId;
+const autoSets = () => {
+  const g = new Set();
+  Object.values(HX.__MOCK.files).forEach(f => { const m = !f.trashed && f.folderId === bfolder && String(f.name || '').match(/^(리치 백업 .* 자동)(?: \d+)?\.json(?:\.gz)?$/); if (m) g.add(m[1]); });
+  return g;
+};
+const oldDay = Date.now() - 864e5 * 40;
+for (let i = 0; i < 16; i++) {
+  const f = HX.DriveApp.getFolderById(bfolder).createFile(HX.Utilities.newBlob('{}', 'application/json', `리치 백업 2026-10-${String(i + 1).padStart(2, '0')} 0323 자동.json`));
+  f.created = new Date(oldDay + i * 864e5);
+}
+const other = HX.DriveApp.getFolderById(bfolder).createFile(HX.Utilities.newBlob('{}', 'application/json', '다른 사이트 백업 2026-10-01 0323 자동.json'));
+other.created = new Date(oldDay - 864e5);
+await fetch(BASE + '/__scheduled?cron=23+18+*+*+*');
+for (let i = 0; i < 60 && autoSets().size !== 14; i++) await new Promise(r => setTimeout(r, 500));
+const sets = Array.from(autoSets());
+check('자동 백업은 최근 14묶음만(오래된 것은 휴지통으로)', sets.length === 14 && sets.some(n => /2026-10-16/.test(n)) && !sets.some(n => /2026-10-0[1-3] /.test(n)) &&
+  HX.__MOCK.files[Object.keys(HX.__MOCK.files).find(k => (HX.__MOCK.files[k].name || '') === '리치 백업 2026-10-01 0323 자동.json')].trashed, sets.sort());
+check('이름이 다른 사이트의 백업과 수동 백업은 건드리지 않음', !other.trashed && readSet(bk.name).parts.length === bk.parts);
+// 예전 도우미(1판)면 압축하지 않은 .json으로, 정리 요청 없이
+OLD_HELPER.on = true;
+const before = new Set(Object.values(HX.__MOCK.files));
+const trashedBefore = Object.values(HX.__MOCK.files).filter(f => f.trashed).length;
+await fetch(BASE + '/__scheduled?cron=23+18+*+*+*');
+let fresh = [];
+for (let i = 0; i < 60 && !fresh.some(f => /자동(?: \d+)?\.json$/.test(f.name || '')); i++) { await new Promise(r => setTimeout(r, 500)); fresh = Object.values(HX.__MOCK.files).filter(f => !before.has(f)); }
+OLD_HELPER.on = false;
+const plain = fresh.filter(f => /자동(?: \d+)?\.json$/.test(f.name || ''));
+check('예전 도우미면 .json(압축 없이)으로 저장', plain.length >= 1 && plain.every(f => JSON.parse(f.content).format === 'rp-d1-backup') &&
+  Object.values(HX.__MOCK.files).filter(f => f.trashed).length === trashedBefore, [plain.map(f => f.name), trashedBefore]);
+
+// ── 6b. 드라이브 글 이미지: 영수증으로 기록 → 글 삭제·사진 빼기·쓰다 만 업로드는 링크 공개를 끄고 휴지통으로 ──
+const upPost = async (tok, purpose = 'post') => {
+  const t = (await call('apiMediaTickets', tok, 1, purpose)).tickets[0];
+  return fetch(t.url, { method: 'POST', body: JSON.stringify({ kind: t.kind, ts: t.ts, data: t.data, sig: t.sig, image: png }) }).then(r => r.json());
+};
+const fileOf = u => HX.__MOCK.files[u.split('/d/')[1]];
+const u1 = await upPost(gA);
+check('글 이미지: 주소(value)와 영수증', u1.ok && /^https:\/\/lh3\.googleusercontent\.com\/d\/f\d+$/.test(u1.value) && typeof u1.receipt === 'string' && /^post_lothar_/.test(fileOf(u1.value).name), u1);
+check('남의 영수증·흉내 낸 영수증은 기록 안 됨', (await call('apiMediaRegister', gB, [{ u: u1.value, rc: u1.receipt }])).n === 0 &&
+  (await call('apiMediaRegister', gA, [{ u: u1.value, rc: u1.receipt.slice(0, -2) + 'xx' }])).n === 0);
+check('내 영수증은 기록', (await call('apiMediaRegister', gA, [{ u: u1.value, rc: u1.receipt }])).n === 1);
+const u2 = await upPost(gA);
+await call('apiMediaRegister', gA, [{ u: u2.value, rc: u2.receipt }]);
+const mp = await call('apiCreatePost', gA, '사진 두 장', 0, 0, '', [{ u: u1.value, w: 10, h: 10 }, { u: u2.value, w: 10, h: 10 }]);
+check('상대는 내 기록된 사진을 자기 글에 못 붙임', /업로드한 이미지를 찾지 못했습니다/.test(await fails('apiCreatePost', gB, '남의 사진', 0, 0, '', [{ u: u1.value }])));
+await call('apiEditPost', gA, mp.id, '사진 한 장만', '', [{ u: u1.value, w: 10, h: 10 }]);
+const waitFor = async f => { for (let i = 0; i < 40 && !f(); i++) await new Promise(r => setTimeout(r, 250)); return f(); };
+check('사진을 빼면: 링크 공개를 끄고 휴지통으로', await waitFor(() => fileOf(u2.value).trashed) && fileOf(u2.value).sharing[0] === 'PRIVATE' && !fileOf(u1.value).trashed);
+await call('apiDeletePost', gA, mp.id);
+check('글을 지우면 남은 사진도', await waitFor(() => fileOf(u1.value).trashed) && fileOf(u1.value).sharing[0] === 'PRIVATE');
+// 기록이 없는 드라이브 사진(예전 도우미·예전 글)은 건드리지 않음
+const u3 = await upPost(gA);
+const lp = await call('apiCreatePost', gA, '기록 없는 사진', 0, 0, '', [{ u: u3.value }]);
+await call('apiDeletePost', gA, lp.id);
+await new Promise(r => setTimeout(r, 1500));
+check('기록 없는 사진은 그대로', !fileOf(u3.value).trashed && fileOf(u3.value).sharing[0] === 'ANYONE_WITH_LINK');
+// 프로필 사진(avatar_)은 기록하지 않음(다른 화면·플러그인에서도 쓸 수 있어서)
+check('프로필 사진은 영수증 없음', saved && !('receipt' in up));
+// 쓰다 만 업로드: 기다리는 시간(시험: 3초)이 지나면 하루 작업에서 정리, 그 안에 붙인 것은 그대로
+const u4 = await upPost(gA);
+await call('apiMediaRegister', gA, [{ u: u4.value, rc: u4.receipt }]);
+const u5 = await upPost(gA);
+await call('apiMediaRegister', gA, [{ u: u5.value, rc: u5.receipt }]);
+await new Promise(r => setTimeout(r, 3500));
+const late = await call('apiCreatePost', gA, '늦게 붙인 사진', 0, 0, '', [{ u: u5.value }]);
+await fetch(BASE + '/__scheduled?cron=23+18+*+*+*');
+check('쓰다 만 업로드는 정리', await waitFor(() => fileOf(u4.value).trashed));
+check('글에 붙인 것은 그대로', !fileOf(u5.value).trashed);
+await call('apiDeletePost', gA, late.id); // 아래 내보내기 글 수를 그대로 두려고
+// 도우미가 이미지 폴더 밖의 파일이나 글 이미지가 아닌 파일은 건드리지 않음(서버가 잘못 알려도)
+const avatarFile = saved;
+const r6 = HX.doPost({ postData: { contents: JSON.stringify((() => { const ts = Date.now(); const data = JSON.stringify({ ids: [avatarFile.id, bkFileId()] }); return { kind: 'trash', ts, data, sig: sigOf('trash', ts, data) }; })()) } });
+const r6v = JSON.parse(r6.getContent()).value;
+check('도우미: 글 이미지(post_·import_)가 아니면 건드리지 않음', r6v.skipped.length === 2 && !avatarFile.trashed, r6v);
 
 // ── 7. 새 서버에서 마스토돈 가져오기 ──
 const r1 = await call('apiImportMastodon', gB, { actorUri: E }, [

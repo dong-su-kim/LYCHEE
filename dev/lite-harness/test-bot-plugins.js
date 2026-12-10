@@ -118,6 +118,18 @@ check('지워도 고른 테마 색은 그대로', !boot.plugins.some(p => p.id =
 ctx.apiPluginSetCatalog(A, 'https://plugins.example/cat/index.json');
 const cat = ctx.apiPluginCatalog(B);
 check('카탈로그: 목록·설치 여부·주소(위로 가는 경로 뺌)', cat.name === '시험 카탈로그' && cat.plugins.length === 2 && cat.plugins[0].installed && cat.plugins[1].kind === 'code' && cat.plugins[0].url === 'https://plugins.example/cat/plugins/trpg-dice/plugin.json', cat);
+// 카탈로그 여러 개
+M.fetchBodies['https://plugins.example/two/index.json'] = JSON.stringify({ lychee: 1, name: '두 번째 모음', plugins: [{ id: 'my-dice', name: '내 주사위', version: '1.0.0', kind: 'data', path: 'plugins/my-dice' }] });
+M.fetchCodes = { 'https://dead.example/': 404 };
+l = ctx.apiPluginSetCatalogs(A, ['https://plugins.example/cat/index.json', 'https://github.com/someone/my-plugins', 'https://plugins.example/two/', 'https://plugins.example/cat/index.json', 'https://dead.example/index.json']);
+check('카탈로그 여러 개: GitHub 주소·폴더 주소 바꿈, 같은 주소는 한 번', JSON.stringify(l.catalogs) === JSON.stringify(['https://plugins.example/cat/index.json', 'https://raw.githubusercontent.com/someone/my-plugins/HEAD/index.json', 'https://plugins.example/two/index.json', 'https://dead.example/index.json']) && l.catalogCustom === true, l.catalogs);
+check('카탈로그 여러 개: http 거절·10개까지', /https/.test(err(() => ctx.apiPluginSetCatalogs(A, ['http://x.example/index.json']))) && /10개까지/.test(err(() => ctx.apiPluginSetCatalogs(A, Array.from({ length: 11 }, (_, i) => `https://x${i}.example/index.json`)))));
+const cats = ctx.apiPluginCatalog(B);
+check('카탈로그 여러 개: 모음별 목록, 받지 못한 것은 그것만 오류', cats.catalogs.length === 4 && cats.catalogs[0].name === '시험 카탈로그' && cats.catalogs[2].name === '두 번째 모음' && cats.catalogs[2].plugins[0].url === 'https://plugins.example/two/plugins/my-dice/plugin.json' && !!cats.catalogs[3].error && !cats.catalogs[0].error && cats.plugins.some(x => x.id === 'my-dice'), cats.catalogs.map(x => [x.name, x.error]));
+l = ctx.apiPluginSetCatalogs(A, null);
+check('카탈로그 여러 개: 기본값으로 되돌리기', l.catalogCustom === false);
+M.fetchCodes = {};
+ctx.apiPluginSetCatalog(A, 'https://plugins.example/cat/index.json');
 // 시트 한 칸 한도
 const big = JSON.stringify({ lychee: 1, id: 'big-pack', name: '큰 묶음', bot: { lists: Array.from({ length: 30 }, (_, i) => ({ name: '목록' + i, items: Array.from({ length: 10 }, () => 'x'.repeat(200)) })) } });
 check('리치 lite는 시트 한 칸을 넘으면 이유를 알려 줌', /시트 한 칸/.test(err(() => ctx.apiPluginInstall(A, { text: big }))));

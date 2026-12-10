@@ -10,9 +10,11 @@ import { liveAusStmt, publicAus, publicAu, rowToAu, auId } from './aus.js';
 import { BOT_ID, BOT_META_SQL, botFromRows, publicBot, callsBot, runCommands } from './bot.js';
 import { PLUGINS_SQL, pluginsFromRows, botExtras, publicPlugins, publicCode, decoratePosts } from './plugins.js';
 import { parseTheme, parseLook, MY_THEME_SQL } from './theme.js';
-import { cleanMedia, r2Keys, encMedia, decMedia, checkR2, attachStmt, dropR2, dropPostMedia, mediaInfo } from './media.js';
+import { cleanMedia, trackedKeys, encMedia, decMedia, checkOwned, attachStmt, dropMedia, dropPostMedia, mediaInfo } from './media.js';
 
 const POLL_MAX_ROWS = 150; // 한 번에 받을 바뀐 글 수. 넘으면 처음부터 다시 받게 합니다
+/** 응답을 보낸 뒤 할 일(드라이브 사진 정리처럼 오래 걸리는 것) */
+const later = c => (c.ctx && typeof c.ctx.waitUntil === 'function' ? p => c.ctx.waitUntil(p) : null);
 const MAX_SITE_ID = "SELECT IFNULL(MAX(id), 0) AS n FROM posts WHERE id < " + ARCHIVE_BASE;
 
 // ───── 글 행 → 화면용 ─────
@@ -332,8 +334,8 @@ export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, m
     q(env, 'SELECT id, user_id, root_id, au, deleted, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid FROM posts p WHERE id = ?', replyToId),
     ...(maybeBot ? [q(env, BOT_META_SQL), q(env, PLUGINS_SQL)] : []),
   ]);
-  const keys = r2Keys(media);
-  if (keys.length) await checkR2(env, keys, me.id, 0);
+  const keys = await trackedKeys(env, media);
+  if (keys.length) await checkOwned(env, keys, me.id, 0);
   let parent = null;
   let au = 0;
   if (replyToId) {
@@ -410,11 +412,11 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg) {
   const before = await decMedia(env, r.media, postId);
   const media = keep ? before : asked;
   if (!content.trim() && !media.length) throw new Error('내용을 입력해 주세요.');
-  const oldKeys = r2Keys(before);
-  const newKeys = r2Keys(media);
+  const oldKeys = await trackedKeys(env, before);
+  const newKeys = keep ? oldKeys : await trackedKeys(env, media);
   const added = newKeys.filter(k => oldKeys.indexOf(k) < 0);
   const removed = oldKeys.filter(k => newKeys.indexOf(k) < 0);
-  if (added.length) await checkR2(env, added, me.id, postId);
+  if (added.length) await checkOwned(env, added, me.id, postId);
   const parent = r.parent_uid != null ? { userId: Number(r.parent_uid) === BOT_ID ? Number(r.gparent_uid) || 0 : Number(r.parent_uid) } : null;
   const mentions = mentionIds(content, c.users, me.id, parent);
   const now = Date.now();
@@ -434,7 +436,7 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg) {
   if (added.length) stmts.push(attachStmt(env, added, me.id, postId));
   const res = await batch(env, stmts);
   if (!res[1].length) throw new Error('글을 찾을 수 없습니다.');
-  if (removed.length) await dropR2(env, removed);
+  if (removed.length) await dropMedia(env, removed, later(c));
   c.changed(Number(res[0][0].n));
   const p = await rowToPost(env, r);
   Object.assign(p, { content, cw, mentions, editedAt: now });
@@ -465,7 +467,8 @@ export async function apiDeletePost(c, token, postId) {
     q(env, 'DELETE FROM notif_hidden WHERE post_id = ?', postId),
     q(env, 'DELETE FROM bookmarks WHERE post_id = ?', postId),
   ]);
-  if (hadMedia) await dropPostMedia(env, [postId]); // R2에 둔 사진은 파일까지 지웁니다(드라이브 사진은 드라이브에 남음)
+  // R2에 둔 사진은 파일까지 지우고, 기록된 드라이브 사진은 링크 공개를 끈 뒤 휴지통으로(응답을 보낸 뒤)
+  if (hadMedia) await dropPostMedia(env, [postId], later(c));
   c.changed(Number(res[0][0].n));
   const p = await rowToPost(env, Object.assign({}, r, { deleted: 1 }));
   return p;

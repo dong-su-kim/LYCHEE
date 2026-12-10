@@ -67,6 +67,7 @@ for (const p of found) {
   if (s.api != null && (typeof s.api !== 'object' || Object.values(s.api).some(f => typeof f !== 'function'))) fail(`plugins/${p.dir}: api는 함수들을 담은 객체여야 해요.`);
   if (s.botCommands != null && !Array.isArray(s.botCommands)) fail(`plugins/${p.dir}: botCommands는 목록이어야 해요.`);
   if (s.decoratePosts != null && typeof s.decoratePosts !== 'function') fail(`plugins/${p.dir}: decoratePosts는 함수여야 해요.`);
+  if (s.sharePreview != null && typeof s.sharePreview !== 'function') fail(`plugins/${p.dir}: sharePreview는 함수여야 해요.`);
 }
 const gen = ['// 이 파일은 배포할 때 tools/build-plugins.mjs가 다시 만듭니다. 직접 고치지 마세요.',
   '// 코드 플러그인(plugins/<id>/)이 없으면 빈 목록입니다.'];

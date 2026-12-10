@@ -17,7 +17,8 @@ import * as jobs from './jobs.js';
 import { apiHelperTicket, apiGetHelper, apiSetHelper } from './helper.js';
 import { apiGetBot, apiSaveBot } from './bot.js';
 import { apiMediaInfo, apiSetMediaStore, apiMediaTickets, mediaUpload, mediaGet, mediaProxy, cleanOrphans } from './media.js';
-import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginCall } from './plugins.js';
+import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginCall, pluginFileGet } from './plugins.js';
+import { sharePage, SHARE_PATH_RE } from './share.js';
 
 export { Room, Job };
 
@@ -154,6 +155,14 @@ export default {
     if (url.pathname.startsWith('/media/m/') && (req.method === 'GET' || req.method === 'HEAD')) return mediaGet(req, env, url.pathname.slice('/media/'.length));
     // 설치한 앱의 이름·아이콘(꾸미기의 사이트 이름·로고)
     if (url.pathname === '/app.webmanifest' && (req.method === 'GET' || req.method === 'HEAD')) return appManifest(env, ctx);
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      // 공개 링크(SNS 미리보기를 위해 서버가 답하는 주소). 사람은 바로 사이트의 #/p/… 화면으로 넘어갑니다
+      const sm = url.pathname.match(SHARE_PATH_RE);
+      if (sm) return sharePage(req, env, ctx, sm[1]);
+      // 코드 플러그인의 공개 파일(링크 미리보기 이미지 등)
+      const fm = url.pathname.match(/^\/x\/([a-z0-9][a-z0-9-]{1,38}[a-z0-9])\/f\/([^/]{1,240})$/);
+      if (fm) return pluginFileGet(req, env, fm[1], fm[2]);
+    }
     if (url.pathname === '/' && req.method === 'GET') return new Response('리치(lychee) 서버가 동작 중입니다.', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     return new Response('not found', { status: 404 });
   },

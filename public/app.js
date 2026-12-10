@@ -2331,6 +2331,10 @@ function pluginApi(id) {
     user: uid => user(Number(uid)),
     me: () => (S.me ? { id: S.me.id, handle: S.me.handle } : null),
     post: pid => S.posts.get(Number(pid)) || null,
+    /** 글의 내용 경고와 본문 글자(굵게·기울임 기호 없이): { cw, text } */
+    postText: p => { const sp = splitCw(p || {}); return { cw: sp.cw, text: plainText(sp.body) }; },
+    /** 글에 붙은 사진의 주소(R2 사진도 바로 열 수 있는 https 주소로) */
+    mediaUrl: m => mediaUrl(m),
     /** 서버가 돌려준 글(예: 투표 뒤 새 집계)을 바로 화면에 반영 */
     applyPost: p => {
       if (!p || !p.id || !S.posts.has(Number(p.id))) return;
@@ -5186,8 +5190,30 @@ function shareLink(id) {
 }
 function publicLink(p) {
   const ref = p.id + '-' + p.pubKey;
+  // GitHub판: 서버가 답하는 /p/ 주소(SNS·메신저가 미리보기를 만들 수 있음). 열면 사이트의 #/p/ 화면으로 넘어갑니다
+  if (CF) return API_BASE + '/p/' + ref;
   const base = siteBase();
   return base ? base + '#/p/' + ref : (CFG.gasUrl || CFG.appUrl || '') + '?p=' + ref;
+}
+/** 공유 창의 공개 링크 칸에 플러그인이 더하는 것(SNS 미리보기 설정 등). change: 'on' | 'off' | '' */
+function renderShareExtras(card, p, mine, change) {
+  const host = $('#pub-plugins', card);
+  if (!host) return;
+  livePlugins().forEach(pl => {
+    const sh = pl.hooks.share;
+    if (!sh || typeof sh.render !== 'function') return;
+    let box = host.querySelector(`[data-plugin-share="${pl.id}"]`);
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'pl-share';
+      box.dataset.pluginShare = pl.id;
+      host.appendChild(box);
+    }
+    try {
+      const r = sh.render(box, { post: p, mine, change: change || '' });
+      if (r && typeof r.catch === 'function') r.catch(e => console.error('플러그인 공유 창 오류: ' + pl.id, e));
+    } catch (e) { console.error('플러그인 공유 창 오류: ' + pl.id, e); }
+  });
 }
 /** 공유 창: 로그인한 사람만 여는 링크 / 글마다 켜고 끄는 공개 링크 */
 function openShare(id) {
@@ -5209,8 +5235,10 @@ function openShare(id) {
           <div class="url-row"><input readonly id="share-pub" value="${p.pub ? esc(publicLink(p)) : ''}" aria-label="공개 링크"><button type="button" class="btn" data-share="share-pub">${send}</button></div>
           <p class="hint-line">링크를 아는 누구나 로그인 없이 이 글 하나를 열람할 수 있습니다. 타래의 다른 글은 표시되지 않습니다. 끄면 링크가 바로 차단되며, 다시 켜면 새 링크가 만들어집니다.</p>
         </div>
+        <div id="pub-plugins"></div>
       </section>
     </div>`, card => {
+    renderShareExtras(card, p, mine, '');
     card.querySelector('.share').addEventListener('click', e => {
       const b = e.target.closest('[data-share]');
       if (b) sendLink($('#' + b.dataset.share, card).value, p);
@@ -5223,6 +5251,7 @@ function openShare(id) {
         applyChanges([], [np]);
         $('#pub-row', card).hidden = !np.pub;
         $('#share-pub', card).value = np.pub ? publicLink(np) : '';
+        renderShareExtras(card, np, mine, np.pub ? 'on' : 'off');
         toast(np.pub ? '공개 링크를 켰습니다. 링크를 아는 사람은 로그인 없이 이 글을 열람할 수 있습니다.' : '공개 링크를 껐습니다. 이전 링크는 더 이상 열리지 않습니다.');
       } catch (ex) {
         tg.checked = !tg.checked;
@@ -5247,7 +5276,7 @@ async function sendLink(url, p) {
 /** 예전 이름(다른 곳에서 부름) */
 function sharePost(id) { openShare(id); }
 async function copyLink(url) {
-  const done = () => toast(/#\/p\/|\?p=/.test(url) ? '공개 링크를 복사했습니다. 링크를 아는 누구나 이 글을 열람할 수 있습니다.' : '링크를 복사했습니다. 로그인한 사람만 열람할 수 있습니다.');
+  const done = () => toast(/#\/p\/|\?p=|\/p\/\d/.test(url) ? '공개 링크를 복사했습니다. 링크를 아는 누구나 이 글을 열람할 수 있습니다.' : '링크를 복사했습니다. 로그인한 사람만 열람할 수 있습니다.');
   try { await navigator.clipboard.writeText(url); done(); return; } catch (e) { /* 아래 방법으로 */ }
   const ta = document.createElement('textarea');
   ta.value = url;

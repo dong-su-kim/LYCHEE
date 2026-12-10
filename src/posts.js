@@ -489,11 +489,15 @@ export async function apiSetPublic(c, token, postId, on) {
   return rowToPost(c.env, Object.assign({}, r, { pub: nv }));
 }
 
-/** 로그인 없이: 공개 링크로 글 하나 */
-export async function apiPublicPost(c, ref) {
-  const nope = () => new Error('존재하지 않는 글이거나 공개가 꺼진 글입니다.');
-  const m = String(ref || '').match(/^(\d{1,9})-([A-Za-z0-9_-]{16,40})$/);
-  if (!m) throw nope();
+/** 공개 링크 '번호-열쇠' 모양 */
+export const PUB_REF_RE = /^(\d{1,9})-([A-Za-z0-9_-]{16,40})$/;
+/**
+ * 공개 링크로 글 하나 읽기(apiPublicPost와 /p/ 주소가 함께 씀). 없거나 공개가 꺼졌으면 null.
+ * 돌려주는 것: { p(글), author(그 구분의 이름·사진·색), auName, M(theme·site_url), themeV }
+ */
+export async function loadPublic(c, ref) {
+  const m = String(ref || '').match(PUB_REF_RE);
+  if (!m) return null;
   const env = c.env;
   const id = Number(m[1]);
   const [rows, cnt, meta] = await batch(env, [
@@ -503,11 +507,11 @@ export async function apiPublicPost(c, ref) {
   ]);
   const r = rows[0];
   const v = r ? Number(r.pub) || 0 : 0;
-  if (!r || !(v > 0) || Number(r.deleted)) throw nope();
+  if (!r || !(v > 0) || Number(r.deleted)) return null;
   const want = await pubKey(env, id, v);
   let diff = want.length ^ m[2].length;
   for (let i = 0; i < Math.min(want.length, m[2].length); i++) diff |= want.charCodeAt(i) ^ m[2].charCodeAt(i);
-  if (diff) throw nope();
+  if (diff) return null;
   const p = await rowToPost(env, r);
   const [urow, arow] = await batch(env, [
     q(env, 'SELECT * FROM users WHERE id = ?', p.userId),
@@ -526,11 +530,18 @@ export async function apiPublicPost(c, ref) {
       if (pr.color) author.color = pr.color;
     }
   }
-  const M = metaMap(meta);
+  return { p, author, auName, M: metaMap(meta), themeV: counterMap(cnt).theme_v || 0 };
+}
+
+/** 로그인 없이: 공개 링크로 글 하나 */
+export async function apiPublicPost(c, ref) {
+  const r = await loadPublic(c, ref);
+  if (!r) throw new Error('존재하지 않는 글이거나 공개가 꺼진 글입니다.');
+  const { p, author, auName, M } = r;
   return {
     post: { id: p.id, content: p.content, cw: p.cw, createdAt: p.createdAt, editedAt: p.editedAt, imported: !!p.imported, media: p.media || [] },
     author, auName,
-    cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: counterMap(cnt).theme_v || 0,
+    cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: r.themeV,
   };
 }
 

@@ -6,7 +6,7 @@
 // - 카탈로그: index.json 하나(설정 PLUGIN_CATALOG, 화면에서 바꾼 값은 meta 'plugin_catalog')
 import { q, first, all, batch, BUMP_REV, REV_NOW, setMetaStmt, delMetaStmt, takeRate } from './db.js';
 import { auth } from './accounts.js';
-import { enc, dec } from './crypto.js';
+import { enc, dec, b64enc, b64dec } from './crypto.js';
 import { randInt } from './bot.js';
 import { rowToPost } from './posts.js';
 import { liveAus, publicAu } from './aus.js';
@@ -304,6 +304,56 @@ export function publicCode(P) {
   return CODE_PLUGINS.map(p => ({ id: p.manifest.id, on: !P.off.has(p.manifest.id) }));
 }
 
+// ───── 플러그인 공개 파일(meta 'pf:<플러그인>:<이름>' = '<종류>;<base64>') ─────
+const FILE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+const FILE_MAX = 512 * 1024;
+const FILE_COUNT = 500;
+function fileKey(id, name) {
+  name = String(name == null ? '' : name);
+  if (!FILE_NAME_RE.test(name)) throw new Error('플러그인 공개 파일 이름은 영문·숫자·._-로 1~80자입니다.');
+  return 'pf:' + id + ':' + name;
+}
+function fromDataUrl(s) {
+  const m = /^data:image\/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(String(s).slice(0, FILE_MAX * 2));
+  if (!m) return null;
+  try { return b64dec(m[1]); } catch (e) { return null; }
+}
+function sniffImage(b) {
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image/gif';
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+  return '';
+}
+function originOf(c) { try { return new URL(c.req.url).origin; } catch (e) { return ''; } }
+
+/** GET /x/<플러그인>/f/<이름>: 플러그인 공개 파일. 플러그인을 끄거나 빼면 열리지 않습니다 */
+export async function pluginFileGet(req, env, id, name) {
+  const nf = () => new Response('not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  const p = CODE_PLUGINS.find(x => x.manifest.id === id);
+  if (!p) return nf();
+  let full;
+  try { full = fileKey(id, decodeURIComponent(name)); } catch (e) { return nf(); }
+  const rows = await all(env, "SELECT k, v FROM meta WHERE k IN (?, 'plugins_off')", full);
+  if (offFromRows(rows).has(id)) return nf();
+  const r = rows.find(x => x.k === full);
+  if (!r) return nf();
+  const i = String(r.v).indexOf(';');
+  const type = String(r.v).slice(0, i);
+  if (!/^image\/(?:png|jpeg|webp|gif)$/.test(type)) return nf();
+  const bytes = b64dec(String(r.v).slice(i + 1));
+  return new Response(req.method === 'HEAD' ? null : bytes, {
+    headers: {
+      'Content-Type': type, 'Content-Length': String(bytes.length),
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'",
+      'Access-Control-Allow-Origin': '*',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    },
+  });
+}
+
 /** 플러그인에게 주는 도구(ctx). 저장소(kv)는 플러그인마다 따로이고, 값은 글처럼 암호화해 둡니다 */
 export function pluginCtx(c, id) {
   const env = c.env;
@@ -314,6 +364,7 @@ export function pluginCtx(c, id) {
     return pre + k;
   };
   const read = async (full, v) => { try { return JSON.parse(await dec(env, v, full)); } catch (e) { return null; } };
+  const fileUrl = name => { fileKey(id, name); return originOf(c) + '/x/' + id + '/f/' + encodeURIComponent(String(name)); };
   return {
     plugin: id,
     me: c.me ? { id: c.me.id, handle: c.me.handle } : null,
@@ -375,6 +426,36 @@ export function pluginCtx(c, id) {
       }
       return { ok: res.ok, status: res.status, url: res.url || url, type: res.headers.get('content-type') || '', text };
     },
+    /**
+     * 공개 파일(이미지만: png·jpg·webp·gif, 하나에 512KB, 플러그인마다 500개까지).
+     * 주소(/x/<플러그인>/f/<이름>)를 아는 누구나 열 수 있습니다. 링크 미리보기 이미지처럼 바깥에서 읽어 가야 하는 파일용.
+     */
+    files: {
+      /** 저장(같은 이름이면 바꿈). data: 'data:image/…;base64,…' 또는 Uint8Array. 돌려주는 것: 주소 */
+      async put(name, data) {
+        const full = fileKey(id, name);
+        const bytes = typeof data === 'string' ? fromDataUrl(data) : (data instanceof Uint8Array ? data : null);
+        if (!bytes || !bytes.length) throw new Error('파일 내용을 읽지 못했습니다.');
+        if (bytes.length > FILE_MAX) throw new Error('플러그인 공개 파일 하나는 512KB까지 가능합니다.');
+        const type = sniffImage(bytes);
+        if (!type) throw new Error('플러그인 공개 파일은 png·jpg·webp·gif 이미지만 저장할 수 있습니다.');
+        const exists = await first(env, 'SELECT 1 AS x FROM meta WHERE k = ?', full);
+        if (!exists) {
+          const n = await first(env, 'SELECT COUNT(*) AS n FROM meta WHERE substr(k, 1, ?) = ?', ('pf:' + id + ':').length, 'pf:' + id + ':');
+          if (n && Number(n.n) >= FILE_COUNT) throw new Error('플러그인 공개 파일은 ' + FILE_COUNT + '개까지 저장할 수 있습니다.');
+        }
+        await setMetaStmt(env, full, type + ';' + b64enc(bytes)).run();
+        return fileUrl(name);
+      },
+      async del(name) { await delMetaStmt(env, fileKey(id, name)).run(); },
+      /** 파일 주소(저장했는지는 보지 않음) */
+      url: fileUrl,
+      async list() {
+        const p0 = 'pf:' + id + ':';
+        const rows = await all(env, 'SELECT k FROM meta WHERE substr(k, 1, ?) = ? ORDER BY k LIMIT 1000', p0.length, p0);
+        return rows.map(r => r.k.slice(p0.length));
+      },
+    },
     /** 이 사이트의 멤버인지 */
     isMember(uid) { return (c.users || []).some(u => Number(u.id) === Number(uid)); },
     /** 구분 목록 [{ id, name }](지운 구분 빼고). 구분 0(기본 구분)은 목록에 없지만 언제나 쓸 수 있음 */
@@ -418,6 +499,36 @@ export async function decoratePosts(c, posts) {
     try { await p.server.decoratePosts(pluginCtx(c, p.manifest.id), live); } catch (e) { console.error('플러그인 decoratePosts 오류', p.manifest.id, e && e.stack ? e.stack : e); }
   }
   return posts;
+}
+
+/**
+ * 공개 링크 미리보기(/p/<번호-열쇠>): 켜진 코드 플러그인 중 sharePreview가 처음 돌려준 값.
+ * 돌려받는 것: { title, description, image: { url, width, height, alt }, large } (모두 선택)
+ */
+export async function sharePreview(c, info) {
+  const hooks = CODE_PLUGINS.filter(p => p.server && typeof p.server.sharePreview === 'function');
+  if (!hooks.length) return null;
+  const off = offFromRows(await all(c.env, "SELECT k, v FROM meta WHERE k = 'plugins_off'"));
+  for (const p of hooks) {
+    if (off.has(p.manifest.id)) continue;
+    try {
+      const out = cleanPreview(await p.server.sharePreview(pluginCtx(c, p.manifest.id), info));
+      if (out) return out;
+    } catch (e) { console.error('플러그인 sharePreview 오류', p.manifest.id, e && e.stack ? e.stack : e); }
+  }
+  return null;
+}
+function cleanPreview(o) {
+  if (!o || typeof o !== 'object') return null;
+  const s = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+  const dim = v => { v = Math.round(Number(v) || 0); return v > 0 && v <= 20000 ? v : 0; };
+  const out = { title: s(o.title, 120), description: s(o.description, 300), image: null, large: o.large !== false };
+  const im = typeof o.image === 'string' ? { url: o.image } : (o.image && typeof o.image === 'object' ? o.image : null);
+  const u = im ? String(im.url || '') : '';
+  if (/^https:\/\/[^\s"'<>]{1,1000}$/.test(u) || /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/[^\s"'<>]{0,1000}$/.test(u)) {
+    out.image = { url: u, width: dim(im.width), height: dim(im.height), alt: s(im.alt, 200) };
+  }
+  return out.title || out.description || out.image ? out : null;
 }
 
 /** 화면의 플러그인 코드가 부르는 서버 함수: api.<fn>(ctx, ...args). 로그인한 사람만 */

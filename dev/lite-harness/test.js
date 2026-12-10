@@ -1,5 +1,6 @@
 // Two-person end-to-end scenario against the local harness.
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
+const { openHome, closeHome, writeHome } = require('./home-compose');
 // 글 올리기는 서버 답을 기다리지 않고 먼저 보여 주고, 타래는 받아 둔 글부터 보여 줍니다.
 // 화면에서 글 번호·순서를 읽기 전에, 보내는 중인 글과 불러오는 중인 타래가 끝나기를 기다립니다.
 const settle = pg => pg.waitForFunction(() => !document.querySelector('.is-pending') && !document.querySelector('.list-loading') && !(document.querySelector('#thread-loading') && !document.querySelector('#thread-loading').hidden) && !(document.querySelector('#sync-bar') && !document.querySelector('#sync-bar').hidden), null, { timeout: 15000 });
@@ -58,8 +59,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // ── 2. 글쓰기 (시트가 해석하면 안 되는 내용 포함) ──
   const post = async (page, text) => {
-    await page.fill('.composer[data-key="home"] textarea', text);
-    await page.click('.composer[data-key="home"] [type=submit]'); await settle(page);
+    await writeHome(page, text); await settle(page);
     await page.waitForFunction(t => Array.from(document.querySelectorAll('#feed .post-text')).some(e => e.textContent === t), text);
   };
   await post(A, '성문 앞에 선 로타르는 잠시 하늘을 올려다보았다.\n"늦었군."');
@@ -87,11 +87,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check('3rd account blocked by MAX_ACCOUNTS', !third.ok && /2개/.test(third.message), third.message);
 
   // ── 4. B가 글을 쓰고 있어도 A에게는 아무것도 보이지 않음('쓰는 중' 없앰) ──
-  await B.fill('.composer[data-key="home"] textarea', '음…');
-  await B.type('.composer[data-key="home"] textarea', ' 잠깐만');
+  const bSel = await openHome(B);
+  await B.fill(bSel + ' textarea', '음…');
+  await B.type(bSel + ' textarea', ' 잠깐만');
   await A.waitForTimeout(5000);
   check('no typing indicator anywhere', !(await A.$('#typing')) && !(await A.content()).includes('쓰는 중'));
-  await B.fill('.composer[data-key="home"] textarea', '');
+  await B.fill(bSel + ' textarea', '');
+  await closeHome(B);
 
   // ── 5. B가 답글 + 멘션 ──
   const firstId = await B.$eval('#feed .post:last-child', el => el.dataset.id);

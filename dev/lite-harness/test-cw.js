@@ -1,6 +1,7 @@
 // 내용 경고(CW) + 긴 글 접기 + 글자 수 5,000자
 // 정적 모드: MODE=static node server.js  /  구글 주소 모드: node server.js
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
+const { openHome } = require('./home-compose');
 // 글 올리기는 서버 답을 기다리지 않고 먼저 보여 주고, 타래는 받아 둔 글부터 보여 줍니다.
 // 화면에서 글 번호·순서를 읽기 전에, 보내는 중인 글과 불러오는 중인 타래가 끝나기를 기다립니다.
 const settle = pg => pg.waitForFunction(() => !document.querySelector('.is-pending') && !document.querySelector('.list-loading') && !(document.querySelector('#thread-loading') && !document.querySelector('#thread-loading').hidden) && !(document.querySelector('#sync-bar') && !document.querySelector('#sync-bar').hidden), null, { timeout: 15000 });
@@ -29,7 +30,7 @@ const run = (fn, args) => fetch(BASE + 'run/' + fn, { method: 'POST', body: JSON
     pg.on('pageerror', e => errs.push(e.message));
     pg.errs = errs;
     await pg.goto(BASE);
-    await pg.waitForSelector('.composer[data-key="home"] textarea');
+    await pg.waitForSelector('#feed');
     return pg;
   };
   const A = await open(tA);
@@ -146,10 +147,12 @@ const run = (fn, args) => fetch(BASE + 'run/' + fn, { method: 'POST', body: JSON
 
   // ── 8. 휴대폰 화면 ──
   const Mo = await open(tA, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  await Mo.click(`${H} [data-cw-toggle]`);
-  await Mo.fill(`${H} [name=cw]`, '공포 묘사');
-  await Mo.fill(`${H} textarea`, '문 뒤에서 무언가 긁는 소리가 났다.');
-  const foot = await Mo.$eval(`${H} .composer-foot`, el => ({ w: el.scrollWidth, cw: el.clientWidth }));
+  // 휴대폰은 하단 메뉴의 작성 단추로 여는 창에서 씁니다
+  const HM = await openHome(Mo);
+  await Mo.click(`${HM} [data-cw-toggle]`);
+  await Mo.fill(`${HM} [name=cw]`, '공포 묘사');
+  await Mo.fill(`${HM} textarea`, '문 뒤에서 무언가 긁는 소리가 났다.');
+  const foot = await Mo.$eval(`${HM} .composer-foot`, el => ({ w: el.scrollWidth, cw: el.clientWidth }));
   check('휴대폰: 글쓰기 아랫줄이 넘치지 않음', foot.w <= foot.cw + 1, foot);
   await Mo.screenshot({ path: SHOTS + '/73-cw-mobile.png' });
 

@@ -195,6 +195,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
   .tabbar .badge { position: absolute; top: 4px; left: calc(50% + 4px); }
   .tab-write { color: var(--accent-ink) !important; }
   .tab-write svg { width: 44px; height: 44px; padding: 11px; border-radius: 50%; background: var(--accent); }
+  /* 휴대폰: 홈 위 작성창은 숨기고 하단 메뉴의 작성 단추로 씁니다 */
+  .home-composer { display: none; }
 }
 
 /* ── 아바타 ─────────────────────────── 
@@ -270,6 +272,18 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 }
 .post.ln-top::before { top: -1px; height: 10px; }
 .post.ln-bottom::after { top: 64px; bottom: -1px; }
+@media (max-width: 720px) {
+  /* 휴대폰: 글 왼쪽 여백·프로필 사진·간격을 줄여 본문 폭을 넓힙니다. 타래 선은 사진 가운데(12 + 20 - 1.5) */
+  .post { grid-template-columns: 40px minmax(0, 1fr); column-gap: 10px; padding: 12px 14px 8px 12px; }
+  .post-av .av { --size: 40px; }
+  .post.ln-top::before, .post.ln-bottom::after { left: 30.5px; }
+  .post.ln-top::before { height: 8px; }
+  .post.ln-bottom::after { top: 58px; }
+  .composer { padding: 12px 14px 10px 12px; }
+  .composer-row { grid-template-columns: 40px 1fr; gap: 10px; }
+  .composer-row > .av { --size: 40px; }
+  .composer-foot, .thread-tail .composer-foot { padding-left: 50px; }
+}
 
 .post-av { align-self: start; border-radius: 50%; }
 .post-main { min-width: 0; }
@@ -375,6 +389,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .compact .post-actions { display: none; }
 .compact .post-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .compact.ln-bottom::after { left: 20.5px; top: 62px; bottom: -14px; }
+@media (max-width: 720px) { .compact.ln-bottom::after { left: 18.5px; top: 58px; } } /* 휴대폰: 사진 40px */
 #pf-preview { pointer-events: none; padding: 0; }
 #pf-preview .post { padding: 12px 16px 6px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); }
 

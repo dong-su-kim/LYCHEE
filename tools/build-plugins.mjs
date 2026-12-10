@@ -28,6 +28,7 @@ const pick = m => {
     id: m.id, name: s(m.name, 40) || m.id, version: s(m.version, 20) || '0', author: s(m.author, 40), description: s(m.description, 200),
     homepage: /^https:\/\/[^\s"'<>]{1,300}$/.test(String(m.homepage || '')) ? String(m.homepage) : '',
     permissions: (Array.isArray(m.permissions) ? m.permissions : []).map(p => s(p, 20)).filter(Boolean).slice(0, 10),
+    requires: (Array.isArray(m.requires) ? m.requires : []).map(String).filter(x => ID_RE.test(x) && x !== m.id).slice(0, 5),
   };
 };
 
@@ -51,6 +52,14 @@ if (fs.existsSync(PDIR)) {
       if (!fs.existsSync(path.join(dir, m[k]))) fail(`plugins/${d}: ${k} 파일(${m[k]})이 없습니다.`);
     }
     found.push({ dir: d, m });
+  }
+}
+
+// ── 함께 필요한 플러그인(requires) ──
+// 확장 플러그인만 남고 필요한 플러그인이 없으면 멈춥니다(설치할 때는 먼저 설치하라고, 지울 때는 확장을 먼저 지우라고)
+for (const p of found) {
+  for (const need of pick(p.m).requires) {
+    if (!found.some(x => x.m.id === need)) fail(`plugins/${p.dir}(${pick(p.m).name})은(는) '${need}' 플러그인이 있어야 동작합니다. '${need}'을(를) 먼저 설치하거나, '${need}'을(를) 지우려면 '${p.m.id}'을(를) 먼저 지워 주세요.`);
   }
 }
 

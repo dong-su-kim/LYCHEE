@@ -67,6 +67,12 @@ function rememberSiteStmt(c, client, stored) {
   return !cur || (pagesDev(cur) && !pagesDev(origin)) ? setMetaStmt(c.env, 'site_url', origin) : null;
 }
 
+/** 코드 플러그인 자료의 변경 번호 { <플러그인 id>: n } (counters의 pl:<id>) */
+function plugRevs(rows) {
+  const o = {};
+  rows.forEach(r => { if (String(r.k).indexOf('pl:') === 0) o[String(r.k).slice(3)] = Number(r.n) || 0; });
+  return o;
+}
 function counterMap(rows) {
   const m = {};
   rows.forEach(r => { m[r.k] = Number(r.n) || 0; });
@@ -110,7 +116,7 @@ async function page(c, rows) {
 export async function apiBootstrap(c, token, client) {
   const env = c.env;
   await auth(c, token, th => [
-    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v')"),
+    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v') OR k LIKE 'pl:%'"),
     q(env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url', 'media_store')"),
     liveAusStmt(env),
     timelineStmt(c, 0),
@@ -132,6 +138,7 @@ export async function apiBootstrap(c, token, client) {
     posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
     now: Date.now(), cfg: publicConfig(c, M.site_url), theme, themeV: C.theme_v || 0,
     myTheme: parseLook(myRows[0] && myRows[0].v, theme.fonts),
+    plugRev: plugRevs(cnt),
     bookmarks: bmRows.map(r => Number(r.post_id)),
   };
 }
@@ -272,14 +279,14 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
   sinceId = Number(sinceId) || 0;
   const valid = Number.isFinite(sinceRev) && sinceRev >= 0;
   await auth(c, token, [
-    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v')"),
+    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v') OR k LIKE 'pl:%'"),
     q(env, 'SELECT * FROM posts WHERE rev > ? ORDER BY rev, id LIMIT ?', valid ? sinceRev : Number.MAX_SAFE_INTEGER, POLL_MAX_ROWS + 1),
     q(env, BOT_META_SQL),
     q(env, PLUGINS_SQL),
   ]);
   const [cnt, rows, botRows, plugRows] = c.extra;
   const C = counterMap(cnt);
-  const out = { rev: C.rev || 0, now: Date.now(), themeV: C.theme_v || 0 };
+  const out = { rev: C.rev || 0, now: Date.now(), themeV: C.theme_v || 0, plugRev: plugRevs(cnt) };
   if (Number(themeV) !== out.themeV) {
     const [site, mine] = await batch(env, [q(env, "SELECT v FROM meta WHERE k = 'theme'"), q(env, "SELECT v FROM settings WHERE user_id = ? AND k = 'theme'", c.me.id)]);
     out.theme = parseTheme(site[0] && site[0].v);

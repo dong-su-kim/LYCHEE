@@ -11,6 +11,12 @@
     { "id": "link-preview", "name": "링크 미리보기", "version": "1.0.0", "kind": "code", "author": "리치",
       "description": "글의 첫 번째 링크를 제목·설명·이미지가 있는 카드로 표시합니다.", "path": "plugins/link-preview" },
     { "id": "image-embed", "name": "이미지 주소 보기", "version": "1.0.0", "kind": "code", "author": "리치",
-      "description": "글에 작성한 이미지 파일 주소(jpg·png·gif·webp)를 글 아래에 이미지로 표시합니다.", "path": "plugins/image-embed" }
+      "description": "글에 작성한 이미지 파일 주소(jpg·png·gif·webp)를 글 아래에 이미지로 표시합니다.", "path": "plugins/image-embed" },
+    { "id": "dday", "name": "디데이", "version": "1.0.0", "kind": "code", "author": "리치",
+      "description": "구분마다 디데이 카드를 만듭니다. 매년 반복, 1일째부터 세기, 카드별 색·배경 이미지, 오늘 기준 이미지로 저장.", "path": "plugins/dday" },
+    { "id": "timeline", "name": "연표", "version": "1.0.0", "kind": "code", "author": "리치",
+      "description": "구분마다 연도·월 순서의 연표를 만듭니다. 수식어(제국력 등), 제목·소제목·내용, 관련 멤버.", "path": "plugins/timeline" },
+    { "id": "char-profile", "name": "간단 프로필", "version": "1.0.0", "kind": "code", "author": "리치",
+      "description": "구분마다 사람마다 이미지·소개 글·항목/내용 표로 된 소개(프로필의 '소개' 탭)와 NPC 같은 별도 페이지.", "path": "plugins/char-profile" }
   ]
 }

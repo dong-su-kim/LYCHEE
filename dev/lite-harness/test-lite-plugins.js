@@ -53,9 +53,9 @@ const open = async (P, hash) => { await P.goto(BASE + hash); await P.reload(); }
   await P.click('#thread-dock textarea');
   await P.keyboard.type('@bot [판정] [선택](동쪽, 서쪽)');
   await P.click('#thread-dock button[type=submit]');
-  await P.waitForSelector('#thread-list .post .bot-tag', { timeout: 12000 });
+  await P.waitForSelector('#thread-list .post .post-av[data-uid="-1"]', { timeout: 12000 });
   await P.waitForTimeout(500);
-  const html = await P.evaluate(() => [...document.querySelectorAll('#thread-list .post')].find(p => p.querySelector('.bot-tag')).querySelector('.post-text').innerHTML);
+  const html = await P.evaluate(() => [...document.querySelectorAll('#thread-list .post')].find(p => p.querySelector('.post-av[data-uid="-1"]')).querySelector('.post-text').innerHTML);
   check('lite에서도 봇 답글(매크로·선택, 굵게)', /판정\(1d100\) → <strong>\d+<\/strong>/.test(html) && /선택\(동쪽, 서쪽\) → <strong>(동쪽|서쪽)<\/strong>/.test(html), html);
   await P.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await P.screenshot({ path: SHOTS + '/lite-bot.png' });

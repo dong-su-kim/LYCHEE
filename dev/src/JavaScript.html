@@ -714,7 +714,7 @@ function postHTML(p, ctx) {
     <div class="post-main">
       <header class="post-head">
         <button type="button" class="name" data-act="profile" data-uid="${u.id}"${auAttr}><strong>${esc(u.displayName)}</strong><span class="handle">@${esc(u.handle)}</span></button>
-        ${u.bot ? '<span class="bot-tag">봇</span>' : ''}${auTag}<time data-ts="${p.createdAt}" title="${fullTime(p.createdAt)}">${relTime(p.createdAt)}</time>
+        ${botTag(u)}${auTag}<time data-ts="${p.createdAt}" title="${fullTime(p.createdAt)}">${relTime(p.createdAt)}</time>
       </header>
       ${replyLine}
       ${postBodyHTML(p, ctx)}
@@ -1700,6 +1700,8 @@ function quoteText(p) {
   const t = plainText(sp.body).replace(/\s+/g, ' ').trim() || (p.media && p.media.length ? '이미지' : '');
   return t.length > 60 ? t.slice(0, 60) + '…' : t;
 }
+/** 봇 표시. 이름이 이미 '봇'이면 겹치니 붙이지 않습니다 */
+function botTag(u) { return u && u.bot && String(u.displayName || '').trim() !== '봇' ? '<span class="bot-tag">봇</span>' : ''; }
 function chatHTML(posts) {
   let out = '', lastDay = '', group = null;
   const flush = () => { if (group) out += chatGroupHTML(group); group = null; };
@@ -1721,7 +1723,7 @@ function chatGroupHTML(g) {
   const msgs = g.items.map((it, i) => msgHTML(it.p, it.prevId, i === g.items.length - 1, mine)).join('');
   return `<div class="msg-group ${mine ? 'mine' : 'theirs'}" style="--c:${esc(u.color)}">
     ${mine ? '' : `<button type="button" class="msg-av" data-act="profile" data-uid="${u.id}"${auAttr} aria-label="${esc(u.displayName)} 프로필">${avatar(u, 'sm')}</button>`}
-    <div class="msg-col">${mine ? '' : `<div class="msg-name">${esc(u.displayName)}${u.bot ? ' <span class="bot-tag">봇</span>' : ''}</div>`}${msgs}</div>
+    <div class="msg-col">${mine ? '' : `<div class="msg-name">${esc(u.displayName)}${botTag(u) ? ' ' + botTag(u) : ''}</div>`}${msgs}</div>
   </div>`;
 }
 function msgHTML(p, prevId, last, mine) {
@@ -1956,15 +1958,18 @@ function markNotifsRead(maxId) {
   updateBadges();
 }
 /** 알림창에서 삭제한 알림(서버가 기준, 여기 것은 서버 답을 받기 전 잠깐 보이지 않게 하는 용도) */
+// 알림창에서 지운 알림: 이 기기에 적어 두어, 새로 열 때 서버 답이 오기 전에도 보이지 않게 합니다
+// (저장소는 글자만 담으므로 JSON으로 넣고 꺼냅니다)
 function notifHidden() {
-  const h = store.get(K.notifHide(S.me.id));
-  return h && typeof h === 'object' ? { before: Number(h.before) || 0, ids: Array.isArray(h.ids) ? h.ids : [] } : { before: 0, ids: [] };
+  let h = null;
+  try { h = JSON.parse(store.get(K.notifHide(S.me.id)) || 'null'); } catch (e) { h = null; }
+  return h && typeof h === 'object' ? { before: Number(h.before) || 0, ids: Array.isArray(h.ids) ? h.ids.map(Number) : [] } : { before: 0, ids: [] };
 }
 function isNotifHidden(id) {
   const h = notifHidden();
   return id <= h.before || h.ids.indexOf(id) >= 0;
 }
-function saveNotifHidden(h) { h.ids = h.ids.slice(-300); store.set(K.notifHide(S.me.id), h); }
+function saveNotifHidden(h) { h.ids = h.ids.slice(-300); store.set(K.notifHide(S.me.id), JSON.stringify(h)); }
 async function hideNotif(id) {
   if (!S.notif) return;
   const h = notifHidden();
@@ -4817,7 +4822,8 @@ function platform() {
   };
 }
 function isStandalone() {
-  try { return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; } catch (e) { return false; }
+  // navigator.standalone: 예전 아이폰 홈 화면 앱 표시(사파리 전용)
+  try { return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true; } catch (e) { return false; }
 }
 
 const INSTALL_STEPS = {
@@ -5166,13 +5172,46 @@ async function syncPush() {
 }
 
 // ───────────── 따로 올린 사이트: 설치·서비스 워커 ─────────────
+// 설치한 앱(홈 화면 앱)으로 연 창이면 서비스 워커에 알립니다. 알림을 누르면 서비스 워커가 브라우저 탭보다 이 창을 먼저 찾고,
+// 이 창이 닫혀 있으면 앱으로 새로 엽니다
+function markAppWindow() {
+  if (!isStandalone()) return;
+  navigator.serviceWorker.ready.then(r => { if (r.active) r.active.postMessage({ type: 'standalone' }); }).catch(() => {});
+}
+// 알림을 눌러 연 글(서비스 워커가 2분 동안 적어 둠). 아이폰 홈 화면 앱이 첫 화면으로만 열렸을 때 이어서 엽니다
+const PENDING_MS = 120000;
+async function takePendingOpen() {
+  if (!STATIC || !S.me || !('caches' in window)) return;
+  try {
+    const c = await caches.open('lychee-meta');
+    const r = await c.match('pending');
+    if (!r) return;
+    await c.delete('pending');
+    const p = await r.json();
+    if (!p || !p.hash || Date.now() - (Number(p.at) || 0) > PENDING_MS) return;
+    if (location.hash === p.hash) return;
+    openFromNotif(p.hash);
+  } catch (e) { /* 못 읽어도 알림은 첫 화면으로 열림 */ }
+}
+// 알림 하나에 '열어라'가 두 번(서비스 워커 메시지 + 적어 둔 글) 와도 한 번만 엽니다
+function openFromNotif(h) {
+  const now = Date.now();
+  if (S.notifOpen && S.notifOpen.hash === h && now - S.notifOpen.at < 5000) return;
+  S.notifOpen = { hash: h, at: now };
+  closeModal();
+  openHash(h);
+}
+function dropPendingOpen() {
+  if ('caches' in window) caches.open('lychee-meta').then(c => c.delete('pending')).catch(() => {});
+}
 function initPwa() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(e => console.warn('service worker', e));
     navigator.serviceWorker.addEventListener('message', e => {
       const d = e.data || {};
-      if (d.type === 'open' && S.me) { closeModal(); openHash(d.hash || '#/'); }
+      if (d.type === 'open' && S.me) { dropPendingOpen(); openFromNotif(d.hash || '#/'); }
     });
+    markAppWindow();
   }
   window.addEventListener('beforeinstallprompt', e => {
     e.preventDefault();
@@ -5318,7 +5357,8 @@ function renderPresence() {
         <span class="av-wrap">${avatar(u, 'sm')}</span>
         <span><span class="pp-name">${esc(u.displayName)}</span><br><span class="pp-status">@${esc(u.handle)}</span></span></button>`).join('') +
     (list.length ? '' : `<p class="pp-status" style="padding:0 10px">가입 코드를 알려 주면 상대가 계정을 만들 수 있습니다.</p>`);
-  top.innerHTML = list.map(u => `<button type="button" class="av-wrap" data-act="profile" data-uid="${u.id}" title="${esc(u.displayName)}">${avatar(u, 'xs')}</button>`).join('');
+  // 좁은 화면 오른쪽 위: '멤버' 제목 + 나를 뺀 멤버 사진(누르면 그 사람 프로필)
+  top.innerHTML = list.length ? `<span class="top-pp-label">멤버</span>` + list.map(u => `<button type="button" class="av-wrap" data-act="profile" data-uid="${u.id}" title="${esc(u.displayName)}" aria-label="멤버 ${esc(u.displayName)} 프로필">${avatar(u, 'xs')}</button>`).join('') : '';
 }
 function updateBadges() {
   $$('.nav[data-nav="notifs"] .badge').forEach(b => {
@@ -5646,7 +5686,8 @@ async function boot(isNew, refresh) {
   if (isNew) go('settings', { onboarding: true }, { root: true });
   else {
     go('home', {}, { root: true });
-    if (hash && hash !== '#/') openHash(hash); // 알림·주소로 바로 들어온 글
+    if (hash && hash !== '#/') { openHash(hash); S.notifOpen = { hash, at: Date.now() }; } // 알림·주소로 바로 들어온 글
+    takePendingOpen();
   }
   schedulePoll(500);
   liveStart();
@@ -5722,7 +5763,8 @@ function showFromSnap(s) {
   S.stack = [];
   S.view = null;
   go('home', {}, { root: true });
-  if (hash && hash !== '#/') openHash(hash);
+  if (hash && hash !== '#/') { openHash(hash); S.notifOpen = { hash, at: Date.now() }; }
+  takePendingOpen();
 }
 
 function showAuth() {
@@ -5847,7 +5889,7 @@ function bindGlobal() {
     if (img && img.tagName === 'IMG' && img.closest('.av, .p-header')) img.remove();
   }, true);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) schedulePoll(0);          // 다시 보면 바로 한 번 확인(밀린 글·수정·삭제를 한꺼번에)
+    if (!document.hidden) { schedulePoll(0); takePendingOpen(); } // 다시 보면 바로 한 번 확인(밀린 글·수정·삭제를 한꺼번에)
     else if (pollPaused()) clearTimeout(S.pollTimer); // 안 보는 동안은 쉼
     liveVisible();
   });

@@ -23,6 +23,12 @@ const signup = async (handle, pw) => (await api('apiSignup', { handle, password:
   const errors = [];
   const ctx = await b.newContext({ viewport: { width: 1100, height: 900 } });
   await ctx.addInitScript(t => localStorage.setItem('rp.token', t), tA);
+  // 알림창에 한 번이라도 그려진 글 번호를 모두 적어 둡니다(서버 답이 오기 전 잠깐 보였다 사라지는 것까지)
+  await ctx.addInitScript(() => {
+    window.__seen = new Set();
+    new MutationObserver(() => document.querySelectorAll('#nlist .post').forEach(el => window.__seen.add(+el.dataset.id)))
+      .observe(document, { childList: true, subtree: true });
+  });
   const P = await ctx.newPage();
   P.on('pageerror', e => errors.push(String(e)));
   P.on('console', msg => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) errors.push(msg.text()); });
@@ -52,6 +58,8 @@ const signup = async (handle, pw) => (await api('apiSignup', { handle, password:
   await P.waitForTimeout(600);
   nl = await P.$$eval('#nlist > .post', els => els.map(el => +el.dataset.id));
   check('다시 열어도 삭제한 알림은 없음', !nl.includes(reply.bot.id) && nl.includes(reply.id), nl);
+  let seen = await P.evaluate(() => [...window.__seen]);
+  check('새로 열 때 삭제한 알림이 잠깐도 보이지 않음', !seen.includes(reply.bot.id) && seen.includes(reply.id), seen);
   check('타래에는 봇 답글이 그대로', (await api('apiThread', tA, root.id)).posts.some(p => p.id === reply.bot.id));
 
   // 3) 알림 모두 삭제(확인 창)
@@ -64,6 +72,11 @@ const signup = async (handle, pw) => (await api('apiSignup', { handle, password:
   await P.waitForTimeout(300);
   check('모두 삭제하면 빈 알림창', /아직 받은 멘션이 없습니다/.test(await P.textContent('#nlist')));
   check('비었으면 [알림 모두 삭제] 단추를 숨김', !(await P.isVisible('[data-act="notif-clear"]')));
+  await reopen(P, 'notifs');
+  await P.waitForSelector('#nlist');
+  await P.waitForTimeout(1500);
+  seen = await P.evaluate(() => [...window.__seen]);
+  check('모두 삭제한 뒤 새로 열 때 예전 알림이 잠깐도 보이지 않음', seen.length === 0 && /아직 받은 멘션이 없습니다/.test(await P.textContent('#nlist')), seen);
 
   // 4) 북마크
   await P.click('.rail .nav[data-nav="home"]');

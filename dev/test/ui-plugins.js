@@ -108,9 +108,9 @@ const srv = http.createServer((req, res) => { const b = FILES[req.url.split('?')
   await A.click('#thread-dock textarea');
   await A.keyboard.type('“결과를 보자.” @bot [판정] [능력치] [날씨]');
   await A.click('#thread-dock button[type=submit]');
-  await A.waitForSelector('#thread-list .post .bot-tag', { timeout: 8000 });
+  await A.waitForSelector('#thread-list .post .post-av[data-uid="-1"]', { timeout: 8000 });
   await A.waitForTimeout(400);
-  const botHtml = await A.evaluate(() => [...document.querySelectorAll('#thread-list .post')].find(p => p.querySelector('.bot-tag')).querySelector('.post-text').innerHTML);
+  const botHtml = await A.evaluate(() => [...document.querySelectorAll('#thread-list .post')].find(p => p.querySelector('.post-av[data-uid="-1"]')).querySelector('.post-text').innerHTML);
   check('매크로 결과가 굵게', /판정\(1d100\) → <strong>\d+<\/strong>/.test(botHtml) && /능력치\(3d6\) → [1-6] \+ [1-6] \+ [1-6] = <strong>\d+<\/strong>/.test(botHtml), botHtml);
   check('문구 속 태그는 글자로만(이미지·스크립트 안 됨)', /날씨 → &lt;img/.test(botHtml) && !(await A.evaluate(() => window.__pwned)) && !(await A.$('#thread-list .post-text img')), botHtml);
   await A.screenshot({ path: SHOTS + '/plugins-3-bot.png' });

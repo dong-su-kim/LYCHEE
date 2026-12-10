@@ -175,7 +175,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
   .rail .nav { width: 48px; justify-content: center; padding: 0; }
   .rail .badge { position: absolute; top: 5px; right: 3px; margin: 0; }
   .rail-write { width: 48px; padding: 0; }
-  .top-presence { display: flex; gap: 4px; }
+  .top-presence { display: flex; align-items: center; gap: 4px; }
+  .top-pp-label { margin-right: 4px; color: var(--muted); font-size: 0.8rem; font-weight: 600; }
 }
 @media (max-width: 720px) {
   .shell { display: block; }
@@ -946,3 +947,10 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
   color: var(--muted); font-size: 0.8rem; font-weight: 600; flex: none;
 }
 .pl-tool:hover { color: var(--ink); }
+
+/* 아이폰·아이패드(사파리 계열): 글자가 16px보다 작은 입력칸을 누르면 화면이 확대되고 돌아오지 않아서 입력칸만 16px 이상으로.
+   두 손가락으로 확대하는 것은 그대로 됩니다. -webkit-touch-callout은 iOS·iPadOS에서만 지원 */
+@supports (-webkit-touch-callout: none) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), textarea, select { font-size: max(16px, 1em) !important; }
+  .composer textarea { font-size: max(16px, var(--body-size)) !important; }
+}

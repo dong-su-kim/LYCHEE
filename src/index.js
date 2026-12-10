@@ -9,7 +9,7 @@ import { publicError } from './util.js';
 import { ensureSchema, isMissingTable } from './schema.js';
 import * as accounts from './accounts.js';
 import * as posts from './posts.js';
-import { apiSaveTheme } from './theme.js';
+import { apiSaveTheme, apiSaveMyTheme } from './theme.js';
 import { appManifest } from './brand.js';
 import * as aus from './aus.js';
 import * as notify from './notify.js';
@@ -44,6 +44,7 @@ const API = {
   apiBookmark: posts.apiBookmark,
   apiBookmarks: posts.apiBookmarks,
   apiSaveTheme,
+  apiSaveMyTheme,
   apiGetBot,
   apiSaveBot,
   apiPlugins,

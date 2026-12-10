@@ -45,7 +45,8 @@ let html = read('Index.html')
     '  <meta name="mobile-web-app-capable" content="yes">',
     '  <meta name="apple-mobile-web-app-capable" content="yes">',
     `  <meta name="apple-mobile-web-app-title" content="${TITLE}">`,
-    '  <link rel="manifest" href="manifest.webmanifest">',
+    // GitHub판은 서버가 꾸미기의 사이트 이름·로고로 만든 앱 정보 파일(app.webmanifest)을 씁니다
+    `  <link rel="manifest" href="${CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest'}">`,
     '  <link rel="icon" href="icons/icon-192.png" data-default-href="icons/icon-192.png">',
     '  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" data-default-href="icons/apple-touch-icon.png">',
   ].join('\n'));
@@ -57,7 +58,7 @@ if (CF_MODE) {
   if (!html.includes('plugins.js?v=') || !html.includes('plugins.css?v=')) throw new Error('index.html에 플러그인 묶음 자리를 넣지 못했습니다');
 }
 if (/<\?/.test(html)) throw new Error('Apps Script 템플릿 표시가 남았습니다');
-for (const must of ['style.css?v=', 'config.js?v=', 'app.js?v=', 'manifest.webmanifest']) {
+for (const must of ['style.css?v=', 'config.js?v=', 'app.js?v=', CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest']) {
   if (!html.includes(must)) throw new Error('index.html에 ' + must + ' 가 없습니다');
 }
 
@@ -102,7 +103,7 @@ const manifest = {
 
 const sw = `// 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
 const CACHE = 'rp-${version}';
-const SHELL = ['./', 'index.html', 'app.js?v=${version}', 'style.css?v=${version}', 'config.js?v=${version}', 'manifest.webmanifest', 'icons/icon-192.png'];
+const SHELL = ['./', 'index.html', 'app.js?v=${version}', 'style.css?v=${version}', 'config.js?v=${version}', '${CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest'}', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
@@ -126,13 +127,14 @@ self.addEventListener('fetch', e => {
     .then(hit => hit || Response.error())));
 });
 
+// 알림 아이콘: 꾸미기에 로고를 넣었으면 그 로고(화면이 열릴 때 적어 둠), 아니면 기본 아이콘
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || '새 알림', {
+  e.waitUntil(getMeta('brand').then(b => self.registration.showNotification(d.title || '새 알림', {
     body: d.body || '', tag: d.tag || 'rp', renotify: true,
-    icon: 'icons/icon-192.png', badge: 'icons/badge-72.png', data: { hash: d.hash || '' },
-  }));
+    icon: (b && typeof b.logo === 'string' && b.logo.indexOf('https://') === 0 && b.logo) || 'icons/icon-192.png', badge: 'icons/badge-72.png', data: { hash: d.hash || '' },
+  })));
 });
 // 서비스 워커가 쉬었다 깨어나도 남도록 작은 기록은 저장소에 둡니다(이름이 rp-로 시작하지 않아 새 판에서도 남음)
 const META = 'lychee-meta';
@@ -224,6 +226,8 @@ fs.writeFileSync(path.join(OUT, 'index.html'), html);
 fs.writeFileSync(path.join(OUT, 'style.css'), css);
 fs.writeFileSync(path.join(OUT, 'app.js'), CF_MODE ? js.replace("title: '리치 lite'", "title: '리치'") : js);
 fs.writeFileSync(path.join(OUT, 'config.js'), CF_MODE ? configCf : config);
+// 템플릿 문자열 안의 역슬래시가 빠져 문법이 깨지는 일이 있어 올리기 전에 읽어 봅니다(실행하지 않고 문법만)
+try { new Function(sw); } catch (e) { throw new Error('sw.js 문법 오류: ' + e.message); }
 fs.writeFileSync(path.join(OUT, 'sw.js'), sw);
 if (CF_MODE) {
   // 빈 묶음(코드 플러그인이 없을 때). 배포할 때 tools/build-plugins.mjs가 다시 씁니다

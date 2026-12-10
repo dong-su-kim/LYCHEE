@@ -115,7 +115,8 @@
     <div class="modal-card" role="dialog" aria-modal="true"></div>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
-  <div id="boot" class="boot"><span class="logo-slot" data-logo="boot"><svg aria-hidden="true"><use href="#mark"/></svg></span></div>
+  <!-- 시작 화면 그림은 화면 코드가 채웁니다(꾸미기에 로고를 넣었으면 기본 그림이 잠깐 비치지 않게 처음엔 비워 둠) -->
+  <div id="boot" class="boot"><span class="logo-slot" data-logo="boot"></span></div>
 
   <script>window.APP_CONFIG = <?!= cfgJson ?>; window.APP_THEME = <?!= themeJson ?>;</script>
   <?!= include('JavaScript'); ?>

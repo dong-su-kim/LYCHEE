@@ -20,8 +20,9 @@ SESSION_DAYS = "30"            # 로그인 유지 기간(일)
 MAX_AUS = "30"                 # 구분(AU) 최대 개수
 PAGE_SIZE = "40"               # 한 번에 불러오는 글 수
 PW_ITERATIONS = "600000"       # 비밀번호를 늘려 섞는 횟수(브라우저에서 계산)
-# 플러그인 카탈로그(index.json) 주소. 쓰려면 아래 줄 맨 앞의 # 를 지우고 주소를 입력하세요(없으면 사이트 설정 화면에서 입력할 수 있습니다)
-# PLUGIN_CATALOG = "https://…/index.json"
+# 플러그인 카탈로그(index.json) 주소: 리치 플러그인 모음(https://github.com/dong-su-kim/LYCHEE-PLUGIN).
+# [플러그인 설치]에 카탈로그 id(예: dday)만 넣어 설치할 수 있고, 사이트의 플러그인 화면에 목록이 뜹니다. 다른 카탈로그를 쓰려면 주소를 바꾸세요
+PLUGIN_CATALOG = "https://raw.githubusercontent.com/dong-su-kim/LYCHEE-PLUGIN/main/index.json"
 
 # 필요할 때만 대시보드(이 Worker → 설정 → 변수 및 비밀)에서 추가하는 값입니다. 설치할 때는 입력하지 않습니다.
 #   SITE_URL         내 도메인을 연결했다면 https://… (없으면 처음 접속한 주소를 기억)

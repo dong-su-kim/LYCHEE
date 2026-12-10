@@ -11,6 +11,9 @@ if [ "$R2" = "1" ]; then
   sed -e 's/^# \[\[r2_buckets\]\]/[[r2_buckets]]/' -e 's/^# binding = "MEDIA"/binding = "MEDIA"/' -e 's/^# bucket_name = "lychee-media"/bucket_name = "lychee-media"/' wrangler.toml > .wrangler-r2.toml
   CONF=.wrangler-r2.toml
 fi
+# 시험은 바깥에 접속하지 않으므로 기본 카탈로그 주소(PLUGIN_CATALOG)를 빼고 띄웁니다(카탈로그는 시험마다 흉내 서버로)
+sed -e 's/^PLUGIN_CATALOG = /# PLUGIN_CATALOG = /' $CONF > .wrangler-test.toml
+CONF=.wrangler-test.toml
 if [ "$OLDDB" = "1" ]; then
   # 옛 표: media 칸, media_files·notif_hidden·bookmarks 표가 없는 0001
   rm -rf /tmp/olddb-mig

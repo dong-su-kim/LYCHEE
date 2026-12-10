@@ -11,6 +11,7 @@ const SRC = path.join(ROOT, 'src');
 const CF_MODE = process.argv.includes('--cf');
 const OUT = path.resolve(process.argv.slice(2).find(a => !a.startsWith('--')) || path.join(ROOT, 'site'));
 const read = n => fs.readFileSync(path.join(SRC, n), 'utf8');
+const { minify } = require('./minify');
 
 const css = read('Stylesheet.html').replace(/^\s*<style>\s*/, '').replace(/\s*<\/style>\s*$/, '\n');
 const js = read('JavaScript.html').replace(/^\s*<script>\s*/, '').replace(/\s*<\/script>\s*$/, '\n');
@@ -114,6 +115,7 @@ self.addEventListener('activate', e => {
     .then(() => self.clients.claim()));
 });
 // 같은 사이트의 파일만: 먼저 새로 받아 보고, 안 되면(오프라인) 저장해 둔 것. Apps Script 요청은 건드리지 않습니다
+// 판 번호(?v=)가 붙은 화면 파일(app.js·style.css·plugins.js 등)은 내용이 바뀌면 주소도 바뀌므로 저장해 둔 것을 먼저 씁니다(다시 열 때 빠름)
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -121,10 +123,16 @@ self.addEventListener('fetch', e => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.indexOf('/media/') === 0) return; // 글에 첨부한 이미지는 저장해 두지 않습니다(지운 이미지가 기기에 남지 않게, 캐시는 브라우저에 맡김)
   if (url.pathname.indexOf('/p/') === 0 || url.pathname.indexOf('/x/') === 0) return; // 공개 링크 주소와 플러그인 공개 파일도(끈 링크가 기기에 남지 않게)
-  e.respondWith(fetch(req).then(res => {
+  const save = res => {
     if (res.ok && res.type === 'basic') { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
     return res;
-  }).catch(() => caches.match(req).then(hit => hit || (req.mode === 'navigate' ? caches.match('index.html') : undefined))
+  };
+  // config.js는 사이트 주인이 직접 고치는 파일이라(판 번호는 그대로) 언제나 새로 받습니다
+  if (/^[0-9a-f]{6,64}$/.test(url.searchParams.get('v') || '') && url.pathname.slice(-10) !== '/config.js') {
+    e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(save)));
+    return;
+  }
+  e.respondWith(fetch(req).then(save).catch(() => caches.match(req).then(hit => hit || (req.mode === 'navigate' ? caches.match('index.html') : undefined))
     .then(hit => hit || Response.error())));
 });
 
@@ -204,13 +212,25 @@ const CSP = [
   "form-action 'self'",
   "object-src 'none'",
 ].join('; ');
+// 판 번호(?v=)를 붙여 부르는 파일은 오래 저장해 두게 합니다(내용이 바뀌면 판 번호가 바뀜)
+const LONG = 'Cache-Control: public, max-age=31536000, immutable';
 const headers = `/*
   Content-Security-Policy: ${CSP}
   X-Content-Type-Options: nosniff
   X-Robots-Tag: noindex, nofollow
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000
 
+/app.js
+  ${LONG}
+/style.css
+  ${LONG}
+${CF_MODE ? `/plugins.js
+  ${LONG}
+/plugins.css
+  ${LONG}
+` : ''}
 /
   Cache-Control: no-cache
 /index.html
@@ -226,8 +246,8 @@ const headers = `/*
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(path.join(OUT, 'icons'), { recursive: true });
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
-fs.writeFileSync(path.join(OUT, 'style.css'), css);
-fs.writeFileSync(path.join(OUT, 'app.js'), CF_MODE ? js.replace("title: '리치 lite'", "title: '리치'") : js);
+fs.writeFileSync(path.join(OUT, 'style.css'), minify(css, 'css'));
+fs.writeFileSync(path.join(OUT, 'app.js'), minify(CF_MODE ? js.replace("title: '리치 lite'", "title: '리치'") : js, 'js'));
 fs.writeFileSync(path.join(OUT, 'config.js'), CF_MODE ? configCf : config);
 // 템플릿 문자열 안의 역슬래시가 빠져 문법이 깨지는 일이 있어 올리기 전에 읽어 봅니다(실행하지 않고 문법만)
 try { new Function(sw); } catch (e) { throw new Error('sw.js 문법 오류: ' + e.message); }

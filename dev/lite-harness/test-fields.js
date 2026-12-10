@@ -56,7 +56,7 @@ usersSheet().getRange(meA + 1, 12).setValue('');
 ctx.PropertiesService.getScriptProperties().setProperty('SCHEMA_V', '5');
 ctx.CacheService.getScriptCache().remove('users');
 boot = ctx.apiBootstrap(A, {});
-check('예전 시트: 첫 화면을 열면 fields 머리글이 붙음', usersSheet().getRange(1, 12).getValue() === 'fields' && ctx.PropertiesService.getScriptProperties().getProperty('SCHEMA_V') === '6');
+check('예전 시트: 첫 화면을 열면 fields 머리글이 붙음', usersSheet().getRange(1, 12).getValue() === 'fields' && ctx.PropertiesService.getScriptProperties().getProperty('SCHEMA_V') === vm.runInContext('SCHEMA_V', ctx));
 check('예전 시트: 빈 칸은 빈 목록', same(boot.me.fields, []));
 check('예전 시트: 업데이트 뒤 바로 저장 가능', same(ctx.apiUpdateProfile(A, Object.assign({}, base, { fields: [{ name: '나이', value: '32' }] })).fields, [{ name: '나이', value: '32' }]));
 

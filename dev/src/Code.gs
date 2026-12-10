@@ -20,7 +20,7 @@ const CONFIG = {
   PW_ITERATIONS: 600000,       // 비밀번호 해시(PBKDF2-SHA256) 반복 횟수. 로그인이 너무 느리면 낮춰도 됩니다(최소 100000 권장)
   BACKUP_FOLDER_NAME: '역극 백업',
   IMAGE_FOLDER_NAME: '역극 이미지',
-  AUTO_BACKUP_KEEP: 14,        // 자동 백업을 몇 개까지 남길지
+  AUTO_BACKUP_KEEP: 14,        // 자동 백업을 몇 개까지 남길지(넘는 것은 영구 삭제)
   MAX_AUS: 30,                 // 만들 수 있는 세계관(AU) 수
   PLUGIN_CATALOG: '',          // 플러그인 카탈로그(index.json) 주소. 비우면 설정 화면에서 넣을 수 있어요
   // Cloudflare Pages 같은 곳에 올린 사이트 주소(예: 'https://rp.example.com/').
@@ -52,7 +52,7 @@ const UI = colIndex_(COLS.Users);
 const PI = colIndex_(COLS.Posts);
 const AI = colIndex_(COLS.Archive);
 const AUI = colIndex_(COLS.Aus);
-const SCHEMA_V = '6'; // 2: 세계관(au) 칸, 3: 내용 경고(cw)·공개 링크(pub) 칸, 4: 세계관 보기 방식(view: 'chat'이면 채팅 형식), 5: 예전에 지운 글의 내용 비우기, 6: 프로필 항목(Users의 fields) 칸
+const SCHEMA_V = '7'; // 2: 세계관(au) 칸, 3: 내용 경고(cw)·공개 링크(pub) 칸, 4: 세계관 보기 방식(view: 'chat'이면 채팅 형식), 5: 예전에 지운 글의 내용 비우기, 6: 프로필 항목(Users의 fields) 칸, 7: 쓰지 않는 빈 열 정리
 const CW_MAX = 100;           // 사이트에서 쓰는 CW 문구 최대 글자 수
 const CW_IMPORT_MAX = 500;    // 마스토돈에서 가져온 CW
 // 가져온 글 번호는 1000001부터 (Archive 시트 행 번호 + 999999). 사이트 글 번호와 겹치지 않습니다
@@ -255,6 +255,7 @@ function setup() {
     if (!sh) sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, COLS[name].length).setValues([COLS[name]]).setFontWeight('bold');
     sh.setFrozenRows(1);
+    trimColumns_(sh, COLS[name].length);
   });
   // 비어 있는 기본 시트(시트1 / Sheet1) 정리
   ss.getSheets().forEach(function (sh) {
@@ -299,8 +300,18 @@ function ensureSheet_(name) {
     sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, COLS[name].length).setValues([COLS[name]]).setFontWeight('bold');
     sh.setFrozenRows(1);
+    trimColumns_(sh, COLS[name].length);
   }
   return sh;
+}
+
+/**
+ * 새 시트는 26열로 만들어지지만 이 사이트는 12~17열만 씁니다. 빈 열도 스프레드시트 셀 한도에 들어가므로
+ * 쓰는 열 뒤의 빈 열을 지웁니다(내용이 있는 열은 건드리지 않음). 백업 사본도 그만큼 작아집니다.
+ */
+function trimColumns_(sh, need) {
+  const keep = Math.max(need, sh.getLastColumn());
+  if (sh.getMaxColumns() > keep) sh.deleteColumns(keep + 1, sh.getMaxColumns() - keep);
 }
 function archiveSheet_() { return ss_().getSheetByName(SH.ARCHIVE); }
 
@@ -309,12 +320,13 @@ function ensureSchema_() {
   if (props_().getProperty('SCHEMA_V') === SCHEMA_V) return;
   withLock_(function () {
     if (props_().getProperty('SCHEMA_V') === SCHEMA_V) return;
-    [SH.USERS, SH.POSTS, SH.ARCHIVE, SH.AUS].forEach(function (name) {
+    [SH.USERS, SH.POSTS, SH.ARCHIVE, SH.AUS, SH.SESSIONS, SH.MARKS].forEach(function (name) {
       const sh = name === SH.AUS ? ensureSheet_(name) : ss_().getSheetByName(name);
       if (!sh) return;
       const need = COLS[name].length;
       if (sh.getMaxColumns() < need) sh.insertColumnsAfter(sh.getMaxColumns(), need - sh.getMaxColumns());
       sh.getRange(1, 1, 1, need).setValues([COLS[name]]).setFontWeight('bold');
+      trimColumns_(sh, need);
     });
     scrubDeleted_(); // 이전 버전에서 지운 글은 내용이 남아 있었으므로 한 번 비웁니다
     props_().setProperty('SCHEMA_V', SCHEMA_V);
@@ -3294,7 +3306,21 @@ function dailyBackup() {
     if (/ 자동$/.test(f.getName())) files.push(f);
   }
   files.sort(function (a, b) { return b.getDateCreated() - a.getDateCreated(); });
-  files.slice(CONFIG.AUTO_BACKUP_KEEP).forEach(function (f) { f.setTrashed(true); });
+  // 휴지통에 보내면 30일 동안 용량을 그대로 차지하므로 바로 영구 삭제합니다(안 되면 휴지통으로)
+  files.slice(CONFIG.AUTO_BACKUP_KEEP).forEach(deleteForever_);
+}
+
+/** 드라이브 파일 영구 삭제(Drive API). 이미 없으면 그대로 두고, 삭제하지 못하면 휴지통으로 보냅니다 */
+function deleteForever_(file) {
+  try {
+    const r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(file.getId()), {
+      method: 'delete', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true,
+    });
+    const code = r.getResponseCode();
+    if (code === 204 || code === 200 || code === 404) return true;
+  } catch (e) { /* 아래에서 휴지통으로 */ }
+  file.setTrashed(true);
+  return false;
 }
 
 function installDailyBackup() {

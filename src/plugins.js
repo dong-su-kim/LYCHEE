@@ -165,9 +165,25 @@ async function fetchText(env, url, max, what) {
   } catch (e) { throw new Error(`${what}을(를) 받지 못했습니다. 주소가 맞는지, 그 사이트가 열려 있는지 확인해 주세요.`); }
   if (!res.ok) throw new Error(`${what}을(를) 받지 못했습니다(응답 ${res.status}). 주소를 확인해 주세요.`);
   const len = Number(res.headers.get('content-length') || 0);
-  if (len > max) throw new Error(`${what}이(가) 너무 큽니다(${Math.round(max / 1024)}KB까지).`);
-  const text = await res.text();
-  if (text.length > max) throw new Error(`${what}이(가) 너무 큽니다(${Math.round(max / 1024)}KB까지).`);
+  const big = () => new Error(`${what}이(가) 너무 큽니다(${Math.round(max / 1024)}KB까지).`);
+  if (len > max) throw big();
+  // 크기를 알려 주지 않는 응답도 한도까지만 읽습니다(끝없이 큰 응답을 다 받은 뒤에 거르지 않게)
+  const reader = res.body ? res.body.getReader() : null;
+  if (!reader) return '';
+  const parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max * 4) { reader.cancel().catch(() => {}); throw big(); } // 글자 수 한도(max)보다 넉넉한 바이트 한도
+    parts.push(value);
+  }
+  const bytes = new Uint8Array(n);
+  let o = 0;
+  for (const p of parts) { bytes.set(p, o); o += p.length; }
+  const text = new TextDecoder().decode(bytes);
+  if (text.length > max) throw big();
   return text;
 }
 const CATALOG_MAX = 10;

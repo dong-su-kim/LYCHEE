@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const SRC = path.join(__dirname, '..', 'src');
+const SRC = process.env.LITE_SRC || path.join(__dirname, '..', 'src'); // LITE_SRC: 줄인(minify) 화면 파일로 시험할 때
 const SITE = path.join(__dirname, '..', 'site');
 const PORT = Number(process.env.PORT || 8787);
 const API_PORT = PORT + 1;

@@ -2175,7 +2175,7 @@ function settingsProfileHTML(u, ob) {
     </form>`;
 }
 function settingsBodyHTML(id) {
-  if (id === 'notify') return `    <p class="lead">사이트를 닫아 두었을 때 앱 알림이나 이메일로 알려 드립니다. 설정은 계정별로 적용되며 암호화하여 저장됩니다.</p>
+  if (id === 'notify') return `    <p class="lead">사이트를 닫아 두었을 때 앱 알림이나 이메일로 알려 드립니다. ${STATIC ? '앱 알림은 기기마다, 이메일은 계정마다 조건을 정하며' : '설정은 계정별로 적용되며'} 암호화하여 저장됩니다.</p>
     <form id="notify-form" class="stack" novalidate>
       ${STATIC ? `<div class="push-box" id="push-box">
         <p class="push-title"><b>이 기기로 바로 받기</b> <small>별도의 앱을 설치하지 않아도 이 사이트 이름으로 알림을 받습니다.</small></p>
@@ -2183,20 +2183,28 @@ function settingsBodyHTML(id) {
         <div class="row"><button type="button" class="btn btn-primary" data-act="push-on" hidden>이 기기에서 켜기</button>
           <button type="button" class="btn" data-act="install-help" data-push-install hidden>홈 화면에 추가하는 방법</button>
           <button type="button" class="link-btn" data-act="push-off" hidden>이 기기에서 끄기</button></div>
+        <fieldset class="fs push-prefs" id="push-prefs" hidden><legend>이 기기 알림 조건 <small>바꾸면 바로 저장됩니다</small></legend>
+          <label class="check"><input type="radio" name="pEvents" value="mentions"><span>나를 멘션하거나 내 글에 답글이 달렸을 때</span></label>
+          <label class="check"><input type="radio" name="pEvents" value="all"><span>상대가 글을 올릴 때마다</span></label>
+          <label class="check"><input type="checkbox" name="pOnlyAway"><span>사이트 화면을 보고 있을 때는 이 기기로 보내지 않기 <small>어느 기기에서든 사이트를 보고 있으면 보내지 않습니다</small></span></label>
+          <label class="check"><input type="checkbox" name="pPreview"><span>알림에 글 앞부분 표시 <small>이 기기에서만 해독되도록 암호화하여 전달됩니다</small></span></label>
+          <p class="hint-line" id="push-prefs-state" role="status"></p>
+        </fieldset>
         <p class="hint-line" id="push-devices"></p>
       </div>
-      <p class="hint-line">이메일로도 함께 받을 수 있습니다.</p>` : ''}
+      <h3>이메일 알림</h3>
+      <p class="hint-line">앱 알림과 별도로 이메일로도 받을 수 있습니다.</p>` : ''}
       <label>이메일 <small>사이트 관리자의 Gmail 계정에서 발송됩니다. <span id="mail-quota"></span></small>
         <input name="email" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com"></label>
-      <fieldset class="fs"><legend>알림 조건</legend>
+      <fieldset class="fs"><legend>${STATIC ? '이메일 알림 조건' : '알림 조건'}</legend>
         <label class="check"><input type="radio" name="events" value="mentions"><span>나를 멘션하거나 내 글에 답글이 달렸을 때</span></label>
         <label class="check"><input type="radio" name="events" value="all"><span>상대가 글을 올릴 때마다</span></label>
       </fieldset>
       <label class="check"><input type="checkbox" name="onlyAway"><span>사이트 화면을 보고 있을 때는 보내지 않기 <small>다른 탭이나 앱으로 이동하면 1분 이내에 다시 발송합니다</small></span></label>
-      <label class="check"><input type="checkbox" name="preview"><span>알림에 글 앞부분 표시 <small>앱 알림은 이 기기에서만 해독되도록 암호화되지만, 이메일은 내용이 메일 서버를 거쳐 전달됩니다</small></span></label>
+      <label class="check"><input type="checkbox" name="preview"><span>알림에 글 앞부분 표시 <small>이메일은 내용이 메일 서버를 거쳐 전달됩니다</small></span></label>
       <p class="hint-line">같은 사람에게는 5분에 한 번만 발송하며, 그 사이 올라온 글 수는 다음 알림에 함께 표시됩니다.</p>
       <p class="form-err" role="alert"></p>
-      <div class="row"><button type="submit" class="btn btn-primary">알림 설정 저장</button><button type="button" class="btn" data-act="notify-test">시험 알림 보내기</button></div>
+      <div class="row"><button type="submit" class="btn btn-primary">${STATIC ? '이메일 알림 저장' : '알림 설정 저장'}</button><button type="button" class="btn" data-act="notify-test">시험 알림 보내기</button></div>
       <p class="result" id="notify-result" role="status"></p>
     </form>`;
   if (id === 'device') return `    <h3>읽기</h3>
@@ -5117,8 +5125,11 @@ async function renderPushBox(n) {
   const devs = S.pushDevices || [];
   on.hidden = off.hidden = inst.hidden = true;
   $('#push-devices').textContent = devs.length
-    ? '알림을 켠 기기: ' + devs.map(d => d.label || '기기').join(', ')
+    ? '알림을 켠 기기: ' + devs.map(d => (d.label || '기기') + '(' + (d.events === 'all' ? '모든 글' : '멘션·답글') + ')').join(', ')
     : '';
+  const prefs = $('#push-prefs');
+  prefs.hidden = true;
+  S.pushEndpoint = '';
   const pf = platform();
   if (pf.ios && !isStandalone()) {
     st.textContent = '아이폰·아이패드는 이 사이트를 홈 화면에 추가한 뒤 그 아이콘으로 열었을 때만 켤 수 있습니다(iOS 16.4 이상).';
@@ -5133,10 +5144,42 @@ async function renderPushBox(n) {
   let sub = null;
   try { sub = await currentSub(); } catch (e) { /* noop */ }
   const id = sub ? await endpointId(sub.endpoint) : '';
-  const onHere = !!(sub && devs.some(d => d.id === id));
+  const here = sub ? devs.find(d => d.id === id) : null;
+  const onHere = !!here;
   st.textContent = onHere ? '이 기기에서 켜져 있습니다.' : '이 기기에서는 꺼져 있습니다.';
   on.hidden = onHere;
   off.hidden = !onHere;
+  S.pushEndpoint = onHere ? sub.endpoint : '';
+  if (onHere) {
+    $$('input[name=pEvents]', prefs).forEach(r => { r.checked = r.value === (here.events || 'mentions'); });
+    $('input[name=pOnlyAway]', prefs).checked = here.onlyAway !== false;
+    $('input[name=pPreview]', prefs).checked = !!here.preview;
+    prefs.hidden = false;
+  }
+}
+/** 이 기기의 앱 알림 조건: 바꾸면 바로 저장 */
+async function savePushPrefs() {
+  const box = $('#push-prefs');
+  if (!box || !S.pushEndpoint) return;
+  const out = $('#push-prefs-state');
+  const inputs = $$('input', box);
+  const prefs = {
+    events: ($('input[name=pEvents]:checked', box) || {}).value || 'mentions',
+    onlyAway: $('input[name=pOnlyAway]', box).checked,
+    preview: $('input[name=pPreview]', box).checked,
+  };
+  inputs.forEach(i => { i.disabled = true; });
+  out.textContent = '저장하는 중…';
+  try {
+    const n = await call('apiSavePushPrefs', S.token, S.pushEndpoint, prefs);
+    await renderPushBox(n);
+    out.textContent = '이 기기의 알림 조건을 저장했습니다.';
+  } catch (e) {
+    if (isAuthErr(e)) return expired();
+    out.textContent = errMsg(e);
+  } finally {
+    inputs.forEach(i => { i.disabled = false; });
+  }
 }
 async function enablePush(btn) {
   if (!pushSupported()) return;
@@ -5323,6 +5366,8 @@ function notifyFromForm(form) {
 }
 function bindNotifyForm(form) {
   fillNotifyForm(form, { events: 'mentions', onlyAway: true });
+  const pp = $('#push-prefs', form);
+  if (pp) pp.addEventListener('change', () => savePushPrefs());
   const myView = S.view;
   call('apiGetNotify', S.token).then(n => { if (S.view === myView) fillNotifyForm(form, n); }).catch(e => handleErr(e, true));
   form.addEventListener('submit', async e => {
@@ -5338,7 +5383,9 @@ async function saveNotify(form) {
   try {
     const n = await call('apiSaveNotify', S.token, notifyFromForm(form));
     fillNotifyForm(form, n);
-    toast(n.email || (n.push && n.push.devices.length) ? '알림 설정을 저장했습니다.' : '알림을 껐습니다.');
+    // 따로 올린 사이트는 앱 알림 조건을 기기마다 바로 저장하므로 이 단추는 이메일만
+    toast(STATIC ? (n.email ? '이메일 알림을 저장했습니다.' : '이메일 알림을 껐습니다.')
+      : n.email || (n.push && n.push.devices.length) ? '알림 설정을 저장했습니다.' : '알림을 껐습니다.');
     return n;
   } catch (e) {
     if (isAuthErr(e)) { expired(); return null; }

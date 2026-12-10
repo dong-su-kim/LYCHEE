@@ -66,6 +66,7 @@ const API = {
   apiTestNotify: notify.apiTestNotify,
   apiSavePush: notify.apiSavePush,
   apiDeletePush: notify.apiDeletePush,
+  apiSavePushPrefs: notify.apiSavePushPrefs,
   apiHelperTicket,
   apiMediaInfo,
   apiSetMediaStore,

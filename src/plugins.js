@@ -124,7 +124,12 @@ export function pluginsFromRows(rows) {
 }
 /** 켜진 코드 플러그인(배포에 들어 있고 끄지 않은 것) */
 export function activeCode(off) {
-  return CODE_PLUGINS.filter(p => !(off && off.has(p.manifest.id)));
+  return CODE_PLUGINS.filter(p => codeLive(p, off));
+}
+/** 켜져 있고, 함께 필요한 플러그인(requires)도 모두 배포에 있고 켜져 있는지 */
+function codeLive(p, off) {
+  const isOff = id => !!(off && off.has(id));
+  return !isOff(p.manifest.id) && (p.manifest.requires || []).every(r => CODE_PLUGINS.some(x => x.manifest.id === r) && !isOff(r));
 }
 /** 자동봇이 쓸 추가 명령: 켜진 설정형의 매크로·문구 목록 + 켜진 코드형의 botCommands */
 export function botExtras(P) {
@@ -179,6 +184,7 @@ async function load(c, token) {
 function listOut(P, catalog) {
   return {
     catalog,
+    live: publicCode(P), // 화면에서 실제로 쓰는 켜짐 상태(함께 필요한 플러그인이 꺼졌으면 꺼짐)
     data: P.data.map(p => ({
       id: p.m.id, name: p.m.name, version: p.m.version, author: p.m.author, description: p.m.description, homepage: p.m.homepage,
       on: !!p.on, src: p.src || '', at: p.at || 0,
@@ -187,6 +193,7 @@ function listOut(P, catalog) {
     code: CODE_PLUGINS.map(p => ({
       id: p.manifest.id, name: p.manifest.name, version: p.manifest.version, author: p.manifest.author || '',
       description: p.manifest.description || '', homepage: p.manifest.homepage || '', permissions: p.manifest.permissions || [],
+      requires: (p.manifest.requires || []).map(r => { const x = CODE_PLUGINS.find(y => y.manifest.id === r); return x ? x.manifest.name : r; }),
       on: !P.off.has(p.manifest.id),
     })),
   };
@@ -278,7 +285,10 @@ export async function apiPluginCatalog(c, token) {
     id: String(x.id), name: String(x.name || x.id).slice(0, 40), version: String(x.version || '').slice(0, 20),
     kind: x.kind === 'code' ? 'code' : 'data', description: String(x.description || '').slice(0, 200), author: String(x.author || '').slice(0, 40),
     url: base + String(x.path).replace(/^\/+|\/+$/g, '') + '/plugin.json', installed: have.has(String(x.id)),
+    requires: (Array.isArray(x.requires) ? x.requires : []).map(String).filter(r => ID_RE.test(r)).slice(0, 5),
   }));
+  // 함께 필요한 플러그인은 이름으로(카탈로그 안에서 찾음)
+  plugins.forEach(x => { x.requires = x.requires.map(r => { const y = plugins.find(z => z.id === r); return { id: r, name: y ? y.name : r, installed: have.has(r) }; }); });
   return { catalog, name: String(j.name || '').slice(0, 60), plugins };
 }
 
@@ -301,7 +311,8 @@ function offFromRows(rows) {
 }
 /** 화면에 보낼 것: 배포에 든 코드 플러그인과 켜짐 상태 */
 export function publicCode(P) {
-  return CODE_PLUGINS.map(p => ({ id: p.manifest.id, on: !P.off.has(p.manifest.id) }));
+  // on: 켜짐(함께 필요한 플러그인이 꺼졌으면 화면에서는 꺼진 것으로)
+  return CODE_PLUGINS.map(p => ({ id: p.manifest.id, on: codeLive(p, P.off) }));
 }
 
 // ───── 플러그인 공개 파일(meta 'pf:<플러그인>:<이름>' = '<종류>;<base64>') ─────
@@ -495,7 +506,7 @@ export async function decoratePosts(c, posts) {
   const off = offFromRows(await all(c.env, "SELECT k, v FROM meta WHERE k = 'plugins_off'"));
   const live = posts.filter(p => p && !p.deleted);
   for (const p of hooks) {
-    if (off.has(p.manifest.id) || !live.length) continue;
+    if (!codeLive(p, off) || !live.length) continue;
     try { await p.server.decoratePosts(pluginCtx(c, p.manifest.id), live); } catch (e) { console.error('플러그인 decoratePosts 오류', p.manifest.id, e && e.stack ? e.stack : e); }
   }
   return posts;
@@ -510,7 +521,7 @@ export async function sharePreview(c, info) {
   if (!hooks.length) return null;
   const off = offFromRows(await all(c.env, "SELECT k, v FROM meta WHERE k = 'plugins_off'"));
   for (const p of hooks) {
-    if (off.has(p.manifest.id)) continue;
+    if (!codeLive(p, off)) continue;
     try {
       const out = cleanPreview(await p.server.sharePreview(pluginCtx(c, p.manifest.id), info));
       if (out) return out;
@@ -536,7 +547,13 @@ export async function apiPluginCall(c, token, id, fn, args) {
   const me = await auth(c, token, [q(c.env, "SELECT k, v FROM meta WHERE k = 'plugins_off'")]);
   const p = CODE_PLUGINS.find(x => x.manifest.id === String(id || ''));
   if (!p) throw new Error('설치되지 않은 플러그인입니다.');
-  if (offFromRows(c.extra[0]).has(p.manifest.id)) throw new Error(`‘${p.manifest.name}’ 플러그인은 꺼져 있습니다.`);
+  const off = offFromRows(c.extra[0]);
+  if (off.has(p.manifest.id)) throw new Error(`‘${p.manifest.name}’ 플러그인은 꺼져 있습니다.`);
+  // 함께 필요한 플러그인이 꺼져 있으면 확장도 쓰지 않습니다
+  for (const r of p.manifest.requires || []) {
+    const base = CODE_PLUGINS.find(x => x.manifest.id === r);
+    if (!base || off.has(r)) throw new Error(`‘${base ? base.manifest.name : r}’ 플러그인이 꺼져 있어 ‘${p.manifest.name}’을(를) 쓸 수 없습니다.`);
+  }
   const api = p.server && p.server.api;
   fn = String(fn || '');
   if (!api || !Object.prototype.hasOwnProperty.call(api, fn) || typeof api[fn] !== 'function') throw new Error('플러그인에 해당 기능이 없습니다.');

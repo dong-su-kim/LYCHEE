@@ -65,6 +65,10 @@ const m = json(await get(base + 'plugin.json', 'plugin.json'), 'plugin.json');
 if (Number(m.lychee) !== 1) fail(`이 리치가 지원하지 않는 플러그인 형식입니다(lychee: ${m.lychee}).`);
 if (!ID_RE.test(String(m.id || ''))) fail('plugin.json의 id가 영문 소문자·숫자·- 3~40자가 아닙니다.');
 if (m.kind !== 'code') fail(`'${m.name || m.id}'은(는) 설정형 플러그인입니다. 사이트의 설정 → 플러그인에서 설치해 주세요.`);
+// 다른 플러그인이 있어야 동작하는 플러그인(requires): 그 플러그인을 먼저 설치했는지
+const needs = (Array.isArray(m.requires) ? m.requires : []).map(String).filter(x => ID_RE.test(x));
+const missing = needs.filter(x => !fs.existsSync(path.join(ROOT, 'plugins', x, 'plugin.json')));
+if (missing.length) fail(`'${m.name || m.id}'은(는) ${missing.map(x => `'${x}'`).join(', ')} 플러그인이 있어야 설치할 수 있습니다. [플러그인 설치]에 ${missing.join(', ')}을(를) 먼저 넣어 설치해 주세요.`);
 const files = { 'plugin.json': JSON.stringify(m, null, 2) + '\n' };
 for (const k of ['server', 'client', 'style']) {
   if (m[k] == null || m[k] === '') continue;
@@ -78,7 +82,7 @@ fs.mkdirSync(dir, { recursive: true });
 for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
 const perms = Array.isArray(m.permissions) && m.permissions.length ? m.permissions.join(', ') : '없음';
 console.log(`${had ? '새 버전으로 업데이트했습니다' : '받았습니다'}: ${m.name || m.id} ${m.version || ''} (plugins/${m.id}/)`);
-console.log(`만든 사람: ${m.author || '-'} · 권한: ${perms}`);
+console.log(`만든 사람: ${m.author || '-'} · 권한: ${perms}${needs.length ? ' · 함께 필요: ' + needs.join(', ') : ''}`);
 console.log('코드 플러그인은 사이트의 모든 글과 로그인 정보에 접근할 수 있습니다. 신뢰할 수 있는 곳에서 받은 것만 설치하세요.');
 if (process.env.GITHUB_STEP_SUMMARY) {
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### 플러그인 ${had ? '업데이트' : '설치'}: ${m.name || m.id} ${m.version || ''}\n\n- id: \`${m.id}\`\n- 만든 사람: ${m.author || '-'}\n- 권한: ${perms}\n- 받은 곳: ${base}\n- 파일: ${Object.keys(files).join(', ')}\n`);

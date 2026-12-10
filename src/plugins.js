@@ -230,16 +230,21 @@ export async function apiPluginInstall(c, token, form) {
 }
 
 /** 다시 받기: 설치한 주소에서 새 판을 받아 바꿉니다(켜짐 상태·설치 순서는 그대로) */
-export async function apiPluginRefresh(c, token, id) {
+export async function apiPluginRefresh(c, token, id, url) {
   const { me, P, catalog } = await load(c, token);
   await takeRate(c.env, 'plugin_' + me.id, 30, 600);
   const p = P.data.find(x => x.m.id === id);
   if (!p) throw new Error('설치되지 않은 플러그인입니다.');
-  if (!p.src) throw new Error('파일로 업로드한 플러그인은 다시 받을 주소가 없습니다. 새 파일을 업로드하려면 삭제한 뒤 다시 설치해 주세요.');
-  const m = validateManifest(await fetchText(c.env, p.src, LIM.bytes, '플러그인 파일'));
+  // url: 카탈로그의 새 판 주소(파일로 올린 플러그인도 카탈로그에 있으면 그 주소로 업데이트)
+  url = String(url || '').trim();
+  if (url && !httpsOk(c.env, url)) throw new Error('플러그인 파일 주소는 https://로 시작해야 합니다.');
+  const src = url || p.src;
+  if (!src) throw new Error('파일로 업로드한 플러그인은 다시 받을 주소가 없습니다. 새 파일을 업로드하려면 삭제한 뒤 다시 설치해 주세요.');
+  const m = validateManifest(await fetchText(c.env, src, LIM.bytes, '플러그인 파일'));
   if (m.id !== id) throw new Error(`받은 파일의 id(${m.id})가 설치된 플러그인(${id})과 다릅니다.`);
   if (m.kind !== 'data') throw new Error('받은 파일이 코드 플러그인으로 바뀌었습니다. 설정 화면에서는 변경할 수 없습니다.');
   p.m = m;
+  p.src = src;
   await save(c, [setMetaStmt(c.env, 'plug:' + id, JSON.stringify(p))]);
   return Object.assign(listOut(P, catalog), { refreshed: id, version: m.version });
 }
@@ -274,6 +279,37 @@ export async function apiPluginCatalog(c, token) {
   const { me, P, catalog } = await load(c, token);
   if (!catalog) return { catalog: '', name: '', plugins: [] };
   await takeRate(c.env, 'plugin_' + me.id, 30, 600);
+  return readCatalog(c, P, catalog);
+}
+/** 판 비교: '1.10.0' > '1.9.2'. 숫자가 아닌 판은 글자가 다르면 새 판으로 봅니다 */
+export function newerVersion(latest, have) {
+  const a = String(latest || '').trim(), b = String(have || '').trim();
+  if (!a || a === b) return false;
+  const num = v => (/^v?\d+(\.\d+)*$/.test(v) ? v.replace(/^v/, '').split('.').map(Number) : null);
+  const x = num(a), y = num(b);
+  if (!x || !y) return true;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+  return false;
+}
+/**
+ * 새 판 확인: 설치한 플러그인 중 카탈로그에 더 새 판이 있는 것.
+ * 돌려주는 것: { catalog, updates: [{ id, kind, name, installed, latest, url }], error }
+ */
+export async function apiPluginUpdates(c, token) {
+  const { me, P, catalog } = await load(c, token);
+  if (!catalog) return { catalog: '', updates: [] };
+  await takeRate(c.env, 'plugup_' + me.id, 60, 600);
+  let cat;
+  try { cat = await readCatalog(c, P, catalog); } catch (e) { return { catalog, updates: [], error: String(e.message || e) }; }
+  const have = P.data.map(p => ({ id: p.m.id, kind: 'data', version: p.m.version }))
+    .concat(CODE_PLUGINS.map(p => ({ id: p.manifest.id, kind: 'code', version: p.manifest.version })));
+  const updates = have.map(x => {
+    const e = cat.plugins.find(y => y.id === x.id && y.kind === x.kind);
+    return e && newerVersion(e.version, x.version) ? { id: x.id, kind: x.kind, name: e.name, installed: x.version || '', latest: e.version, url: e.url } : null;
+  }).filter(Boolean);
+  return { catalog, updates };
+}
+async function readCatalog(c, P, catalog) {
   let j;
   try { j = JSON.parse(await fetchText(c.env, catalog, 512 * 1024, '카탈로그')); } catch (e) {
     throw new Error(/[가-힣]/.test(e.message) ? e.message : '카탈로그가 올바른 JSON이 아닙니다.');
@@ -289,6 +325,9 @@ export async function apiPluginCatalog(c, token) {
   }));
   // 함께 필요한 플러그인은 이름으로(카탈로그 안에서 찾음)
   plugins.forEach(x => { x.requires = x.requires.map(r => { const y = plugins.find(z => z.id === r); return { id: r, name: y ? y.name : r, installed: have.has(r) }; }); });
+  // 설치한 판(카탈로그 판과 다르면 화면에 '새 버전' 표시)
+  const ver = new Map(P.data.map(p => [p.m.id, p.m.version]).concat(CODE_PLUGINS.map(p => [p.manifest.id, p.manifest.version])));
+  plugins.forEach(x => { if (x.installed) { x.have = String(ver.get(x.id) || ''); x.newer = newerVersion(x.version, x.have); } });
   return { catalog, name: String(j.name || '').slice(0, 60), plugins };
 }
 

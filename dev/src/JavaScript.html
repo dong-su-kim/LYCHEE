@@ -2501,7 +2501,7 @@ function renderPluginNav() {
 function renderExtras(el) {
   const list = pluginMenus();
   el.innerHTML = list.length
-    ? `<div class="page extras-page"><div class="set-list">${list.map(m => `<button type="button" data-nav="x:${esc(m.pl)}:${esc(m.page)}"><svg><use href="#${m.icon}"/></svg>
+    ? `<div class="page page-flush extras-page"><div class="set-list">${list.map(m => `<button type="button" data-nav="x:${esc(m.pl)}:${esc(m.page)}"><svg><use href="#${m.icon}"/></svg>
         <span class="set-text"><b>${esc(m.label)}</b>${m.desc ? `<small>${esc(m.desc)}</small>` : ''}</span><svg class="set-go"><use href="#i-back"/></svg></button>`).join('')}</div></div>`
     : emptyHTML('기타 기능이 없습니다.', CF ? '디데이·연표 같은 코드 플러그인을 설치하면 여기에 표시됩니다.' : '');
 }
@@ -2643,7 +2643,14 @@ function setPlugins(list) {
   S.plugins = list;
   return true;
 }
-function pluginCardHTML(p, code) {
+/** 새 판 안내 한 줄. 설정형은 [업데이트] 단추, 코드형은 Actions 안내 */
+function pluginUpdateHTML(u, code) {
+  if (!u) return '';
+  return `<p class="pl-update"><b>새 버전 ${esc(u.latest)}</b>${u.installed ? ` <span>(지금 ${esc(u.installed)})</span>` : ''}${code
+    ? ' <span class="pl-update-how">GitHub 저장소의 Actions → [플러그인 모두 업데이트]를 실행하면 바뀝니다.</span>'
+    : ` <button type="button" class="btn" data-pl-update="${esc(u.id)}" data-url="${esc(u.url)}">업데이트</button>`}</p>`;
+}
+function pluginCardHTML(p, code, upd) {
   const parts = [];
   if (p.macros && p.macros.length) parts.push('봇 매크로: ' + p.macros.map(n => '[' + n + ']').join(' '));
   if (p.lists && p.lists.length) parts.push('봇 문구 목록: ' + p.lists.map(n => '[' + n + ']').join(' '));
@@ -2660,6 +2667,7 @@ function pluginCardHTML(p, code) {
       ${!code && p.src ? '<button type="button" class="link-btn" data-pl-refresh>다시 받기</button>' : ''}
       ${code ? '' : '<button type="button" class="link-btn" data-pl-del>삭제</button>'}
     </div>
+    ${pluginUpdateHTML(upd, code)}
     ${code ? `<div class="pl-settings" data-plugin-settings="${esc(p.id)}"></div>` : ''}
   </div>`;
 }
@@ -2669,6 +2677,7 @@ function renderPlugins(el) {
     <p class="lead">플러그인으로 자동봇 명령과 꾸미기 테마를 추가할 수 있습니다. 설치하면 두 사람 모두에게 적용됩니다.
       ${CF ? '투표·링크 미리보기 같은 코드 플러그인은 GitHub 저장소의 Actions에서 설치합니다.' : '리치 lite에서는 설정형 플러그인(봇 명령·테마)만 사용할 수 있습니다.'}</p>
     <h3>설치한 플러그인</h3>
+    <div class="pl-updates" id="pl-updates" role="status"></div>
     <div class="pl-list" id="pl-list"><p class="hint-line">불러오는 중…</p></div>
     <h3>새로 설치</h3>
     <form id="pl-url" class="pl-install" novalidate>
@@ -2688,10 +2697,14 @@ function renderPlugins(el) {
   </div>`;
   const err = $('#pl-err', el);
   let state = null;
+  let updates = {}; // id → { latest, installed, url, kind }
   const show = r => {
     state = r;
     if (r.code) setCodeState(r.live || r.code);
-    const all = (r.data || []).map(p => pluginCardHTML(p, false)).concat((r.code || []).map(p => pluginCardHTML(p, true)));
+    const upd = (p, code) => { const u = updates[p.id]; return u && u.kind === (code ? 'code' : 'data') && u.latest !== p.version ? u : null; };
+    const all = (r.data || []).map(p => pluginCardHTML(p, false, upd(p, false))).concat((r.code || []).map(p => pluginCardHTML(p, true, upd(p, true))));
+    const n = (r.data || []).filter(p => upd(p, false)).length + (r.code || []).filter(p => upd(p, true)).length;
+    $('#pl-updates', el).innerHTML = n ? `<p class="pl-update-sum">새 버전이 있는 플러그인 ${n}개</p>` : '';
     $('#pl-list', el).innerHTML = all.length ? all.join('') : emptyHTML('아직 설치한 플러그인이 없습니다.', '카탈로그에서 선택하거나 plugin.json 주소·파일로 설치하세요.');
     $$('[data-plugin-settings]', el).forEach(box => renderPluginSettings(box));
     $('#pl-cat-form', el).elements.url.value = r.catalog || '';
@@ -2713,7 +2726,17 @@ function renderPlugins(el) {
       return null;
     } finally { if (btn) btn.disabled = false; }
   };
-  call('apiPlugins', S.token).then(r => { if (S.view === myView) show(r); }).catch(e => handleErr(e, true));
+  // 새 판 확인(카탈로그가 있을 때만, 실패해도 조용히)
+  const checkUpdates = () => {
+    if (!state || !state.catalog) return;
+    call('apiPluginUpdates', S.token).then(u => {
+      if (S.view !== myView) return;
+      updates = {};
+      (u.updates || []).forEach(x => { updates[x.id] = x; });
+      show(state);
+    }).catch(() => { /* 다음에 */ });
+  };
+  call('apiPlugins', S.token).then(r => { if (S.view === myView) { show(r); checkUpdates(); } }).catch(e => handleErr(e, true));
   $('#pl-url', el).addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target;
@@ -2749,7 +2772,12 @@ function renderPlugins(el) {
     const id = card && card.dataset.pl;
     if (e.target.closest('[data-pl-refresh]')) {
       const r = await run(e.target.closest('button'), () => call('apiPluginRefresh', S.token, id));
-      if (r) after(r, `새 버전(${r.version})으로 업데이트했습니다.`);
+      if (r) { delete updates[id]; after(r, `새 버전(${r.version})으로 업데이트했습니다.`); }
+    } else if (e.target.closest('[data-pl-update]')) {
+      const b = e.target.closest('[data-pl-update]');
+      const uid = b.dataset.plUpdate;
+      const r = await run(b, () => call('apiPluginRefresh', S.token, uid, b.dataset.url));
+      if (r) { delete updates[uid]; after(r, `새 버전(${r.version})으로 업데이트했습니다.`); }
     } else if (e.target.closest('[data-pl-del]')) {
       const name = card.querySelector('.pl-head strong').textContent;
       if (!(await confirmBox(`‘${name}’ 플러그인을 삭제하시겠습니까? 이미 작성한 글과 선택해 둔 테마 색은 그대로 남습니다.`, '삭제'))) return;
@@ -2763,7 +2791,8 @@ function renderPlugins(el) {
         <div class="pl-head"><strong>${esc(x.name)}</strong><span class="pl-ver">${esc(x.version)}</span><span class="pl-kind">${x.kind === 'code' ? '코드형' : '설정형'}</span></div>
         ${x.description ? `<p class="pl-desc">${esc(x.description)}</p>` : ''}
         ${x.requires && x.requires.length ? `<p class="pl-meta">함께 필요: ${x.requires.map(r => esc(r.name) + (r.installed ? '(설치됨)' : '')).join(', ')}${x.installed || x.requires.every(r => r.installed) ? '' : ' · 먼저 설치해 주세요'}</p>` : ''}
-        <div class="pl-acts">${x.installed ? '<span class="pl-meta">설치됨</span>'
+        <div class="pl-acts">${x.installed && x.newer ? `<span class="pl-meta">설치됨(지금 ${esc(x.have)}) · 새 버전 있음${x.kind === 'code' ? ' · Actions의 [플러그인 모두 업데이트]로 바꿉니다' : ''}</span>${x.kind === 'code' ? '' : ` <button type="button" class="btn" data-pl-update="${esc(x.id)}" data-url="${esc(x.url)}">업데이트</button>`}`
+          : x.installed ? '<span class="pl-meta">설치됨</span>'
           : x.kind === 'code' ? `<span class="pl-meta">${CF ? 'GitHub 저장소의 Actions → [플러그인 설치]에 <code>' + esc(x.id) + '</code>를 입력해 설치합니다' : '리치(GitHub판) 전용입니다'}</span>`
           : `<button type="button" class="btn" data-pl-cat-install="${esc(x.url)}">설치</button>`}</div>
       </div>`).join('')}</div>` : '<p class="hint-line">카탈로그가 비어 있습니다.</p>');

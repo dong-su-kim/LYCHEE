@@ -101,10 +101,10 @@ const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs
   await A.click('[data-pl-cat-load]');
   await A.waitForSelector('.pl-cat-group');
   check('모음별로 목록, 이름도 표시', JSON.stringify(await A.$$eval('.pl-cat-group h4', e => e.map(x => x.firstChild.textContent))) === JSON.stringify(['두 번째 모음', '리치 플러그인 모음']) && /두 번째 모음/.test(await A.textContent('.pl-cat-list li:first-child')));
-  check('다른 카탈로그의 코드형: [플러그인 설치]에 넣을 주소와 복사', /http:\/\/127\.0\.0\.1:8793\/plugins\/my-code\//.test(await A.textContent('[data-pl-cat="my-code"] .pl-folder')) && !!(await A.$('[data-pl-cat="my-code"] [data-copy]')));
+  check('다른 카탈로그의 코드형: [플러그인 설치]에 넣을 카탈로그 주소#id와 복사', /http:\/\/127\.0\.0\.1:8793\/index\.json#my-code/.test(await A.textContent('[data-pl-cat="my-code"] .pl-folder')) && !!(await A.$('[data-pl-cat="my-code"] [data-copy]')));
   await A.click('[data-pl-cat="my-code"] [data-copy]');
   await A.waitForSelector('.toast');
-  check('주소 복사', (await A.evaluate(() => navigator.clipboard.readText())) === 'http://127.0.0.1:8793/plugins/my-code/');
+  check('주소 복사', (await A.evaluate(() => navigator.clipboard.readText())) === 'http://127.0.0.1:8793/index.json#my-code');
   await A.screenshot({ path: SHOTS + '/pl-catalogs.png', fullPage: true });
   await A.setViewportSize({ width: 390, height: 844 });
   await A.evaluate(() => document.querySelector('#pl-cat-form').scrollIntoView({ block: 'center' }));

@@ -2,6 +2,7 @@
 // 백업 화면(통째 백업·자동 백업·암호화 키 보기), 내보내기(나눠 받기)
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 const fs = require('fs');
+const zlib = require('zlib');
 const vm = require('vm');
 const http = require('http');
 const path = require('path');
@@ -87,6 +88,7 @@ const helper = http.createServer((req, res) => {
   await A.waitForFunction(() => /^https:\/\/lh3\.googleusercontent\.com\/d\//.test(document.querySelector('#profile-form [name=avatarUrl]').value), null, { timeout: 15000 });
   const img = Object.values(HX.__MOCK.files).find(f => /^avatar_lothar_/.test(f.name || ''));
   check('프로필 사진이 도우미를 거쳐 드라이브에(서버는 허가증만)', Object.keys(HX.__MOCK.files).length > before && img && img.sharing);
+  check('투명한 점이 없는 PNG 프로필 사진은 JPEG로', img && img.mime === 'image/jpeg' && /\.jpg$/.test(img.name), img && [img.mime, img.name]);
 
   // ── 백업 화면 ──
   await A.click('.rail [data-nav="backup"]');
@@ -95,8 +97,10 @@ const helper = http.createServer((req, res) => {
   check('도우미가 연결돼 있으면 자동 백업을 켤 수 있음', true);
   await A.click('[data-act="sheet-backup"]');
   await A.waitForFunction(() => /드라이브에 백업했습니다/.test(document.querySelector('#sheet-result').textContent), null, { timeout: 15000 });
-  const bk = Object.values(HX.__MOCK.files).find(f => /백업 .* 수동\.json$/.test(f.name || ''));
-  check('데이터베이스 통째 백업 → 드라이브', bk && JSON.parse(bk.content).format === 'rp-d1-backup');
+  const bks = Object.values(HX.__MOCK.files).filter(f => /백업 .* 수동(?: \d+)?\.json\.gz$/.test(f.name || ''));
+  const bkParts = bks.map(f => JSON.parse(zlib.gunzipSync(Buffer.from(Array.from(f.content, x => x & 255))).toString('utf8')));
+  check('데이터베이스 통째 백업 → 드라이브(gzip, 나눠 저장)', bkParts.length > 1 && bkParts.every(p => p.format === 'rp-d1-backup' && p.v === 2), bks.map(f => f.name));
+  check('여러 파일이면 화면에 알림', new RegExp(`외 ${bkParts.length - 1}개 파일`).test(await A.textContent('#sheet-result')), await A.textContent('#sheet-result'));
   await A.check('#auto-backup');
   await A.waitForFunction(() => /자동 백업을 켰습니다/.test(document.querySelector('#toast').textContent), null, { timeout: 8000 });
   check('매일 자동 백업 켜기', await A.isChecked('#auto-backup'));

@@ -156,8 +156,8 @@ function apiTable_() {
     apiUserPosts: apiUserPosts, apiHideNotification: apiHideNotification, apiClearNotifications: apiClearNotifications,
     apiBookmark: apiBookmark, apiBookmarks: apiBookmarks, apiExport: apiExport, apiSaveBackupFile: apiSaveBackupFile, apiDriveBackup: apiDriveBackup,
     apiImportMastodon: apiImportMastodon, apiImportFinish: apiImportFinish, apiArchive: apiArchive,
-    apiClearMyImport: apiClearMyImport, apiSaveTheme: apiSaveTheme, apiGetNotify: apiGetNotify,
-    apiSaveNotify: apiSaveNotify, apiTestNotify: apiTestNotify, apiSavePush: apiSavePush, apiDeletePush: apiDeletePush,
+    apiClearMyImport: apiClearMyImport, apiSaveTheme: apiSaveTheme, apiSaveMyTheme: apiSaveMyTheme, apiGetNotify: apiGetNotify,
+    apiSaveNotify: apiSaveNotify, apiTestNotify: apiTestNotify, apiSavePush: apiSavePush, apiDeletePush: apiDeletePush, apiSavePushPrefs: apiSavePushPrefs,
     apiSaveAu: apiSaveAu, apiDeleteAu: apiDeleteAu, apiSaveAuProfile: apiSaveAuProfile, apiSetThreadAu: apiSetThreadAu,
     apiSaveSiteUrl: apiSaveSiteUrl, apiSetPublic: apiSetPublic, apiPublicPost: apiPublicPost,
     apiGetBot: apiGetBot, apiSaveBot: apiSaveBot, apiPlugins: apiPlugins, apiPluginInstall: apiPluginInstall,
@@ -1655,6 +1655,7 @@ function apiBootstrap(token, client) {
   rememberSite_(client);
   const rev = getRev_(); // 글보다 먼저 읽어야 놓치는 변경이 없습니다
   const tl = timeline_(0);
+  const theme = readTheme_();
   return {
     me: publicUser_(me),
     users: readUsers_().map(publicUser_),
@@ -1667,8 +1668,9 @@ function apiBootstrap(token, client) {
     hasMore: tl.hasMore,
     now: Date.now(),
     cfg: publicConfig_(),
-    theme: readTheme_(),
+    theme: theme,
     themeV: themeV_(),
+    myTheme: readMyTheme_(me.id, theme.fonts),
     bookmarks: bookmarkIds_(me.id),
   };
 }
@@ -1740,7 +1742,10 @@ function apiPoll(token, sinceId, sinceRev, _typing, themeV, visible) {
 
   const rev = getRev_();
   const out = { rev: rev, now: now, themeV: themeV_() };
-  if (Number(themeV) !== out.themeV) out.theme = readTheme_(); // 상대가 꾸미기를 바꿨으면 함께 보냅니다
+  if (Number(themeV) !== out.themeV) { // 꾸미기가 바뀌었으면(사이트 꾸미기 또는 내 다른 기기에서 바꾼 내 꾸미기) 함께 보냅니다
+    out.theme = readTheme_();
+    out.myTheme = readMyTheme_(me.id, out.theme.fonts);
+  }
   sinceRev = Number(sinceRev);
   sinceId = Number(sinceId) || 0;
   if (rev === sinceRev) return out;
@@ -2647,6 +2652,39 @@ function themeV_() {
   return p;
 }
 
+// 내 꾸미기: 색·배경·글꼴 고르기·글자 크기와 간격만, 사람마다 따로(속성 THEME_<번호>). 없으면 사이트 기본 꾸미기.
+// 사이트 이름·로고·추가한 글꼴은 사이트 꾸미기(THEME)를 따르며, 글꼴은 사이트에 추가한 것만 고를 수 있습니다.
+const LOOK_KEYS = ['preset', 'colors', 'bg', 'type'];
+function sanitizeLook_(t, fonts) {
+  const src = {};
+  Object.keys(t && typeof t === 'object' ? t : {}).forEach(function (k) { src[k] = t[k]; });
+  src.fonts = fonts || []; src.siteTitle = ''; src.logoUrl = '';
+  const clean = sanitizeTheme_(src);
+  const out = { v: 1 };
+  LOOK_KEYS.forEach(function (k) { out[k] = clean[k]; });
+  return out;
+}
+function readMyTheme_(uid, fonts) {
+  const raw = props_().getProperty('THEME_' + uid);
+  if (!raw) return null;
+  try { return sanitizeLook_(JSON.parse(raw), fonts); } catch (e) { return null; }
+}
+/** 내 꾸미기 저장. look이 null이면 지우고 사이트 기본 꾸미기를 씁니다 */
+function apiSaveMyTheme(token, look) {
+  const me = auth_(token);
+  const mine = look ? sanitizeLook_(look, readTheme_().fonts) : null;
+  const json = mine ? JSON.stringify(mine) : '';
+  if (json.length > 4000) throw new Error('꾸미기 설정이 너무 깁니다.');
+  return withLock_(function () {
+    const props = props_();
+    const v = Number(props.getProperty('THEME_V') || 0) + 1;
+    if (mine) props.setProperties({ ['THEME_' + me.id]: json, THEME_V: String(v) });
+    else { props.deleteProperty('THEME_' + me.id); props.setProperty('THEME_V', String(v)); }
+    cache_().put('themeV', String(v), 21600); // 내 다른 기기도 바로 받아 가게
+    return { myTheme: mine, themeV: v };
+  });
+}
+
 function apiSaveTheme(token, theme) {
   auth_(token);
   const clean = sanitizeTheme_(theme);
@@ -2669,6 +2707,20 @@ const NOTIFY_AWAY_MS = 45000;      // 최근 45초 안에 사이트 화면을 �
 
 function notifyDefault_() {
   return { email: '', events: 'mentions', onlyAway: true, preview: false };
+}
+
+// 앱 알림 조건은 기기마다(이메일은 계정마다). 기기 구독에 세 글자로 붙여 둡니다(속성 하나 9KB 안에 기기 8대가 들어가게):
+// 알릴 글(m: 나를 부르거나 답글일 때, a: 모든 글), 보고 있을 때 보내지 않기(1/0), 글 앞부분 표시(1/0)
+const PREFS_RE = /^[am][01][01]$/;
+function prefsCode_(p) {
+  p = p || {};
+  return (p.events === 'all' ? 'a' : 'm') + (p.onlyAway === false ? '0' : '1') + (p.preview === true ? '1' : '0');
+}
+/** 기기의 조건(예전에 켠 기기처럼 없으면 계정 설정을 따름) */
+function devicePrefs_(d, n) {
+  n = n || notifyDefault_();
+  const c = d && PREFS_RE.test(d.p || '') ? d.p : prefsCode_(n);
+  return { events: c[0] === 'a' ? 'all' : 'mentions', onlyAway: c[1] === '1', preview: c[2] === '1' };
 }
 
 function readNotify_(uid) {
@@ -2707,7 +2759,10 @@ function notifyForClient_(n, uid) {
   if (uid) {
     push = {
       key: vapid_().pub,
-      devices: readPush_(uid).map(function (x) { return { id: pushId_(x.endpoint), label: x.label || '', at: x.at || 0 }; }),
+      devices: readPush_(uid).map(function (x) {
+        const pr = devicePrefs_(x, n);
+        return { id: pushId_(x.endpoint), label: x.label || '', at: x.at || 0, events: pr.events, onlyAway: pr.onlyAway, preview: pr.preview };
+      }),
     };
   }
   return {
@@ -2734,16 +2789,18 @@ function apiTestNotify(token) {
   takeRate_('ntest_' + me.id, 5, 600);
   const n = readNotify_(me.id) || notifyDefault_();
   if (!(n.email || readPush_(me.id).length)) throw new Error('알림 받을 곳을 먼저 저장해 주세요.');
-  return sendNotify_(n, { title: siteName_(), text: '시험 알림입니다. 이 알림이 보이면 알림 설정이 완료된 것입니다.', url: linkUrl_(0), tag: 'rp-test' }, me.id);
+  return sendNotify_({ email: n.email, push: readPush_(me.id).map(function (sub) { return { sub: sub }; }) },
+    { title: siteName_(), text: '시험 알림입니다. 이 알림이 보이면 알림 설정이 완료된 것입니다.', url: linkUrl_(0), tag: 'rp-test' }, me.id);
 }
 
-/** 정해 둔 곳들로 보냅니다. 받는 곳마다 성공 여부를 돌려줍니다 */
-function sendNotify_(n, msg, uid) {
+/** 정해 둔 곳들로 보냅니다. 받는 곳마다 성공 여부를 돌려줍니다.
+ *  to: { email: 주소 또는 '', emailPreview, push: [{ sub, preview }] }, msg.more: 글 앞부분(받는 곳마다 표시 여부가 다름) */
+function sendNotify_(to, msg, uid) {
   const results = [];
-  const text = msg.text + (msg.url ? '\n\n' + msg.url : '');
-  if (n.email) {
+  const body = function (preview) { return msg.text + (preview && msg.more ? '\n\n' + msg.more : ''); };
+  if (to.email) {
     try {
-      MailApp.sendEmail({ to: n.email, subject: msg.title + ' 알림', body: text, name: msg.title });
+      MailApp.sendEmail({ to: to.email, subject: msg.title + ' 알림', body: body(to.emailPreview) + (msg.url ? '\n\n' + msg.url : ''), name: msg.title });
       results.push({ via: 'email', ok: true });
     } catch (e) {
       results.push({ via: 'email', ok: false, error: String((e && e.message) || e) });
@@ -2754,7 +2811,7 @@ function sendNotify_(n, msg, uid) {
   if (uid) {
     // 웹 푸시는 기기에서만 풀리게 암호화해 보냅니다. 누르면 그 글로 갑니다
     const hash = msg.postId ? '#/post/' + msg.postId : '';
-    pushJobs_(uid, { title: msg.title, body: msg.text, hash: hash, tag: msg.tag || 'rp' }, results).forEach(function (j) { jobs.push(j); });
+    pushJobs_(to.push || [], function (t) { return { title: msg.title, body: body(t.preview), hash: hash, tag: msg.tag || 'rp' }; }, results).forEach(function (j) { jobs.push(j); });
   }
   if (!jobs.length) return results;
   let resps;
@@ -2794,8 +2851,15 @@ function notifyNewPost_(post, author) {
       const n = readNotify_(u.id) || notifyDefault_();
       if (!(n.email || props_().getProperty('PUSH_' + u.id))) return;
       const mentioned = post.mentions.indexOf(u.id) >= 0;
-      if (n.events !== 'all' && !mentioned) return;
-      if (n.onlyAway && Date.now() - Number(c.get('look_' + u.id) || 0) < NOTIFY_AWAY_MS) return;
+      const away = Date.now() - Number(c.get('look_' + u.id) || 0) >= NOTIFY_AWAY_MS;
+      // 받는 곳(이메일, 기기마다)마다 자기 조건으로 거릅니다
+      const wants = function (p) { return (p.events === 'all' || mentioned) && (!p.onlyAway || away); };
+      const to = {
+        email: n.email && wants(n) ? n.email : '', emailPreview: n.preview,
+        push: readPush_(u.id).map(function (sub) { return { sub: sub, pr: devicePrefs_(sub, n) }; })
+          .filter(function (x) { return wants(x.pr); }).map(function (x) { return { sub: x.sub, preview: x.pr.preview }; }),
+      };
+      if (!to.email && !to.push.length) return;
       if (c.get('ntf_' + u.id)) {
         c.put('ntfn_' + u.id, String(Number(c.get('ntfn_' + u.id) || 0) + 1), 21600);
         return;
@@ -2807,9 +2871,10 @@ function notifyNewPost_(post, author) {
       const what = mentioned && post.replyToId ? '답글을 달았습니다' : mentioned ? '나를 멘션했습니다' : '새 글을 올렸습니다';
       let text = (authorName.au ? '[' + authorName.au + '] ' : '') + authorName.name + ' 님이 ' + what + '.';
       if (missed) text += ' (그 전에 놓친 글 ' + missed + '개)';
-      if (n.preview && post.cw) text += '\n\n[CW] ' + post.cw; // 내용 경고 글은 본문 대신 경고 문구만
-      else if (n.preview && post.content) { const pt = plainEm_(post.content); text += '\n\n' + pt.slice(0, 120) + (pt.length > 120 ? '…' : ''); }
-      sendNotify_(n, { title: siteName_(), text: text, url: linkUrl_(post.id), postId: post.id, tag: 'rp-' + post.rootId }, u.id);
+      let more = '';
+      if (post.cw) more = '[CW] ' + post.cw; // 내용 경고 글은 본문 대신 경고 문구만
+      else if (post.content) { const pt = plainEm_(post.content); more = pt.slice(0, 120) + (pt.length > 120 ? '…' : ''); }
+      sendNotify_(to, { title: siteName_(), text: text, more: more, url: linkUrl_(post.id), postId: post.id, tag: 'rp-' + post.rootId }, u.id);
     });
   } catch (e) {
     console.warn('알림을 보내지 못했습니다', e);
@@ -3086,12 +3151,13 @@ function webPushReq_(sub, data) {
   };
 }
 
-/** 이 사람이 켜 둔 기기 모두에 보낼 요청들. 암호화에 실패한 기기는 results에 바로 적습니다 */
-function pushJobs_(uid, data, results) {
+/** 보낼 기기마다 요청(targets: [{ sub, preview }], dataFor(target) → 보낼 내용). 암호화에 실패한 기기는 results에 바로 적습니다 */
+function pushJobs_(targets, dataFor, results) {
   const jobs = [];
-  readPush_(uid).forEach(function (sub) {
+  targets.forEach(function (t) {
+    const sub = t.sub;
     try {
-      jobs.push({ via: 'push', label: sub.label || '', endpoint: sub.endpoint, req: webPushReq_(sub, data) });
+      jobs.push({ via: 'push', label: sub.label || '', endpoint: sub.endpoint, req: webPushReq_(sub, dataFor(t)) });
     } catch (e) {
       results.push({ via: 'push', label: sub.label || '', ok: false, error: String((e && e.message) || e) });
     }
@@ -3114,9 +3180,28 @@ function apiSavePush(token, sub, label) {
   takeRate_('push_' + me.id, 40, 3600);
   vapid_();
   withLock_(function () {
-    const list = readPush_(me.id).filter(function (x) { return x.endpoint !== endpoint; });
-    list.push({ endpoint: endpoint, p256dh: p256dh, auth: authKey, label: label, at: Date.now() });
+    const all = readPush_(me.id);
+    const old = all.filter(function (x) { return x.endpoint === endpoint; })[0];
+    const list = all.filter(function (x) { return x.endpoint !== endpoint; });
+    // 다시 등록(사이트를 열 때마다)해도 이 기기의 조건은 그대로. 처음 켜는 기기는 지금 계정 설정으로 시작
+    const p = old && PREFS_RE.test(old.p || '') ? old.p : prefsCode_(readNotify_(me.id) || notifyDefault_());
+    list.push({ endpoint: endpoint, p256dh: p256dh, auth: authKey, label: label, at: Date.now(), p: p });
     writePush_(me.id, list.slice(-PUSH_MAX));
+  });
+  return notifyForClient_(readNotify_(me.id), me.id);
+}
+
+/** 이 기기의 앱 알림 조건 저장. prefs: { events, onlyAway, preview } */
+function apiSavePushPrefs(token, endpoint, prefs) {
+  const me = auth_(token);
+  endpoint = String(endpoint || '');
+  prefs = prefs || {};
+  withLock_(function () {
+    const list = readPush_(me.id);
+    const d = list.filter(function (x) { return x.endpoint === endpoint; })[0];
+    if (!d) throw new Error('이 기기의 앱 알림이 꺼져 있습니다. 먼저 이 기기에서 켜 주세요.');
+    d.p = prefsCode_({ events: prefs.events, onlyAway: !!prefs.onlyAway, preview: !!prefs.preview });
+    writePush_(me.id, list);
   });
   return notifyForClient_(readNotify_(me.id), me.id);
 }

@@ -31,6 +31,8 @@ let html = read('Index.html')
   .replace('<meta charset="utf-8">', [
     '<meta charset="utf-8">',
     '  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    // 밝은·어두운 화면을 사이트가 직접 지원한다고 알림. 삼성 인터넷(24 이상)이 다크 모드에서 색을 강제로 바꾸지 않고 사이트의 어두운 화면을 씁니다
+    '  <meta name="color-scheme" content="light dark">',
     `  <title>${TITLE}</title>`,
     // 로그인한 사람만 보는 사이트: 검색에 안 나오게, 메신저 미리보기에는 내용 없이 이름만
     '  <meta name="robots" content="noindex, nofollow">',
@@ -43,7 +45,8 @@ let html = read('Index.html')
     '  <meta name="mobile-web-app-capable" content="yes">',
     '  <meta name="apple-mobile-web-app-capable" content="yes">',
     `  <meta name="apple-mobile-web-app-title" content="${TITLE}">`,
-    '  <link rel="manifest" href="manifest.webmanifest">',
+    // GitHub판은 서버가 꾸미기의 사이트 이름·로고로 만든 앱 정보 파일(app.webmanifest)을 씁니다
+    `  <link rel="manifest" href="${CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest'}">`,
     '  <link rel="icon" href="icons/icon-192.png" data-default-href="icons/icon-192.png">',
     '  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" data-default-href="icons/apple-touch-icon.png">',
   ].join('\n'));
@@ -55,7 +58,7 @@ if (CF_MODE) {
   if (!html.includes('plugins.js?v=') || !html.includes('plugins.css?v=')) throw new Error('index.html에 플러그인 묶음 자리를 넣지 못했습니다');
 }
 if (/<\?/.test(html)) throw new Error('Apps Script 템플릿 표시가 남았습니다');
-for (const must of ['style.css?v=', 'config.js?v=', 'app.js?v=', 'manifest.webmanifest']) {
+for (const must of ['style.css?v=', 'config.js?v=', 'app.js?v=', CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest']) {
   if (!html.includes(must)) throw new Error('index.html에 ' + must + ' 가 없습니다');
 }
 
@@ -100,7 +103,7 @@ const manifest = {
 
 const sw = `// 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
 const CACHE = 'rp-${version}';
-const SHELL = ['./', 'index.html', 'app.js?v=${version}', 'style.css?v=${version}', 'config.js?v=${version}', 'manifest.webmanifest', 'icons/icon-192.png'];
+const SHELL = ['./', 'index.html', 'app.js?v=${version}', 'style.css?v=${version}', 'config.js?v=${version}', '${CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest'}', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
@@ -124,27 +127,49 @@ self.addEventListener('fetch', e => {
     .then(hit => hit || Response.error())));
 });
 
+// 알림 아이콘: 꾸미기에 로고를 넣었으면 그 로고(화면이 열릴 때 적어 둠), 아니면 기본 아이콘
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || '새 알림', {
+  e.waitUntil(getMeta('brand').then(b => self.registration.showNotification(d.title || '새 알림', {
     body: d.body || '', tag: d.tag || 'rp', renotify: true,
-    icon: 'icons/icon-192.png', badge: 'icons/badge-72.png', data: { hash: d.hash || '' },
+    icon: (b && typeof b.logo === 'string' && b.logo.indexOf('https://') === 0 && b.logo) || 'icons/icon-192.png', badge: 'icons/badge-72.png', data: { hash: d.hash || '' },
+  })));
+});
+// 서비스 워커가 쉬었다 깨어나도 남도록 작은 기록은 저장소에 둡니다(이름이 rp-로 시작하지 않아 새 판에서도 남음)
+const META = 'lychee-meta';
+const getMeta = k => caches.open(META).then(c => c.match(k)).then(r => (r ? r.json() : null)).catch(() => null);
+const putMeta = (k, v) => caches.open(META).then(c => c.put(k, new Response(JSON.stringify(v)))).catch(() => {});
+// 설치한 앱(홈 화면 앱)으로 연 창이 알려 오면 그 창을 기억합니다. 한 번이라도 알려 왔으면 '이 기기에 앱이 있음'
+self.addEventListener('message', e => {
+  const d = e.data || {};
+  if (d.type !== 'standalone' || !e.source) return;
+  const id = e.source.id;
+  e.waitUntil(getMeta('apps').then(a => {
+    const ids = ((a && a.ids) || []).filter(x => x !== id);
+    ids.push(id);
+    return putMeta('apps', { ids: ids.slice(-20) });
   }));
 });
-// 알림을 누르면: 열려 있는 창이 있으면 그 창에서 그 글로, 없으면 새로 엽니다
+// 알림을 누르면
+// 1) 열려 있는 앱 창이 있으면 그 창에서 그 글로
+// 2) 이 기기에 앱이 있으면 새로 열기: 안드로이드 크롬은 앱 범위 안의 주소를 설치한 앱으로 엽니다
+//    (열려 있는 크롬 탭을 앞으로 가져오면 브라우저로 열려 버려서 탭은 건너뜀)
+// 3) 앱이 없으면 열려 있는 브라우저 창, 그것도 없으면 새 창
+// 아이폰 홈 화면 앱은 새로 열 때 첫 화면으로만 열리는 일이 있어(WebKit 버그) 열 글을 잠깐 적어 두고, 화면이 시작할 때 이어서 엽니다
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   const hash = (e.notification.data && e.notification.data.hash) || '';
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    for (const c of list) {
-      if (c.url.indexOf(self.registration.scope) === 0 && 'focus' in c) {
-        c.postMessage({ type: 'open', hash });
-        return c.focus();
-      }
-    }
-    return self.clients.openWindow(new URL(hash || '', self.registration.scope).href);
-  }));
+  const scope = self.registration.scope;
+  e.waitUntil((async () => {
+    await putMeta('pending', { hash, at: Date.now() });
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const mine = list.filter(c => c.url.indexOf(scope) === 0 && 'focus' in c);
+    const ids = ((await getMeta('apps')) || {}).ids || [];
+    const target = mine.find(c => ids.indexOf(c.id) >= 0) || (ids.length ? null : mine[0]);
+    if (target) { target.postMessage({ type: 'open', hash }); return target.focus(); }
+    return self.clients.openWindow(new URL(hash || '', scope).href);
+  })());
 });
 `;
 
@@ -201,6 +226,8 @@ fs.writeFileSync(path.join(OUT, 'index.html'), html);
 fs.writeFileSync(path.join(OUT, 'style.css'), css);
 fs.writeFileSync(path.join(OUT, 'app.js'), CF_MODE ? js.replace("title: '리치 lite'", "title: '리치'") : js);
 fs.writeFileSync(path.join(OUT, 'config.js'), CF_MODE ? configCf : config);
+// 템플릿 문자열 안의 역슬래시가 빠져 문법이 깨지는 일이 있어 올리기 전에 읽어 봅니다(실행하지 않고 문법만)
+try { new Function(sw); } catch (e) { throw new Error('sw.js 문법 오류: ' + e.message); }
 fs.writeFileSync(path.join(OUT, 'sw.js'), sw);
 if (CF_MODE) {
   // 빈 묶음(코드 플러그인이 없을 때). 배포할 때 tools/build-plugins.mjs가 다시 씁니다

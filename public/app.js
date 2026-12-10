@@ -302,7 +302,7 @@ function handleErr(e, quiet) {
   if (!quiet) toast(errMsg(e));
 }
 function emptyHTML(title, sub) {
-  return `<div class="empty"><svg aria-hidden="true"><use href="#mark"/></svg><p>${esc(title)}</p>${sub ? `<p class="end">${esc(sub)}</p>` : ''}</div>`;
+  return `<div class="empty">${logoSlot('empty')}<p>${esc(title)}</p>${sub ? `<p class="end">${esc(sub)}</p>` : ''}</div>`;
 }
 function submitForm(form) {
   if (form.requestSubmit) form.requestSubmit();
@@ -4330,15 +4330,37 @@ function applyTheme(t) {
   const brand = $('.brand');
   if (brand) brand.classList.toggle('no-title', t.showTitle === false && !!t.logoUrl);
   const logo = t.logoUrl && SAFE_URL.test(t.logoUrl) ? t.logoUrl : '';
+  S.brand = { logo, title };
   $$('.logo-slot').forEach(slot => {
     const want = logo ? 'img:' + logo : 'mark';
     if (slot.dataset.cur === want) return;
     slot.dataset.cur = want;
-    const auth = slot.dataset.logo === 'auth';
-    slot.innerHTML = logo
-      ? `<img class="logo-img${auth ? ' auth-mark' : ''}" src="${esc(logo)}" alt="${esc(title)}" referrerpolicy="no-referrer">`
-      : `<svg${auth ? ' class="auth-mark"' : ''} aria-hidden="true"><use href="#mark"/></svg>`;
+    slot.innerHTML = logoInner(slot.dataset.logo, logo, title);
   });
+  if (t === S.theme) rememberBrand(logo, title);
+}
+
+// ───────────── 로고: 기본 리치 그림이 보이는 곳마다 꾸미기의 로고로 ─────────────
+// 로그인 화면·왼쪽 메뉴·공개 글 화면·시작 화면·빈 화면·멤버 목록(.logo-slot), 브라우저 탭 아이콘, 앱 알림 아이콘
+function logoInner(kind, logo, title) {
+  const auth = kind === 'auth';
+  // 빈 화면·멤버 목록은 옆에 글이 있어서 그림 설명을 비움
+  const alt = kind === 'empty' || kind === 'pp' ? '' : title;
+  return logo
+    ? `<img class="logo-img${auth ? ' auth-mark' : ''}" src="${esc(logo)}" alt="${esc(alt)}" referrerpolicy="no-referrer">`
+    : `<svg${auth ? ' class="auth-mark"' : ''} aria-hidden="true"><use href="#mark"/></svg>`;
+}
+function logoSlot(kind) {
+  const b = S.brand || { logo: '', title: CFG.title };
+  return `<span class="logo-slot" data-logo="${kind}" data-cur="${b.logo ? 'img:' + esc(b.logo) : 'mark'}">${logoInner(kind, b.logo, b.title)}</span>`;
+}
+/** 앱 알림 아이콘에 쓰도록 서비스 워커 저장소에 로고를 적어 둡니다(바뀌었을 때만) */
+function rememberBrand(logo, title) {
+  if (!STATIC || !('caches' in window)) return;
+  const key = logo + '\n' + title;
+  if (S.brandSaved === key) return;
+  S.brandSaved = key;
+  caches.open('lychee-meta').then(c => c.put('brand', new Response(JSON.stringify({ logo, title })))).catch(() => {});
 }
 
 /** 상대가 바꾼 꾸미기가 폴링으로 들어왔을 때 */
@@ -5351,7 +5373,7 @@ function renderPresence() {
   const top = $('#top-presence');
   if (!S.me) { side.innerHTML = ''; top.innerHTML = ''; return; }
   const list = others();
-  side.innerHTML = `<div class="pp-mark"><svg aria-hidden="true"><use href="#mark"/></svg>${list.length ? '멤버 목록' : '아직 혼자입니다'}</div>` +
+  side.innerHTML = `<div class="pp-mark">${logoSlot('pp')}${list.length ? '멤버 목록' : '아직 혼자입니다'}</div>` +
     list.map(u => `<button type="button" class="pp" data-act="profile" data-uid="${u.id}">
         <span class="av-wrap">${avatar(u, 'sm')}</span>
         <span><span class="pp-name">${esc(u.displayName)}</span><br><span class="pp-status">@${esc(u.handle)}</span></span></button>`).join('') +

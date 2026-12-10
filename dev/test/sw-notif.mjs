@@ -11,7 +11,7 @@ const check = (name, cond, extra) => { results.push(!!cond); console.log((cond ?
 function load(windows) {
   const store = new Map();
   const handlers = {};
-  const log = { focused: [], opened: [], messages: [] };
+  const log = { focused: [], opened: [], messages: [], shown: [] };
   const cache = {
     match: async k => (store.has(k) ? new Response(store.get(k)) : undefined),
     put: async (k, r) => { store.set(k, await r.text()); },
@@ -26,7 +26,7 @@ function load(windows) {
   const list = windows.map(w => win(w.id, w.url));
   const self = {
     location: new URL(SCOPE + 'sw.js'),
-    registration: { scope: SCOPE, showNotification: async () => {} },
+    registration: { scope: SCOPE, showNotification: async (title, opt) => { log.shown.push({ title, opt }); } },
     clients: {
       matchAll: async () => list,
       openWindow: async u => { log.opened.push(u); return null; },
@@ -47,6 +47,7 @@ function load(windows) {
     log, store, list,
     standalone: id => fire('message', { data: { type: 'standalone' }, source: { id } }),
     click: hash => fire('notificationclick', { notification: { close() {}, data: { hash } } }),
+    push: d => fire('push', { data: { json: () => d, text: () => JSON.stringify(d) } }),
   };
 }
 
@@ -106,6 +107,19 @@ function load(windows) {
   const t = load([]);
   await t.click('#/');
   check('다른 메시지는 앱 창으로 기억하지 않음', !t.store.has('apps'));
+}
+
+// 9) 앱 알림 아이콘: 로고를 적어 뒀으면 로고, 아니면 기본 아이콘
+{
+  const t = load([]);
+  await t.push({ title: '새 글', body: '', hash: '#/post/1' });
+  check('로고가 없으면 기본 아이콘', t.log.shown[0] && t.log.shown[0].opt.icon === 'icons/icon-192.png', t.log.shown);
+  t.store.set('brand', JSON.stringify({ logo: 'https://logo.test/a.png', title: '성문' }));
+  await t.push({ title: '새 글', body: '', hash: '#/post/2' });
+  check('로고가 있으면 알림 아이콘이 로고', t.log.shown[1].opt.icon === 'https://logo.test/a.png' && t.log.shown[1].opt.badge === 'icons/badge-72.png', t.log.shown[1]);
+  t.store.set('brand', JSON.stringify({ logo: 'javascript:alert(1)', title: '' }));
+  await t.push({ title: '새 글', body: '' });
+  check('https 주소가 아니면 기본 아이콘', t.log.shown[2].opt.icon === 'icons/icon-192.png', t.log.shown[2]);
 }
 
 const ok = results.filter(Boolean).length;

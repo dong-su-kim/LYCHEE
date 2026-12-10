@@ -10,6 +10,7 @@ import { ensureSchema, isMissingTable } from './schema.js';
 import * as accounts from './accounts.js';
 import * as posts from './posts.js';
 import { apiSaveTheme } from './theme.js';
+import { appManifest } from './brand.js';
 import * as aus from './aus.js';
 import * as notify from './notify.js';
 import * as jobs from './jobs.js';
@@ -149,6 +150,8 @@ export default {
     if (url.pathname === '/media/upload' && req.method === 'POST') return mediaUpload(req, env, ctx, cors);
     if (url.pathname === '/media/proxy' && req.method === 'POST') return mediaProxy(req, env, ctx, cors);
     if (url.pathname.startsWith('/media/m/') && (req.method === 'GET' || req.method === 'HEAD')) return mediaGet(req, env, url.pathname.slice('/media/'.length));
+    // 설치한 앱의 이름·아이콘(꾸미기의 사이트 이름·로고)
+    if (url.pathname === '/app.webmanifest' && (req.method === 'GET' || req.method === 'HEAD')) return appManifest(env, ctx);
     if (url.pathname === '/' && req.method === 'GET') return new Response('리치(lychee) 서버가 동작 중입니다.', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     return new Response('not found', { status: 404 });
   },

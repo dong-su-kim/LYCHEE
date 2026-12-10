@@ -1,6 +1,6 @@
 // 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
-const CACHE = 'rp-a854c712d3';
-const SHELL = ['./', 'index.html', 'app.js?v=a854c712d3', 'style.css?v=a854c712d3', 'config.js?v=a854c712d3', 'manifest.webmanifest', 'icons/icon-192.png'];
+const CACHE = 'rp-49150a613a';
+const SHELL = ['./', 'index.html', 'app.js?v=49150a613a', 'style.css?v=49150a613a', 'config.js?v=49150a613a', 'app.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
@@ -24,13 +24,14 @@ self.addEventListener('fetch', e => {
     .then(hit => hit || Response.error())));
 });
 
+// 알림 아이콘: 꾸미기에 로고를 넣었으면 그 로고(화면이 열릴 때 적어 둠), 아니면 기본 아이콘
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || '새 알림', {
+  e.waitUntil(getMeta('brand').then(b => self.registration.showNotification(d.title || '새 알림', {
     body: d.body || '', tag: d.tag || 'rp', renotify: true,
-    icon: 'icons/icon-192.png', badge: 'icons/badge-72.png', data: { hash: d.hash || '' },
-  }));
+    icon: (b && typeof b.logo === 'string' && b.logo.indexOf('https://') === 0 && b.logo) || 'icons/icon-192.png', badge: 'icons/badge-72.png', data: { hash: d.hash || '' },
+  })));
 });
 // 서비스 워커가 쉬었다 깨어나도 남도록 작은 기록은 저장소에 둡니다(이름이 rp-로 시작하지 않아 새 판에서도 남음)
 const META = 'lychee-meta';

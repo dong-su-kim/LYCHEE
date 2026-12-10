@@ -1,0 +1,13 @@
+{
+  "lychee": 1,
+  "id": "char-profile",
+  "name": "간단 프로필",
+  "version": "1.0.0",
+  "author": "리치",
+  "description": "구분마다 사람마다 이미지·소개 글·항목/내용 표로 된 프로필을 둡니다(프로필 화면의 '소개' 탭). NPC 같은 별도 페이지도 추가할 수 있습니다.",
+  "kind": "code",
+  "server": "server.js",
+  "client": "client.js",
+  "style": "style.css",
+  "permissions": []
+}

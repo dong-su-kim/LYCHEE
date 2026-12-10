@@ -385,7 +385,7 @@ export async function pluginFileGet(req, env, id, name) {
   let full;
   try { full = fileKey(id, decodeURIComponent(name)); } catch (e) { return nf(); }
   const rows = await all(env, "SELECT k, v FROM meta WHERE k IN (?, 'plugins_off')", full);
-  if (offFromRows(rows).has(id)) return nf();
+  if (!codeLive(p, offFromRows(rows))) return nf(); // 꺼졌거나, 함께 필요한 플러그인이 꺼짐
   const r = rows.find(x => x.k === full);
   if (!r) return nf();
   const i = String(r.v).indexOf(';');
@@ -579,6 +579,19 @@ function cleanPreview(o) {
     out.image = { url: u, width: dim(im.width), height: dim(im.height), alt: s(im.alt, 200) };
   }
   return out.title || out.description || out.image ? out : null;
+}
+
+/** 하루 한 번(예약 작업): 켜진 코드 플러그인의 daily(ctx). 로그인한 사람 없이 돕니다(ctx.me = null). 정리 작업용 */
+export async function pluginsDaily(env) {
+  const hooks = CODE_PLUGINS.filter(p => p.server && typeof p.server.daily === 'function');
+  if (!hooks.length) return;
+  const off = offFromRows(await all(env, "SELECT k, v FROM meta WHERE k = 'plugins_off'"));
+  const users = (await all(env, 'SELECT id FROM users')).map(u => ({ id: Number(u.id), handle: '' }));
+  const c = { env, me: null, users, req: null, extra: [], changed() { /* 예약 작업에서는 실시간 알림 없음 */ } };
+  for (const p of hooks) {
+    if (!codeLive(p, off)) continue;
+    try { await p.server.daily(pluginCtx(c, p.manifest.id)); } catch (e) { console.error('플러그인 daily 오류', p.manifest.id, e && e.stack ? e.stack : e); }
+  }
 }
 
 /** 화면의 플러그인 코드가 부르는 서버 함수: api.<fn>(ctx, ...args). 로그인한 사람만 */

@@ -39,6 +39,7 @@ const IDS = ['dday', 'timeline', 'char-profile'];
   check('디데이: 없는 날짜 거절', /날짜/.test(await pfail(tA, 'dday', 'save', 0, { title: 'x', date: '2027-02-29' })));
   check('디데이: 이름 필수', /이름/.test(await pfail(tA, 'dday', 'save', 0, { title: ' ', date: '2026-01-01' })));
   check('디데이: 배경 주소는 https만', /https/.test(await pfail(tA, 'dday', 'save', 0, { title: 'x', date: '2026-01-01', style: { image: "javascript:alert(1)" } })));
+  check('디데이: 배경 주소에 CSS를 깨는 글자(역슬래시·따옴표·괄호) 거절', /https/.test(await pfail(tA, 'dday', 'save', 0, { title: 'x', date: '2026-01-01', style: { image: 'https://x.example/a\\27);b.png' } })) && /https/.test(await pfail(tA, 'dday', 'save', 0, { title: 'x', date: '2026-01-01', style: { image: "https://x.example/a').png" } })));
   const d1 = await pcall(tA, 'dday', 'save', AU, { title: '처음 만난 날', date: '2026-03-14', fromOne: true, style: { bg: 'red;x', ink: '#FFFFFF', dim: 999 } });
   check('디데이: 틀린 색은 기본값, 어둡게는 80까지', d1.style.bg === '#f2e9e4' && d1.style.ink === '#ffffff' && d1.style.dim === 80 && d1.fromOne === true, d1);
   check('디데이: 구분마다 따로', (await pcall(tB, 'dday', 'list', AU)).items.length === 1 && (await pcall(tB, 'dday', 'list', 0)).items.length === 0);

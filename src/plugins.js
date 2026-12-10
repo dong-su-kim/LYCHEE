@@ -9,6 +9,7 @@ import { auth } from './accounts.js';
 import { enc, dec } from './crypto.js';
 import { randInt } from './bot.js';
 import { rowToPost } from './posts.js';
+import { liveAus, publicAu } from './aus.js';
 import { CODE_PLUGINS } from './plugins.gen.js';
 
 export const PLUGIN_FORMAT = 1;
@@ -373,6 +374,28 @@ export function pluginCtx(c, id) {
         }
       }
       return { ok: res.ok, status: res.status, url: res.url || url, type: res.headers.get('content-type') || '', text };
+    },
+    /** 이 사이트의 멤버인지 */
+    isMember(uid) { return (c.users || []).some(u => Number(u.id) === Number(uid)); },
+    /** 구분 목록 [{ id, name }](지운 구분 빼고). 구분 0(기본 구분)은 목록에 없지만 언제나 쓸 수 있음 */
+    async aus() {
+      const rows = await liveAus(env);
+      return Promise.all(rows.map(async a => ({ id: a.id, name: (await publicAu(env, a)).name })));
+    },
+    /** 있는 구분인지(0 = 기본 구분은 언제나 있음) */
+    async auOk(au) {
+      au = Number(au);
+      if (!Number.isInteger(au) || au < 0) return false;
+      if (au === 0) return true;
+      return !!(await first(env, 'SELECT id FROM aus WHERE id = ? AND deleted = 0', au));
+    },
+    /** 이 플러그인 자료가 바뀌었음을 두 사람 화면에 알립니다(그 플러그인 화면을 보고 있으면 다시 그림) */
+    async touch() {
+      const res = await batch(env, [
+        q(env, "INSERT INTO counters (k, n) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1", 'pl:' + id),
+        q(env, BUMP_REV),
+      ]);
+      c.changed(Number(res[1][0].n));
     },
     /** 글 하나 읽기(지운 글은 내용 없이) */
     async post(postId) { const r = await first(env, 'SELECT * FROM posts WHERE id = ?', Number(postId) || 0); return r ? rowToPost(env, r) : null; },

@@ -955,6 +955,11 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
 }
 .pl-tool:hover { color: var(--ink); }
 
+/* 코드 플러그인이 더한 화면·탭·메뉴 */
+.rail-plugins { display: contents; }
+.pl-page, .pl-tab { min-width: 0; }
+.pl-tab { padding: 16px 20px 24px; }
+
 /* 아이폰·아이패드(사파리 계열): 글자가 16px보다 작은 입력칸을 누르면 화면이 확대되고 돌아오지 않아서 입력칸만 16px 이상으로.
    두 손가락으로 확대하는 것은 그대로 됩니다. -webkit-touch-callout은 iOS·iPadOS에서만 지원 */
 @supports (-webkit-touch-callout: none) {

@@ -1,0 +1,38 @@
+/* 간단 프로필 플러그인 */
+.cp-page { padding: 16px 20px 32px; }
+.cp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 8px; }
+.cp-au { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 0.9333rem; white-space: nowrap; }
+.cp-au select { height: 34px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); }
+.cp-sec { margin: 22px 0 10px; font-size: 1rem; }
+.cp-note { margin: 0 0 12px; }
+
+.cp-card { display: grid; gap: 16px; }
+.cp-card.has-img { grid-template-columns: minmax(0, 240px) minmax(0, 1fr); align-items: start; }
+.cp-img { width: 100%; border-radius: 12px; display: block; object-fit: cover; background: var(--sunk); }
+.cp-body { min-width: 0; display: grid; gap: 12px; align-content: start; }
+.cp-title { margin: 0; font-family: var(--font-display); font-size: 1.3rem; overflow-wrap: anywhere; }
+.cp-au-tag { margin: -8px 0 0; color: var(--muted); font-size: 0.8667rem; }
+.cp-text { font: var(--body-size)/var(--body-line) var(--font-body); letter-spacing: var(--body-track); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.cp-table { width: 100%; border-collapse: collapse; font-size: 0.9333rem; }
+.cp-table th, .cp-table td { padding: 8px 10px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.cp-table th { width: 32%; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.cp-actions { margin-top: 14px; }
+
+.cp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.cp-tile { display: grid; gap: 4px; justify-items: center; text-align: center; padding: 12px 10px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); min-width: 0; }
+.cp-tile:hover { border-color: var(--accent); }
+.cp-tile img { width: 88px; height: 88px; border-radius: 12px; object-fit: cover; }
+.cp-tile-av { display: grid; place-items: center; width: 88px; height: 88px; }
+.cp-initial { border-radius: 12px; background: var(--sunk); font-family: var(--font-display); font-size: 2rem; font-weight: 700; color: var(--muted); }
+.cp-tile b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-tile small { max-width: 100%; color: var(--muted); font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.cp-rows { display: grid; gap: 6px; margin-bottom: 8px; }
+.cp-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 6px; align-items: center; }
+
+@media (max-width: 720px) {
+  .cp-page { padding: 12px 14px 28px; }
+  .cp-card.has-img { grid-template-columns: 1fr; }
+  .cp-img { max-width: 320px; }
+  .cp-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+}

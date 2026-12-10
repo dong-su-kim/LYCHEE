@@ -1333,6 +1333,8 @@ const VIEWS = {
   siteadmin: { title: () => '사이트 관리', nav: 'siteadmin', render: renderSiteAdmin },
   aus: { title: () => '구분', nav: 'aus', render: renderAus },
   plugins: { title: () => '플러그인', nav: 'more', render: renderPlugins },
+  // 코드 플러그인이 더한 화면(#/x/<플러그인>/<화면>/<구분>/<번호>)
+  plugin: { title: p => pluginPageTitle(p), nav: p => 'x:' + p.pl + ':' + (((pluginPage(p) || {}).pg || {}).nav || p.page), render: renderPluginPage },
 };
 const viewKey = v => v.name + ':' + JSON.stringify(v.params || {});
 
@@ -1370,7 +1372,7 @@ function go(name, params, opts) {
   const navKey = typeof v.nav === 'function' ? v.nav(params) : v.nav;
   $$('[data-nav]').forEach(b => {
     const k = b.dataset.nav;
-    const on = k === navKey || (k === 'more' && ['backup', 'settings', 'archive', 'theme', 'siteadmin', 'aus', 'bookmarks'].indexOf(navKey) >= 0);
+    const on = k === navKey || (k === 'more' && (['backup', 'settings', 'archive', 'theme', 'siteadmin', 'aus', 'bookmarks'].indexOf(navKey) >= 0 || String(navKey).indexOf('x:') === 0));
     if (b.classList.contains('nav')) { if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
   });
   const el = $('#view');
@@ -1392,9 +1394,12 @@ function routeHash(name, params) {
   if (name === 'profile') return '#/user/' + params.uid;
   if (name === 'home' || (name === 'settings' && params.onboarding)) return '#/';
   if (name === 'settings' && params.section) return '#/settings/' + params.section;
+  if (name === 'plugin') return '#/x/' + params.pl + '/' + params.page + (params.au != null ? '/' + params.au : (params.id ? '/0' : '')) + (params.id ? '/' + params.id : '');
   return '#/' + name;
 }
 function parseHash(h) {
+  const x = String(h || '').match(/^#\/x\/([a-z0-9][a-z0-9-]{1,38}[a-z0-9])\/([a-z0-9][a-z0-9-]{0,29})(?:\/(\d{1,9}))?(?:\/([A-Za-z0-9_-]{1,40}))?\/?$/);
+  if (x) { const prm = { pl: x[1], page: x[2] }; if (x[3] != null) prm.au = +x[3]; if (x[4]) prm.id = x[4]; return ['plugin', prm]; }
   const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|siteadmin|more|aus|plugins)(?:\/(\d+|[a-z]+))?\/?$/);
   if (!m) return null;
   if (m[1] === 'post') return m[2] ? ['thread', { id: +m[2] }] : null;
@@ -1414,8 +1419,15 @@ function openHash(h, opts) {
   go(r[0], r[1], opts);
   return true;
 }
-function navTo(key) {
+function navTo(key, au) {
   if (!S.me) return;
+  // 플러그인 화면(x:<플러그인>:<화면>). 구분 칸의 단추로 열면 뒤로 가기가 구분 화면으로
+  if (String(key).indexOf('x:') === 0) {
+    const [, pl, page] = String(key).split(':');
+    const prm = { pl, page };
+    if (au != null && au !== '') prm.au = Number(au) || 0;
+    return go('plugin', prm, { root: au == null || au === '' });
+  }
   if (key === 'profile') return go('profile', { uid: S.me.id }, { root: true });
   if (S.view && S.view.name === key && !S.stack.length) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   go(key, {}, { root: true });
@@ -1873,7 +1885,7 @@ function profTabs() {
     { id: '', label: '글', empty: '아직 작성한 글이 없습니다.' },
     CF ? { id: 'media', label: '이미지', empty: '이미지를 첨부한 글이 없습니다.' } : null,
     { id: 'links', label: '링크', empty: '링크가 있는 글이 없습니다.' },
-  ].filter(Boolean);
+  ].filter(Boolean).concat(pluginProfTabs());
 }
 function profTab(id) { return profTabs().find(t => t.id === (id || '')) || profTabs()[0]; }
 function profMatch(p, tab) {
@@ -1914,6 +1926,11 @@ function renderProfile(el, params) {
     <div class="feed" id="plist"><div class="loading">불러오는 중…</div></div>
     <div class="feed-more" id="pmore"></div>`;
   const myView = S.view;
+  if (tab.plugin) { // 플러그인이 더한 탭: 글 목록 대신 플러그인이 그림
+    S.prof = { uid: u.id, au, tab: tab.id, ids: [], hasMore: false, cursor: 0, loaded: false, plugin: true };
+    renderPluginProfTab();
+    return;
+  }
   S.prof = { uid: u.id, au, tab: tab.id, ids: [], hasMore: false, cursor: 0, loaded: false };
   const prov = cachedIds(p => p.userId === u.id && p.id < ARCH_BASE() && (au == null || (p.au || 0) === au) && profMatch(p, tab.id));
   if (prov.length) { S.prof.ids = prov; renderProfList(); listLoading('#plist', true); }
@@ -2323,7 +2340,169 @@ function pluginApi(id) {
     },
     toast: msg => toast(String(msg)),
     confirm: (msg, ok) => confirmBox(String(msg), ok || '확인'),
+    // ── 화면·구분·멤버 ──
+    /** 구분 목록 [{ id, name, chat }]. 구분 번호 0은 '기본 구분'(구분을 고르지 않은 글) */
+    aus: () => auList().map(a => ({ id: a.id, name: a.name, chat: !!a.chat })),
+    auName: au => (Number(au) ? auName(Number(au)) : '기본 구분'),
+    /** 사이트 멤버 [{ id, handle, displayName, avatarUrl, color }](봇 빼고) */
+    members: () => Array.from(S.users.values()).filter(u => u.id > 0).map(u => ({ id: u.id, handle: u.handle, displayName: u.displayName, avatarUrl: u.avatarUrl || '', color: u.color })),
+    /** 그 구분에서의 모습(구분 프로필이 없으면 기본 프로필) */
+    persona: (uid, au) => { const p = persona(Number(uid), Number(au) || 0); return { id: p.id, handle: p.handle, displayName: p.displayName, avatarUrl: p.avatarUrl || '', color: p.color }; },
+    avatarHTML: (uid, au, size) => avatar(persona(Number(uid), Number(au) || 0), ['xs', 'sm', 'lg'].indexOf(size) >= 0 ? size : 'sm'),
+    /** 이 플러그인의 화면으로 이동. params: { au, id }, opts: { replace: true }(뒤로 가기 기록을 남기지 않고 바꿈) */
+    go: (page, params, opts) => {
+      const prm = { pl: id, page: String(page) };
+      if (params && params.au != null) prm.au = Number(params.au) || 0;
+      if (params && params.id) prm.id = String(params.id);
+      go('plugin', prm, opts && opts.replace ? { replace: true } : {});
+    },
+    back: () => back(),
+    /** 멤버 프로필 열기. tab을 주면 이 플러그인의 그 프로필 탭으로 */
+    openProfile: (uid, au, tab) => {
+      const prm = { uid: Number(uid) };
+      if (au != null) prm.au = Number(au) || 0;
+      if (tab) prm.tab = 'x:' + id + ':' + String(tab);
+      go('profile', prm);
+    },
+    setTitle: t => { if (S.view && S.view.name === 'plugin' && S.view.params.pl === id) $('#view-title').textContent = String(t || ''); },
+    /** 창 열기: html은 창 안 내용(api.modalHead(제목)로 머리를 붙일 수 있음). onOpen(상자)에서 이벤트를 연결 */
+    openModal: (html, onOpen, onClose) => openModal(`<div class="pl-modal" data-plugin-page="${esc(id)}">${html}</div>`, card => { if (onOpen) onOpen($('.pl-modal', card)); }, onClose),
+    closeModal: () => closeModal(),
+    modalHead: t => modalHead(String(t || '')),
+    emptyHTML: (t, sub) => emptyHTML(t, sub),
+    errMsg: e => errMsg(e),
+    // ── 이미지·파일 ──
+    /** 이미지 파일을 올리고 https 주소를 돌려줍니다(구글 도우미). opt: { max: 긴 변 픽셀, kind: 'avatar'|'header'|'background' } */
+    uploadImage: async (file, opt) => {
+      opt = opt || {};
+      const kind = ['avatar', 'header', 'background'].indexOf(opt.kind) >= 0 ? opt.kind : 'background';
+      return call('apiUploadImage', S.token, await readImage(file, Math.min(Math.max(Number(opt.max) || 1600, 64), 2400)), kind);
+    },
+    /** 그림판(canvas)에 그릴 수 있게 이미지를 불러옵니다. 못 불러오면 null(다른 사이트가 막은 이미지 등) */
+    loadImage: url => pluginLoadImage(url),
+    /** 파일로 내려받기: data는 글자 또는 Blob */
+    download: (name, data, mime) => {
+      if (data instanceof Blob) downloadBlob(safeName(String(name || 'file')), data);
+      else download(safeName(String(name || 'file.txt')), String(data == null ? '' : data), mime || 'text/plain');
+    },
+    /** 이 기기에만 두는 값(보기 방식 같은 것) */
+    local: {
+      get: k => { try { return JSON.parse(store.get('rp.pl.' + id + '.' + k)); } catch (e) { return null; } },
+      set: (k, v) => store.set('rp.pl.' + id + '.' + k, JSON.stringify(v)),
+    },
   };
+}
+// ── 플러그인 화면·메뉴·구분 단추·프로필 탭 ──
+const PLUG_ICONS = { calendar: 'i-calendar', timeline: 'i-timeline', card: 'i-idcard', puzzle: 'i-puzzle', globe: 'i-globe', books: 'i-books', bookmark: 'i-bookmark' };
+function pluginPage(p) {
+  const pl = p && livePlugins().find(x => x.id === p.pl);
+  const pages = pl && pl.hooks.pages;
+  const pg = pages && Object.prototype.hasOwnProperty.call(pages, p.page) ? pages[p.page] : null;
+  return pg && typeof pg.render === 'function' ? { pl, pg } : null;
+}
+function pluginPageParams(p) { return { au: p.au != null ? Number(p.au) : null, id: p.id || '' }; }
+function pluginPageTitle(p) {
+  const f = pluginPage(p);
+  if (!f) return '플러그인';
+  try { return String((typeof f.pg.title === 'function' ? f.pg.title(pluginPageParams(p)) : f.pg.title) || '플러그인').slice(0, 30); } catch (e) { return '플러그인'; }
+}
+function pluginFail(box, id, e) {
+  // 다른 기기에서 막 끈 플러그인: 오류가 아니라 안내만
+  if (/플러그인은 꺼져 있습니다|설치되지 않은 플러그인/.test(errMsg(e))) {
+    if (box) box.innerHTML = emptyHTML('이 플러그인 화면을 열 수 없습니다.', errMsg(e));
+    return;
+  }
+  console.error('플러그인 화면 오류: ' + id, e);
+  if (box) box.innerHTML = emptyHTML('플러그인 화면을 표시하지 못했습니다.', errMsg(e));
+}
+function runPluginRender(box, id, fn, arg) {
+  try {
+    const r = fn(box, arg);
+    if (r && typeof r.then === 'function') return r.catch(e => { if (isAuthErr(e)) return expired(); pluginFail(box, id, e); });
+  } catch (e) { pluginFail(box, id, e); }
+  return Promise.resolve();
+}
+function renderPluginPage(el, params) {
+  const f = pluginPage(params);
+  if (!f) {
+    el.innerHTML = `<div class="page">${emptyHTML('이 플러그인 화면을 열 수 없습니다.', '플러그인이 꺼져 있거나 삭제되었습니다. [더보기] > [플러그인]에서 확인하세요.')}</div>`;
+    return;
+  }
+  el.innerHTML = `<div class="pl-page" data-plugin-page="${esc(params.pl)}"></div>`;
+  runPluginRender(el.firstChild, params.pl, f.pg.render, pluginPageParams(params));
+}
+function pluginMenus() {
+  return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.menu) ? pl.hooks.menu : [])
+    .filter(m => m && m.label && pluginPage({ pl: pl.id, page: String(m.page) }))
+    .map(m => ({ pl: pl.id, page: String(m.page), label: String(m.label).slice(0, 12), icon: PLUG_ICONS[m.icon] || 'i-puzzle' })));
+}
+function pluginAuLinks() {
+  return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.auLinks) ? pl.hooks.auLinks : [])
+    .filter(l => l && l.label && pluginPage({ pl: pl.id, page: String(l.page) }))
+    .map(l => ({ pl: pl.id, page: String(l.page), label: String(l.label).slice(0, 12) })));
+}
+function pluginProfTabs() {
+  return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.profileTabs) ? pl.hooks.profileTabs : [])
+    .filter(t => t && t.label && /^[a-z0-9-]{1,30}$/.test(String(t.id || '')) && typeof t.render === 'function')
+    .map(t => ({ id: 'x:' + pl.id + ':' + t.id, label: String(t.label).slice(0, 10), plugin: pl, def: t, empty: '' })));
+}
+/** 왼쪽 메뉴의 플러그인 칸 */
+function renderPluginNav() {
+  const box = $('#rail-plugins');
+  if (!box) return;
+  const html = pluginMenus().map(m => `<button class="nav" data-nav="x:${esc(m.pl)}:${esc(m.page)}"><svg><use href="#${m.icon}"/></svg><span>${esc(m.label)}</span></button>`).join('');
+  if (box.innerHTML !== html) box.innerHTML = html;
+}
+function renderPluginProfTab() {
+  const st = S.prof;
+  const box = $('#plist');
+  const t = st && profTab(st.tab);
+  if (!box || !t || !t.plugin) return;
+  box.className = 'pl-tab';
+  box.setAttribute('data-plugin-page', t.plugin.id);
+  const more = $('#pmore');
+  if (more) more.innerHTML = '';
+  runPluginRender(box, t.plugin.id, t.def.render, { uid: st.uid, au: st.au });
+}
+/** 플러그인 자료가 바뀜(상대나 내 다른 기기가 저장): 그 플러그인 화면을 보고 있으면 다시 그림 */
+function notePlugRev(map) {
+  const prev = S.plugRev;
+  S.plugRev = map || {};
+  if (!prev) return;
+  Object.keys(S.plugRev).filter(k => S.plugRev[k] !== prev[k]).forEach(pluginRemoteChange);
+}
+function pluginRemoteChange(id) {
+  if (!$('#modal').hidden) return; // 창에서 고치는 중이면 건드리지 않음(저장하면 다시 그림)
+  const v = S.view;
+  if (v && v.name === 'plugin' && v.params.pl === id) {
+    const f = pluginPage(v.params);
+    const box = $('.pl-page');
+    if (!f || !box) return;
+    const y = window.scrollY;
+    runPluginRender(box, id, f.pg.refresh || f.pg.render, pluginPageParams(v.params)).then(() => window.scrollTo(0, y));
+  } else if (v && v.name === 'profile' && S.prof && S.prof.plugin && String(S.prof.tab).indexOf('x:' + id + ':') === 0) {
+    renderPluginProfTab();
+  }
+}
+/** 그림판에 그릴 이미지: 구글 드라이브 이미지는 서버가 대신 받아 오고, 그 밖은 그 사이트가 허락할 때만 */
+async function pluginLoadImage(url) {
+  url = String(url || '');
+  if (!SAFE_URL.test(url)) return null;
+  const viaImg = src => new Promise(resolve => {
+    const img = new Image();
+    if (!/^blob:/.test(src)) img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+  if (CF && /^https:\/\/lh3\.googleusercontent\.com\/d\/[A-Za-z0-9_-]{2,200}$/.test(url)) {
+    try {
+      const r = await fetch(API_BASE + '/media/proxy', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: S.token, url }) });
+      if (r.ok) return viaImg(URL.createObjectURL(await r.blob()));
+    } catch (e) { /* 아래에서 바로 시도 */ }
+  }
+  return viaImg(url);
 }
 function initPlugins() {
   const queue = (window.__lycheeQueue || []).splice(0);
@@ -2337,6 +2516,11 @@ function setCodeState(list) {
   const off = new Set((list || []).filter(x => x && !x.on).map(x => x.id));
   const same = off.size === PLUG.off.size && [...off].every(id => PLUG.off.has(id));
   PLUG.off = off;
+  renderPluginNav();
+  // 보고 있던 플러그인 화면·탭의 플러그인이 꺼지거나 켜지면 그 화면을 다시 그림
+  if (!same && S.view && (S.view.name === 'plugin' || (S.view.name === 'profile' && S.prof && S.prof.plugin))) {
+    go(S.view.name, S.view.params, { replace: true, noHistory: true, restore: true });
+  }
   return !same && PLUG.list.length > 0;
 }
 function livePlugins() { return PLUG.list.filter(p => !PLUG.off.has(p.id)); }
@@ -2821,6 +3005,7 @@ function renderMore(el) {
   el.innerHTML = `<div class="menu-list">
     <button type="button" data-nav="bookmarks"><svg><use href="#i-bookmark"/></svg>북마크</button>
     <button type="button" data-nav="aus"><svg><use href="#i-globe"/></svg>구분</button>
+    ${pluginMenus().map(m => `<button type="button" data-nav="x:${esc(m.pl)}:${esc(m.page)}"><svg><use href="#${m.icon}"/></svg>${esc(m.label)}</button>`).join('')}
     <button type="button" data-nav="archive"><svg><use href="#i-books"/></svg>보관함</button>
     <button type="button" data-nav="backup"><svg><use href="#i-box"/></svg>백업</button>
     <button type="button" data-nav="theme"><svg><use href="#i-palette"/></svg>꾸미기</button>
@@ -2898,7 +3083,8 @@ function auCardHTML(a) {
         ${mine ? `<button type="button" class="btn" data-act="au-persona" data-au="${a.id}">${set ? '수정' : '프로필 설정'}</button>` : ''}</div>`;
     }).join('')}</div>
     <label class="check au-chat"><input type="checkbox" data-au-chat="${a.id}"${a.chat ? ' checked' : ''}><span>채팅 형식으로 보기 <small>이 구분의 타래를 메신저처럼 말풍선으로 표시합니다. 두 사람 모두에게 적용됩니다.</small></span></label>
-    <div class="row"><button type="button" class="link-btn" data-act="home-au-go" data-au="${a.id}">이 구분의 타임라인 보기</button></div>
+    <div class="row"><button type="button" class="link-btn" data-act="home-au-go" data-au="${a.id}">이 구분의 타임라인 보기</button>
+      ${pluginAuLinks().map(l => `<button type="button" class="link-btn" data-nav="x:${esc(l.pl)}:${esc(l.page)}" data-au="${a.id}">${esc(l.label)}</button>`).join('')}</div>
   </section>`;
 }
 
@@ -5605,6 +5791,7 @@ async function poll() {
 async function applyPoll(r) {
   S.skew = r.now - Date.now();
   receiveTheme(r.theme, r.themeV, r.myTheme);
+  if (r.plugRev) notePlugRev(r.plugRev);
   if (r.resync) { await resync(); return false; }
   let usersChanged = false;
   if (r.users) usersChanged = setUsers(r.users);
@@ -5767,6 +5954,7 @@ function loadBootstrap(r, merge) {
   S.botSig = '';
   setBot(r.bot);
   setCodeState(r.code || []);
+  S.plugRev = r.plugRev || {};
   S.media = r.media || null; // 글에 이미지 첨부(GitHub판): { max, store, pref, r2, drive }
   const hadThemes = JSON.stringify(S.plugins || []);
   S.pluginsSig = '';
@@ -5873,6 +6061,7 @@ function writeSnap() {
   const r = {
     me: S.me, users: Array.from(S.users.values()), aus: Array.from(S.aus.values()),
     cfg: (() => { const c = Object.assign({}, CFG); delete c.openPost; delete c.publicRef; return c; })(), theme: S.theme, themeV: S.themeV,
+    code: PLUG.list.map(pl => ({ id: pl.id, on: !PLUG.off.has(pl.id) })),
     rev: S.rev, lastId: S.lastId, now: now(), hasMore: S.home.hasMore || S.home.ids.length > ids.length,
     posts: ids.map(id => S.posts.get(id)).filter(Boolean),
   };
@@ -6004,7 +6193,7 @@ function bindGlobal() {
     const pact = t.closest('[data-plugin-act]');
     if (pact && pact.closest('[data-plugin]')) { runPluginAct(pact); return; }
     const nav = t.closest('[data-nav]');
-    if (nav) { closeModal(); navTo(nav.dataset.nav); return; }
+    if (nav) { closeModal(); navTo(nav.dataset.nav, nav.dataset.au); return; }
     // 설정 분류: 뒤로 가기가 분류 목록으로 오도록 쌓아서 엽니다
     const set = t.closest('[data-set]');
     if (set) {

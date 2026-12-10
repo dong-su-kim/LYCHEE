@@ -108,6 +108,19 @@ const getPage = async ref => {
   check('플러그인을 끄면 기본 미리보기(사이트 이름), 카드 파일도 닫힘', g.meta['og:title'] === '리치 공개 글' && g.meta['twitter:card'] === 'summary' && (await fetch(st1b.card)).status === 404, g.meta);
   await api('apiPluginSet', tA, 'og-preview', true);
   check('다시 켜면 카드가 다시 열림', (await fetch(st1b.card)).status === 200 && (await getPage(r1)).meta['og:image'] === st1b.card);
+  // 하루 한 번 정리: 지운 글·공개를 끈 글의 카드는 바깥에 남지 않음(화면이 지우지 못했을 때)
+  const p5 = await api('apiCreatePost', tA, '곧 지울 글', 0, 0, '');
+  await ref(p5);
+  const st5 = await pcall(tA, 'saveCard', p5.id, PNG);
+  const p6 = await api('apiCreatePost', tA, '공개를 끌 글', 0, 0, '');
+  await ref(p6);
+  const st6 = await pcall(tA, 'saveCard', p6.id, PNG);
+  await api('apiDeletePost', tA, p5.id);
+  await api('apiSetPublic', tA, p6.id, false);
+  check('정리 전: 카드 파일이 아직 열림', (await fetch(st5.card)).status === 200 && (await fetch(st6.card)).status === 200);
+  await fetch(BASE + '__scheduled?cron=23+18+*+*+*');
+  await new Promise(r => setTimeout(r, 1500));
+  check('하루 한 번 정리: 지운 글·공개를 끈 글의 카드 삭제, 공개 중인 글의 카드는 그대로', (await fetch(st5.card)).status === 404 && (await fetch(st6.card)).status === 404 && (await fetch(st1b.card)).status === 200 && (await pcall(tA, 'get', p6.id)).card === '');
   const files = execSync(`npx wrangler d1 execute DB --local --json --command "SELECT k FROM meta WHERE k LIKE 'pf:%'"`, { cwd: WORKER, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
   check('예전 카드 파일은 남지 않음', (files.match(/pf:og-preview:/g) || []).length === 1, files);
 

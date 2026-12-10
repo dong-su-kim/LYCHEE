@@ -20,7 +20,7 @@ const CONFIG = {
   PW_ITERATIONS: 600000,       // 비밀번호 해시(PBKDF2-SHA256) 반복 횟수. 로그인이 너무 느리면 낮춰도 됩니다(최소 100000 권장)
   BACKUP_FOLDER_NAME: '역극 백업',
   IMAGE_FOLDER_NAME: '역극 이미지',
-  AUTO_BACKUP_KEEP: 14,        // 자동 백업을 몇 개까지 남길지
+  AUTO_BACKUP_KEEP: 14,        // 자동 백업을 몇 개까지 남길지(넘는 것은 영구 삭제)
   MAX_AUS: 30,                 // 만들 수 있는 세계관(AU) 수
   PLUGIN_CATALOG: '',          // 플러그인 카탈로그(index.json) 주소. 비우면 설정 화면에서 넣을 수 있어요
   // Cloudflare Pages 같은 곳에 올린 사이트 주소(예: 'https://rp.example.com/').
@@ -52,7 +52,7 @@ const UI = colIndex_(COLS.Users);
 const PI = colIndex_(COLS.Posts);
 const AI = colIndex_(COLS.Archive);
 const AUI = colIndex_(COLS.Aus);
-const SCHEMA_V = '6'; // 2: 세계관(au) 칸, 3: 내용 경고(cw)·공개 링크(pub) 칸, 4: 세계관 보기 방식(view: 'chat'이면 채팅 형식), 5: 예전에 지운 글의 내용 비우기, 6: 프로필 항목(Users의 fields) 칸
+const SCHEMA_V = '7'; // 2: 세계관(au) 칸, 3: 내용 경고(cw)·공개 링크(pub) 칸, 4: 세계관 보기 방식(view: 'chat'이면 채팅 형식), 5: 예전에 지운 글의 내용 비우기, 6: 프로필 항목(Users의 fields) 칸, 7: 쓰지 않는 빈 열 정리
 const CW_MAX = 100;           // 사이트에서 쓰는 CW 문구 최대 글자 수
 const CW_IMPORT_MAX = 500;    // 마스토돈에서 가져온 CW
 // 가져온 글 번호는 1000001부터 (Archive 시트 행 번호 + 999999). 사이트 글 번호와 겹치지 않습니다
@@ -162,7 +162,7 @@ function apiTable_() {
     apiSaveSiteUrl: apiSaveSiteUrl, apiSetPublic: apiSetPublic, apiPublicPost: apiPublicPost,
     apiGetBot: apiGetBot, apiSaveBot: apiSaveBot, apiPlugins: apiPlugins, apiPluginInstall: apiPluginInstall,
     apiPluginRefresh: apiPluginRefresh, apiPluginSet: apiPluginSet, apiPluginRemove: apiPluginRemove,
-    apiPluginCatalog: apiPluginCatalog, apiPluginSetCatalog: apiPluginSetCatalog, apiPluginUpdates: apiPluginUpdates,
+    apiPluginCatalog: apiPluginCatalog, apiPluginSetCatalog: apiPluginSetCatalog, apiPluginSetCatalogs: apiPluginSetCatalogs, apiPluginUpdates: apiPluginUpdates,
   };
 }
 function doPost(e) {
@@ -255,6 +255,7 @@ function setup() {
     if (!sh) sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, COLS[name].length).setValues([COLS[name]]).setFontWeight('bold');
     sh.setFrozenRows(1);
+    trimColumns_(sh, COLS[name].length);
   });
   // 비어 있는 기본 시트(시트1 / Sheet1) 정리
   ss.getSheets().forEach(function (sh) {
@@ -299,8 +300,18 @@ function ensureSheet_(name) {
     sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, COLS[name].length).setValues([COLS[name]]).setFontWeight('bold');
     sh.setFrozenRows(1);
+    trimColumns_(sh, COLS[name].length);
   }
   return sh;
+}
+
+/**
+ * 새 시트는 26열로 만들어지지만 이 사이트는 12~17열만 씁니다. 빈 열도 스프레드시트 셀 한도에 들어가므로
+ * 쓰는 열 뒤의 빈 열을 지웁니다(내용이 있는 열은 건드리지 않음). 백업 사본도 그만큼 작아집니다.
+ */
+function trimColumns_(sh, need) {
+  const keep = Math.max(need, sh.getLastColumn());
+  if (sh.getMaxColumns() > keep) sh.deleteColumns(keep + 1, sh.getMaxColumns() - keep);
 }
 function archiveSheet_() { return ss_().getSheetByName(SH.ARCHIVE); }
 
@@ -309,12 +320,13 @@ function ensureSchema_() {
   if (props_().getProperty('SCHEMA_V') === SCHEMA_V) return;
   withLock_(function () {
     if (props_().getProperty('SCHEMA_V') === SCHEMA_V) return;
-    [SH.USERS, SH.POSTS, SH.ARCHIVE, SH.AUS].forEach(function (name) {
+    [SH.USERS, SH.POSTS, SH.ARCHIVE, SH.AUS, SH.SESSIONS, SH.MARKS].forEach(function (name) {
       const sh = name === SH.AUS ? ensureSheet_(name) : ss_().getSheetByName(name);
       if (!sh) return;
       const need = COLS[name].length;
       if (sh.getMaxColumns() < need) sh.insertColumnsAfter(sh.getMaxColumns(), need - sh.getMaxColumns());
       sh.getRange(1, 1, 1, need).setValues([COLS[name]]).setFontWeight('bold');
+      trimColumns_(sh, need);
     });
     scrubDeleted_(); // 이전 버전에서 지운 글은 내용이 남아 있었으므로 한 번 비웁니다
     props_().setProperty('SCHEMA_V', SCHEMA_V);
@@ -3294,7 +3306,21 @@ function dailyBackup() {
     if (/ 자동$/.test(f.getName())) files.push(f);
   }
   files.sort(function (a, b) { return b.getDateCreated() - a.getDateCreated(); });
-  files.slice(CONFIG.AUTO_BACKUP_KEEP).forEach(function (f) { f.setTrashed(true); });
+  // 휴지통에 보내면 30일 동안 용량을 그대로 차지하므로 바로 영구 삭제합니다(안 되면 휴지통으로)
+  files.slice(CONFIG.AUTO_BACKUP_KEEP).forEach(deleteForever_);
+}
+
+/** 드라이브 파일 영구 삭제(Drive API). 이미 없으면 그대로 두고, 삭제하지 못하면 휴지통으로 보냅니다 */
+function deleteForever_(file) {
+  try {
+    const r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(file.getId()), {
+      method: 'delete', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true,
+    });
+    const code = r.getResponseCode();
+    if (code === 204 || code === 200 || code === 404) return true;
+  } catch (e) { /* 아래에서 휴지통으로 */ }
+  file.setTrashed(true);
+  return false;
 }
 
 function installDailyBackup() {
@@ -3736,9 +3762,33 @@ function publicPlugins_(list) {
     return { id: p.m.id, name: p.m.name, themes: p.m.themes, cmds: p.m.bot.macros.map(function (m) { return m.name; }).concat(p.m.bot.lists.map(function (l) { return l.name; })) };
   });
 }
-function pluginCatalogUrl_() {
-  const v = readExtras_().plugin_catalog;
-  return v != null ? v : (/^https:\/\//.test(String(CONFIG.PLUGIN_CATALOG || '')) ? String(CONFIG.PLUGIN_CATALOG) : '');
+const PLUGIN_CATALOG_MAX = 10;
+/** 카탈로그 목록: 화면에서 정한 목록(plugin_catalogs) → 예전의 한 개(plugin_catalog) → CONFIG.PLUGIN_CATALOG */
+function pluginCatalogs_() {
+  const ex = readExtras_();
+  const def = /^https:\/\//.test(String(CONFIG.PLUGIN_CATALOG || '')) ? String(CONFIG.PLUGIN_CATALOG) : '';
+  if (ex.plugin_catalogs != null) {
+    let a = [];
+    try { a = JSON.parse(ex.plugin_catalogs); } catch (e) { a = []; }
+    return { list: (Array.isArray(a) ? a : []).map(String).filter(function (u) { return /^https:\/\/[^\s"'<>]{1,500}$/.test(u); }).slice(0, PLUGIN_CATALOG_MAX), custom: true, def: def };
+  }
+  if (ex.plugin_catalog != null) return { list: ex.plugin_catalog ? [String(ex.plugin_catalog)] : [], custom: true, def: def };
+  return { list: def ? [def] : [], custom: false, def: def };
+}
+function pluginCatalogUrl_() { return pluginCatalogs_().list[0] || ''; }
+/** GitHub 저장소·폴더·파일 주소도 카탈로그(index.json) 주소로 */
+function normCatalog_(u) {
+  u = String(u == null ? '' : u).trim();
+  let m = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?\/?$/.exec(u);
+  if (m) return 'https://raw.githubusercontent.com/' + m[1] + '/' + m[2] + '/HEAD/index.json';
+  m = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/(tree|blob)\/([^/?#]+)(\/[^?#]*)?$/.exec(u);
+  if (m) {
+    let p = String(m[5] || '').replace(/\/+$/, '');
+    if (!/\.json$/.test(p)) p += '/index.json';
+    return 'https://raw.githubusercontent.com/' + m[1] + '/' + m[2] + '/' + m[4] + (p.charAt(0) === '/' ? p : '/' + p);
+  }
+  if (/\/$/.test(u)) return u + 'index.json';
+  return u;
 }
 function plFetch_(url, max, what) {
   if (!/^https:\/\/[^\s"'<>]{1,500}$/.test(String(url || ''))) throw new Error(what + ' 주소는 https://로 시작해야 합니다.');
@@ -3754,6 +3804,7 @@ function plFetch_(url, max, what) {
 function pluginListOut_(list) {
   return {
     catalog: pluginCatalogUrl_(), lite: true, code: [],
+    catalogs: pluginCatalogs_().list, catalogCustom: pluginCatalogs_().custom, catalogDefault: pluginCatalogs_().def,
     data: list.map(function (p) {
       return {
         id: p.m.id, name: p.m.name, version: p.m.version, author: p.m.author, description: p.m.description, homepage: p.m.homepage,
@@ -3842,10 +3893,20 @@ function apiPluginRemove(token, id) {
 }
 function apiPluginCatalog(token) {
   const me = auth_(token);
-  const catalog = pluginCatalogUrl_();
-  if (!catalog) return { catalog: '', name: '', plugins: [] };
+  const cats = pluginCatalogs_();
+  if (!cats.list.length) return { catalog: '', name: '', plugins: [], catalogs: [] };
   takeRate_('plugin_' + me.id, 30, 600);
-  return readCatalog_(catalog);
+  const catalogs = readCatalogs_(cats);
+  return { catalog: catalogs[0].url, name: catalogs[0].name, plugins: [].concat.apply([], catalogs.map(function (x) { return x.plugins; })), catalogs: catalogs };
+}
+function readCatalogs_(cats) {
+  return cats.list.map(function (url) {
+    try {
+      const r = readCatalog_(url);
+      r.plugins.forEach(function (x) { x.from = url; x.byId = false; });
+      return { url: url, name: r.name, plugins: r.plugins, byId: false };
+    } catch (e) { return { url: url, name: '', plugins: [], error: String((e && e.message) || e) }; }
+  });
 }
 /** 판 비교: '1.10.0' > '1.9.2'. 숫자가 아닌 판은 글자가 다르면 새 판으로 봅니다 */
 function newerVersion_(latest, have) {
@@ -3860,16 +3921,17 @@ function newerVersion_(latest, have) {
 /** 새 판 확인: 설치한 플러그인 중 카탈로그에 더 새 판이 있는 것 */
 function apiPluginUpdates(token) {
   const me = auth_(token);
-  const catalog = pluginCatalogUrl_();
-  if (!catalog) return { catalog: '', updates: [] };
+  const cats = pluginCatalogs_();
+  if (!cats.list.length) return { catalog: '', updates: [] };
   takeRate_('plugup_' + me.id, 60, 600);
-  let cat;
-  try { cat = readCatalog_(catalog); } catch (e) { return { catalog: catalog, updates: [], error: String(e.message || e) }; }
+  const catalogs = readCatalogs_(cats);
+  const all = [].concat.apply([], catalogs.map(function (x) { return x.plugins; }));
   const updates = installedPlugins_().map(function (p) {
-    const e = cat.plugins.filter(function (y) { return y.id === p.m.id && y.kind === 'data'; })[0];
+    const same = all.filter(function (y) { return y.id === p.m.id && y.kind === 'data'; });
+    const e = same.filter(function (y) { return p.src && y.url === p.src; })[0] || same[0];
     return e && newerVersion_(e.version, p.m.version) ? { id: p.m.id, kind: 'data', name: e.name, installed: p.m.version || '', latest: e.version, url: e.url } : null;
   }).filter(Boolean);
-  return { catalog: catalog, updates: updates };
+  return { catalog: cats.list[0], updates: updates, error: catalogs.filter(function (x) { return x.error; }).map(function (x) { return x.url + ': ' + x.error; }).join(' / ') };
 }
 function readCatalog_(catalog) {
   let j;
@@ -3895,15 +3957,31 @@ function readCatalog_(catalog) {
   plugins.forEach(function (x) {
     x.requires = x.requires.map(function (r) { const y = plugins.filter(function (z) { return z.id === r; })[0]; return { id: r, name: y ? y.name : r, installed: !!have[r] }; });
     if (x.installed) { x.have = String(ver[x.id] || ''); x.newer = newerVersion_(x.version, x.have); }
+    x.folder = x.url.replace(/plugin\.json$/, '');
   });
   return { catalog: catalog, name: String(j.name || '').slice(0, 60), plugins: plugins };
 }
 function apiPluginSetCatalog(token, url) {
-  auth_(token);
   url = String(url || '').trim();
-  if (url && !/^https:\/\/[^\s"'<>]{1,500}$/.test(url)) throw new Error('카탈로그 주소는 https://로 시작해야 합니다.');
+  return apiPluginSetCatalogs(token, url ? [url] : null);
+}
+/** 카탈로그 목록 바꾸기(추가·삭제). urls가 null이면 CONFIG.PLUGIN_CATALOG로 되돌림 */
+function apiPluginSetCatalogs(token, urls) {
+  auth_(token);
+  let list = null;
+  if (urls != null) {
+    if (!Array.isArray(urls)) throw new Error('카탈로그 목록을 읽지 못했습니다.');
+    list = [];
+    urls.slice(0, 50).forEach(function (raw) {
+      const u = normCatalog_(raw);
+      if (!u) return;
+      if (!/^https:\/\/[^\s"'<>]{1,500}$/.test(u)) throw new Error('카탈로그 주소는 https://로 시작해야 합니다.');
+      if (list.indexOf(u) < 0) list.push(u);
+    });
+    if (list.length > PLUGIN_CATALOG_MAX) throw new Error('카탈로그는 ' + PLUGIN_CATALOG_MAX + '개까지 추가할 수 있습니다.');
+  }
   return withLock_(function () {
-    writeExtras_({ plugin_catalog: url || null });
+    writeExtras_({ plugin_catalogs: list ? JSON.stringify(list) : null, plugin_catalog: null });
     bumpRev_([]);
     return pluginListOut_(installedPlugins_());
   });

@@ -1,6 +1,6 @@
 // 구글 도우미(앱스 스크립트 웹 앱): 메일 보내기, 사진을 구글 드라이브에 올리기.
 // 서버와 도우미는 HELPER_SECRET을 나눠 갖고, 요청마다 HMAC 서명과 시각을 붙여 다른 곳에서 도우미를 쓰지 못하게 합니다.
-import { b64enc, hmacKey, hmac, utf8 } from './crypto.js';
+import { b64enc, hmacKey, hmac, utf8, randomBytes } from './crypto.js';
 import { takeRate } from './db.js';
 import { secrets, setHelper } from './vault.js';
 
@@ -27,7 +27,13 @@ export async function helperCall(env, kind, data, conf) {
   const ts = Date.now();
   const payload = JSON.stringify(data);
   const body = JSON.stringify({ kind, ts, data: payload, sig: await signWith(h.secret, kind, ts, payload) });
-  const r = await fetch(h.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, redirect: 'follow' });
+  // 도우미가 응답하지 않으면 기다리지 않습니다(백업 파일 저장은 오래 걸릴 수 있어 넉넉히)
+  let r;
+  try {
+    r = await fetch(h.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, redirect: 'follow', signal: AbortSignal.timeout(kind === 'file' ? 180000 : 30000) });
+  } catch (e) {
+    throw new Error('구글 도우미에 연결하지 못했습니다(응답이 없거나 너무 늦음). 잠시 후 다시 시도하세요.');
+  }
   let j = null;
   try { j = await r.json(); } catch (e) { j = null; }
   if (!j) throw new Error('구글 도우미의 응답을 읽지 못했습니다(HTTP ' + r.status + '). 도우미를 웹 앱(모든 사용자)으로 배포했는지 확인하세요.');
@@ -73,7 +79,7 @@ export async function imageTickets(env, me, sub, n) {
   for (let i = 0; i < n; i++) {
     const ts = Date.now();
     // 같은 순간에 만든 허가증도 서명이 겹치지 않게 순번과 무작위 값을 넣습니다(도우미는 같은 서명을 두 번 받지 않음)
-    const payload = JSON.stringify({ t: 'ticket', uid: me.id, handle: me.handle, sub, i, r: Math.random().toString(36).slice(2, 10) });
+    const payload = JSON.stringify({ t: 'ticket', uid: me.id, handle: me.handle, sub, i, r: b64enc(randomBytes(9), true) });
     out.push({ url: h.url, kind: 'image', ts, data: payload, sig: await signWith(h.secret, 'image', ts, payload) });
   }
   return out;

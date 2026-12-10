@@ -34,6 +34,7 @@ export function conf(env) {
     invite: String(env.INVITE_CODE || '').trim(),
     pluginCatalog: /^https:\/\//.test(String(env.PLUGIN_CATALOG || '').trim()) ? String(env.PLUGIN_CATALOG).trim() : '', // 플러그인 카탈로그(index.json) 주소
     siteUrl: normSite(env.SITE_URL),
+    backupKeep: Math.max(1, Math.min(365, n(env.AUTO_BACKUP_KEEP, 14))), // 드라이브에 남길 자동 백업 수
   };
 }
 

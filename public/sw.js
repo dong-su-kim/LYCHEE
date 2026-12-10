@@ -1,6 +1,6 @@
 // 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
-const CACHE = 'rp-26b7f4426c';
-const SHELL = ['./', 'index.html', 'app.js?v=26b7f4426c', 'style.css?v=26b7f4426c', 'config.js?v=26b7f4426c', 'app.webmanifest', 'icons/icon-192.png'];
+const CACHE = 'rp-9ee426e4de';
+const SHELL = ['./', 'index.html', 'app.js?v=9ee426e4de', 'style.css?v=9ee426e4de', 'config.js?v=9ee426e4de', 'app.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
@@ -11,6 +11,7 @@ self.addEventListener('activate', e => {
     .then(() => self.clients.claim()));
 });
 // 같은 사이트의 파일만: 먼저 새로 받아 보고, 안 되면(오프라인) 저장해 둔 것. Apps Script 요청은 건드리지 않습니다
+// 판 번호(?v=)가 붙은 화면 파일(app.js·style.css·plugins.js 등)은 내용이 바뀌면 주소도 바뀌므로 저장해 둔 것을 먼저 씁니다(다시 열 때 빠름)
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -18,10 +19,16 @@ self.addEventListener('fetch', e => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.indexOf('/media/') === 0) return; // 글에 첨부한 이미지는 저장해 두지 않습니다(지운 이미지가 기기에 남지 않게, 캐시는 브라우저에 맡김)
   if (url.pathname.indexOf('/p/') === 0 || url.pathname.indexOf('/x/') === 0) return; // 공개 링크 주소와 플러그인 공개 파일도(끈 링크가 기기에 남지 않게)
-  e.respondWith(fetch(req).then(res => {
+  const save = res => {
     if (res.ok && res.type === 'basic') { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
     return res;
-  }).catch(() => caches.match(req).then(hit => hit || (req.mode === 'navigate' ? caches.match('index.html') : undefined))
+  };
+  // config.js는 사이트 주인이 직접 고치는 파일이라(판 번호는 그대로) 언제나 새로 받습니다
+  if (/^[0-9a-f]{6,64}$/.test(url.searchParams.get('v') || '') && url.pathname.slice(-10) !== '/config.js') {
+    e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(save)));
+    return;
+  }
+  e.respondWith(fetch(req).then(save).catch(() => caches.match(req).then(hit => hit || (req.mode === 'navigate' ? caches.match('index.html') : undefined))
     .then(hit => hit || Response.error())));
 });
 

@@ -79,6 +79,16 @@ const files = names => names.map(n => IMG + n);
   check('올린 사진에는 촬영 위치·기기 정보가 없음', exifOut === 'False False', exifOut);
   const png = Buffer.from(await (await fetch(srcs.find(u => /\.png$/.test(u)) || srcs[1])).arrayBuffer());
   check('투명한 PNG는 PNG로(투명 유지)', png[0] === 0x89 && png[1] === 0x50);
+  // 투명한 점이 없는 PNG(화면 캡처 등)는 JPEG로 올라감
+  await pa.setInputFiles(comp + ' [data-media-file]', ['/home/claude/rp-sns/harness/fixtures/bg.png']);
+  await settle(pa);
+  await pa.fill(comp + ' textarea', '불투명한 PNG');
+  await pa.click(comp + ' [type=submit]');
+  await settle(pa);
+  const opq = await pa.$$eval('#feed .post', ps => { const p = ps.find(x => /불투명한 PNG/.test(x.textContent)); const i = p && p.querySelector('.post-media img'); return i ? i.getAttribute('src') : ''; });
+  const opqBytes = opq ? Buffer.from(await (await fetch(opq)).arrayBuffer()) : Buffer.alloc(0);
+  check('투명한 점이 없는 PNG는 JPEG로(투명한 PNG는 위처럼 PNG 그대로)', /\.jpg$/.test(opq) && opqBytes[0] === 0xff && opqBytes[1] === 0xd8, opq);
+  await api('apiDeletePost', A.token, await pa.$$eval('#feed .post', ps => Number((ps.find(x => /불투명한 PNG/.test(x.textContent)) || {}).dataset.id)));
 
   // ── 상대 화면 ──
   await pb.waitForSelector('#feed .post .post-media.n2', { timeout: 15000 }).catch(() => {});
@@ -235,8 +245,27 @@ const files = names => names.map(n => IMG + n);
   const dsrc = await pd.$$eval('#feed .post', ps => { const p = ps.find(x => /드라이브에 올린 두 장/.test(x.textContent)); return p ? Array.from(p.querySelectorAll('.post-media img')).map(i => i.getAttribute('src')) : []; });
   check('드라이브 이미지 주소(lh3.googleusercontent.com/d/…)로 글에 붙음', dsrc.length === 2 && dsrc.every(u => /^https:\/\/lh3\.googleusercontent\.com\/d\/[\w-]{2,}$/.test(u)), dsrc);
   if (!dsrc.length) console.log('DEBUG', await pd.textContent('.toast').catch(() => ''), (await pd.$$eval('#feed .post', ps => ps.slice(0, 3).map(x => x.textContent.replace(/\s+/g, ' ').slice(0, 80)))));
-  const posts = Object.values(HX.__MOCK.files).filter(f => /^post_lothar_/.test(f.name || ''));
+  const posts = Object.values(HX.__MOCK.files).filter(f => /^post_lothar_/.test(f.name || '')).slice(0, 2);
   check('도우미 드라이브의 ‘역극 이미지’에 post_ 파일 두 개, 링크 공유', posts.length === 2 && posts.every(f => f.sharing), posts.map(f => f.name));
+  // 큰 사진은 타임라인에서 작은 이미지(=w1200)로, 크게 보기는 원본. 작은 이미지를 받지 못하면 원본으로
+  await pd.setInputFiles(comp + ' [data-media-file]', files(['a.jpg']));
+  await settle(pd);
+  await pd.fill(comp + ' textarea', '큰 사진 한 장');
+  await pd.click(comp + ' [type=submit]');
+  await settle(pd);
+  const big = await pd.$$eval('#feed .post', ps => { const p = ps.find(x => /큰 사진 한 장/.test(x.textContent)); const i = p && p.querySelector('.post-media img'); return i ? { src: i.getAttribute('src'), full: i.dataset.full, html: i.outerHTML.slice(0, 300) } : null; });
+  check('큰 드라이브 사진은 작은 이미지 주소(=w1200), 원본은 data-full', big && /^https:\/\/lh3\.googleusercontent\.com\/d\/[\w-]{2,}$/.test(big.full) && (big.src === big.full + '=w1200' || big.src === big.full), big);
+  await pd.waitForFunction(() => { const i = Array.from(document.querySelectorAll('#feed .post-media img')).find(x => x.dataset.full && /큰 사진/.test(x.closest('.post').textContent)); return i && i.getAttribute('src') === i.dataset.full; }, null, { timeout: 15000 }).catch(() => {});
+  check('작은 이미지를 받지 못하면 원본 주소로 바꿈(시험 환경은 구글에 접속 못 함)', await pd.$$eval('#feed .post-media img', is => is.some(i => i.dataset.full && i.getAttribute('src') === i.dataset.full && /큰 사진/.test(i.closest('.post').textContent))));
+  await pd.click('#feed .post:has-text("큰 사진 한 장") .pm-item');
+  const lbSrc = await pd.$eval('.lightbox img', i => i.getAttribute('src'));
+  check('크게 보기는 원본', lbSrc === big.full, lbSrc);
+  await pd.keyboard.press('Escape');
+  // 화면에서 올린 사진도 영수증으로 기록돼, 글을 지우면 링크 공개를 끄고 휴지통으로
+  const did = await pd.$$eval('#feed .post', ps => { const p = ps.find(x => /드라이브에 올린 두 장/.test(x.textContent)); return p ? Number(p.dataset.id) : 0; });
+  await api('apiDeletePost', A.token, did);
+  for (let i = 0; i < 40 && !posts.every(f => f.trashed); i++) await new Promise(r => setTimeout(r, 250));
+  check('글을 지우면 드라이브 사진도 정리(링크 공개 끔·휴지통)', posts.every(f => f.trashed && f.sharing[0] === 'PRIVATE'), posts.map(f => [f.trashed, f.sharing]));
   helper.close();
   pa.errs.push(...pd.errs);
   check('화면 오류 없음', !pa.errs.length && !pb.errs.length && !pm.errs.length, [pa.errs, pb.errs, pm.errs]);

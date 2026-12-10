@@ -16,8 +16,8 @@ import * as notify from './notify.js';
 import * as jobs from './jobs.js';
 import { apiHelperTicket, apiGetHelper, apiSetHelper } from './helper.js';
 import { apiGetBot, apiSaveBot } from './bot.js';
-import { apiMediaInfo, apiSetMediaStore, apiMediaTickets, mediaUpload, mediaGet, mediaProxy, cleanOrphans } from './media.js';
-import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginCall, apiPluginUpdates, pluginFileGet, pluginsDaily } from './plugins.js';
+import { apiMediaInfo, apiSetMediaStore, apiMediaTickets, apiMediaRegister, mediaUpload, mediaGet, mediaProxy, cleanOrphans } from './media.js';
+import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginSetCatalogs, apiPluginCall, apiPluginUpdates, pluginFileGet, pluginsDaily } from './plugins.js';
 import { sharePage, SHARE_PATH_RE } from './share.js';
 
 export { Room, Job };
@@ -56,6 +56,7 @@ const API = {
   apiPluginCatalog,
   apiPluginUpdates,
   apiPluginSetCatalog,
+  apiPluginSetCatalogs,
   apiPluginCall,
   apiSaveAu: aus.apiSaveAu,
   apiDeleteAu: aus.apiDeleteAu,
@@ -73,7 +74,7 @@ const API = {
   apiHelperTicket,
   apiMediaInfo,
   apiSetMediaStore,
-  apiMediaTickets,
+  apiMediaTickets, apiMediaRegister,
   apiGetHelper,
   apiSetHelper,
   apiBackupInfo: jobs.apiBackupInfo,
@@ -168,14 +169,14 @@ export default {
     return new Response('not found', { status: 404 });
   },
 
-  /** 하루 한 번: 만료된 로그인·시도 기록 정리, 글에 붙지 않은 R2 사진 정리, (켜 두었으면) 드라이브에 통째 백업, 코드 플러그인의 정리(daily) */
+  /** 하루 한 번: 만료된 로그인·시도 기록 정리, 글에 붙지 않은 사진 정리(R2·기록된 드라이브 사진), (켜 두었으면) 드라이브에 통째 백업, 코드 플러그인의 정리(daily) */
   async scheduled(_event, env, ctx) {
     const now = Date.now();
     await batch(env, [
       q(env, 'DELETE FROM sessions WHERE expires_at < ?', now),
       q(env, 'DELETE FROM rate WHERE reset_at < ?', now),
     ]);
-    if (env.MEDIA) ctx.waitUntil(cleanOrphans(env).catch(e => console.error('media cleanup', e)));
+    ctx.waitUntil(cleanOrphans(env).catch(e => console.error('media cleanup', e)));
     ctx.waitUntil(jobStub(env).daily(String(env.SITE_URL || '')));
     ctx.waitUntil(pluginsDaily(env).catch(e => console.error('plugins daily', e)));
   },

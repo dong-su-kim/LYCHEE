@@ -4,12 +4,14 @@
 import { isMissingTable } from './schema.js';
 import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_IMPORT_MAX, cleanText, cleanLine, mentionStr } from './util.js';
 import { q, all, first, batch, BUMP_REV, REV_NOW, getMeta, setMetaStmt, takeRate } from './db.js';
-import { enc, idx } from './crypto.js';
+import { enc, idx, b64enc } from './crypto.js';
 import { auth, publicUsers } from './accounts.js';
 import { auId, publicAus } from './aus.js';
 import { rowsToPosts } from './posts.js';
-import { helperReady, helperCall } from './helper.js';
-import { cleanMedia, r2Keys, encMedia, attachStmt, dropPostMedia, MEDIA_MAX } from './media.js';
+import { helperReady, helperCall, helperConf } from './helper.js';
+import { cleanMedia, r2Keys, driveKeys, knownKeys, encMedia, attachStmt, dropPostMedia, MEDIA_MAX } from './media.js';
+
+const te = new TextEncoder();
 
 const VISIBILITY = { public: 1, unlisted: 1, private: 1, direct: 1 };
 const REMOVED = 'removed'; // 가져온 글을 하나씩 지운 표시(다시 가져와도 되살리지 않음)
@@ -65,15 +67,20 @@ export async function apiImportMastodon(c, token, meta, chunk) {
       visibility: VISIBILITY[x.visibility] ? x.visibility : '',
     });
   });
-  // R2 사진은 내가 올렸고 아직 글에 붙지 않은 것만(아니면 그 사진만 뺍니다)
-  const askKeys = [].concat(...rows.map(r => r2Keys(r.media)));
-  if (askKeys.length) {
-    const ok = new Set();
-    for (const g of chunks(askKeys, ID_CHUNK)) {
-      (await all(env, `SELECT key FROM media_files WHERE key IN (${g.map(() => '?').join(',')}) AND user_id = ? AND post_id = 0`, ...g, me.id)).forEach(f => ok.add(f.key));
-    }
-    rows.forEach(r => { r.media = r.media.filter(m => !/^r2:/.test(m.u) || ok.has(m.u.slice(3))); });
+  // R2 사진과 기록된 드라이브 사진은 내가 올렸고 아직 글에 붙지 않은 것만(아니면 그 사진만 뺍니다). 기록이 없는 드라이브 사진은 그대로
+  const r2Ask = [].concat(...rows.map(r => r2Keys(r.media)));
+  const gAll = [].concat(...rows.map(r => driveKeys(r.media)));
+  const gKnown = gAll.length ? await knownKeys(env, gAll) : new Set();
+  const askKeys = r2Ask.concat(gAll.filter(k => gKnown.has(k)));
+  const ok = new Set();
+  for (const g of chunks(askKeys, ID_CHUNK)) {
+    (await all(env, `SELECT key FROM media_files WHERE key IN (${g.map(() => '?').join(',')}) AND user_id = ? AND post_id = 0`, ...g, me.id)).forEach(f => ok.add(f.key));
   }
+  const keyOf = m => (/^r2:/.test(m.u) ? m.u.slice(3) : driveKeys([m])[0] || '');
+  rows.forEach(r => {
+    r.media = r.media.filter(m => { const k = keyOf(m); return !k || (k.indexOf('g:') === 0 && !gKnown.has(k)) || ok.has(k); });
+    r.keys = r.media.map(keyOf).filter(k => k && (k.indexOf('g:') !== 0 || gKnown.has(k)));
+  });
 
   // 계정 주소는 원문 대신 HMAC 색인으로만 남깁니다
   const map = await actorMap(env);
@@ -114,7 +121,7 @@ export async function apiImportMastodon(c, token, meta, chunk) {
       stmts.push(q(env, `UPDATE posts SET content = ?, created_at = ?, deleted = 0, edited_at = 0, source_uri = ?, source_reply = ?, source_mentions = ?,
           visibility = ?, source_enc = ?, cw = ?, media = ?, au = CASE WHEN ? > 0 AND au = 0 THEN ? ELSE au END, rev = ${REV_NOW} WHERE id = ?`,
       ec, r.createdAt, r.uriKey, r.replyKey, r.mentionKeys, r.visibility, eu, ecw, em, importAu, importAu, oid));
-      const rk = r2Keys(r.media);
+      const rk = r.keys;
       if (rk.length) stmts.push(attachStmt(env, rk, me.id, oid));
       known.set(r.uriKey, -1);
       revived++;
@@ -133,7 +140,7 @@ export async function apiImportMastodon(c, token, meta, chunk) {
           imported, source_uri, source_reply, source_mentions, visibility, source_enc, media)
         VALUES (?, ?, ?, ?, 0, ?, '', 0, 0, ?, ?, 0, ${REV_NOW}, ${REV_NOW}, 1, ?, ?, ?, ?, ?, ?)`,
       id, me.id, ec, r.createdAt, id, importAu, ecw, r.uriKey, r.replyKey, r.mentionKeys, r.visibility, eu, em));
-      const rk = r2Keys(r.media);
+      const rk = r.keys;
       if (rk.length) stmts.push(attachStmt(env, rk, me.id, id));
       id++;
     }
@@ -357,26 +364,94 @@ function stamp() {
   return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + p(d.getUTCMinutes());
 }
 
-/** 데이터베이스를 통째로(로그인 기록 빼고, 글은 암호문 그대로) JSON으로 만들어 도우미에게 맡깁니다 */
+// 한 파일에 담는 JSON 크기(압축 전). 넘으면 다음 파일로 이어 씁니다(도우미가 한 번에 받을 수 있는 크기 안으로)
+const PART_RAW = 16 * 1024 * 1024;
+const READ_ROWS = 1000;
+
+/**
+ * 데이터베이스를 통째로(로그인 기록 빼고, 글은 암호문 그대로) JSON으로 만들어 도우미에게 맡깁니다.
+ * - 표를 rowid 순서로 나눠 읽습니다(OFFSET은 건너뛴 행까지 읽은 것으로 세어 글이 많을수록 읽기량이 크게 늘어남).
+ * - 새 도우미(2판 이상)면 gzip으로 압축해 .json.gz로, 예전 도우미면 .json으로 저장합니다.
+ * - 크면 여러 파일로 나눕니다(이름 끝 ' 1', ' 2' …). 파일마다 그대로 읽을 수 있는 JSON이며, 복원할 때는 표별 목록을 이어 붙입니다.
+ * - 자동 백업은 저장한 뒤 최근 AUTO_BACKUP_KEEP개(기본 14)만 남기고 오래된 것을 휴지통으로 보냅니다(새 도우미만).
+ */
 export async function dbBackup(c, label) {
   const env = c.env;
-  if (!(await helperReady(env))) throw new Error('구글 도우미가 연결되지 않아 드라이브에 백업할 수 없습니다. 설정 → 구글 도우미에서 먼저 연결하세요.');
-  const tables = {};
-  for (const t of BACKUP_TABLES) {
-    const rows = [];
-    // 한 번에 너무 많이 읽지 않도록 나눠 읽습니다
-    for (let off = 0; ; off += 2000) {
-      // 새 판에서 생긴 표가 아직 없으면(첫 접속 전) 빈 표로 칩니다
-      const part = await all(env, `SELECT * FROM ${t} LIMIT 2000 OFFSET ?`, off).catch(e => { if (isMissingTable(e)) return []; throw e; });
-      rows.push(...part);
-      if (part.length < 2000) break;
+  const h = await helperConf(env);
+  if (!h) throw new Error('구글 도우미가 연결되지 않아 드라이브에 백업할 수 없습니다. 설정 → 구글 도우미에서 먼저 연결하세요.');
+  let hv = 1;
+  try { hv = Number((await helperCall(env, 'ping', {}, h) || {}).v) || 1; } catch (e) { hv = 1; }
+  const gz = hv >= 2 && typeof CompressionStream === 'function';
+  // 시험용(.dev.vars의 DEV_ALLOW_LOCAL과 DEV_BACKUP_PART_BYTES): 작은 크기로 나눠 보기
+  const partRaw = env.DEV_ALLOW_LOCAL && Number(env.DEV_BACKUP_PART_BYTES) > 0 ? Number(env.DEV_BACKUP_PART_BYTES) : PART_RAW;
+  const base = c.conf.title + ' 백업 ' + stamp() + ' ' + label;
+  const at = Date.now();
+  const head = n => '{"format":"rp-d1-backup","v":2,"at":' + at + ',"note":' +
+    JSON.stringify('글은 암호문 그대로입니다. 복원할 때 같은 암호화 키(ENC_KEY)가 필요합니다. 여러 파일로 나뉜 백업은 표별 목록을 이어 붙입니다.') +
+    ',"part":' + n + ',"tables":{';
+  const files = [];
+  let part = null;
+  const open = n => {
+    const p = { n, raw: 0, table: '', firstRow: true, firstTable: true, chunks: [] };
+    if (gz) {
+      const cs = new CompressionStream('gzip');
+      p.w = cs.writable.getWriter();
+      p.out = new Response(cs.readable).arrayBuffer(); // 쓰는 동안 함께 읽어야 막히지 않습니다
     }
-    tables[t] = rows;
+    return p;
+  };
+  const write = async (p, s) => {
+    p.raw += s.length;
+    if (gz) await p.w.write(te.encode(s)); else p.chunks.push(s);
+  };
+  const finish = async (p, last) => {
+    await write(p, (p.table ? ']' : '') + '},"last":' + (last ? 'true' : 'false') + '}');
+    const many = !last || p.n > 1;
+    const name = base + (many ? ' ' + p.n : '') + (gz ? '.json.gz' : '.json');
+    let data;
+    if (gz) {
+      await p.w.close();
+      data = { name, mime: 'application/gzip', encoding: 'base64', content: b64enc(new Uint8Array(await p.out)), folder: 'backup' };
+    } else {
+      data = { name, mime: 'application/json', content: p.chunks.join(''), folder: 'backup' };
+    }
+    if (last && label === '자동' && hv >= 2) data.prune = { keep: c.conf.backupKeep, prefix: c.conf.title + ' 백업 ' };
+    files.push(await helperCall(env, 'file', data, h));
+  };
+  part = open(1);
+  await write(part, head(1));
+  for (const t of BACKUP_TABLES) {
+    let after = -Infinity;
+    let started = false;
+    for (;;) {
+      // 새 판에서 생긴 표가 아직 없으면(첫 접속 전) 빈 표로 칩니다
+      const rows = await all(env, `SELECT rowid AS _r, * FROM ${t} WHERE rowid > ? ORDER BY rowid LIMIT ${READ_ROWS}`, after === -Infinity ? -9007199254740991 : after)
+        .catch(e => { if (isMissingTable(e)) return []; throw e; });
+      if (!started) {
+        await write(part, (part.firstTable ? '' : ',') + JSON.stringify(t) + ':[');
+        part.firstTable = false; part.table = t; part.firstRow = true; started = true;
+      }
+      for (const r of rows) {
+        after = r._r;
+        delete r._r;
+        if (part.raw >= partRaw) {
+          await finish(part, false);
+          part = open(part.n + 1);
+          await write(part, head(part.n) + JSON.stringify(t) + ':[');
+          part.firstTable = false; part.table = t; part.firstRow = true;
+        }
+        await write(part, (part.firstRow ? '' : ',') + JSON.stringify(r));
+        part.firstRow = false;
+      }
+      if (rows.length < READ_ROWS) break;
+    }
+    await write(part, ']');
+    part.table = '';
   }
-  const name = c.conf.title + ' 백업 ' + stamp() + ' ' + label + '.json';
-  const content = JSON.stringify({ format: 'rp-d1-backup', v: 1, at: Date.now(), note: '글은 암호문 그대로입니다. 복원할 때 같은 암호화 키(ENC_KEY)가 필요합니다.', tables });
-  const r = await helperCall(env, 'file', { name, mime: 'application/json', content, folder: 'backup' });
-  await setMetaStmt(env, 'last_backup', JSON.stringify({ at: Date.now(), name: r.name, url: r.url, label })).run();
+  await finish(part, true);
+  const first = files[0];
+  const r = { name: first.name, url: first.url, parts: files.length };
+  await setMetaStmt(env, 'last_backup', JSON.stringify({ at: Date.now(), name: r.name, url: r.url, parts: r.parts, label })).run();
   return r;
 }
 

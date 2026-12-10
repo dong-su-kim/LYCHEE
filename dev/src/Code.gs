@@ -2009,7 +2009,12 @@ function bookmarkIds_(uid) {
   try { return marks_(uid, 'bm').map(function (m) { return m.postId; }); } catch (e) { return []; }
 }
 
-function apiUserPosts(token, userId, beforeId, au) {
+// 글 안의 주소(화면에서 링크가 되는 것과 같은 기준)
+const LINK_RE = /https?:\/\/[^\s<>"']/i;
+const LINK_SCAN = 60; // 링크 탭: 한 번에 풀어 보는 글 수
+
+/** 프로필의 글. kind: ''(전체) · 'links'(본문에 링크가 있는 글). lite에는 이미지 첨부가 없어 'media'는 빈 목록 */
+function apiUserPosts(token, userId, beforeId, au, kind) {
   auth_(token);
   userId = Number(userId);
   let rows = findRows_(SH.POSTS, 'userId', String(userId), true);
@@ -2018,7 +2023,26 @@ function apiUserPosts(token, userId, beforeId, au) {
     const want = Number(au) || 0;
     rows = rows.filter(function (r) { return col[r - 2] === want; });
   }
-  return pageFromRows_(rows, beforeId, function (p) { return !p.deleted && p.userId === userId; });
+  const mine = function (p) { return !p.deleted && p.userId === userId; };
+  if (kind === 'media') return { posts: [], hasMore: false, cursor: 0 };
+  if (kind === 'links') return linkPostsFromRows_(rows, beforeId, mine);
+  return pageFromRows_(rows, beforeId, mine);
+}
+/** 본문은 암호문이라 최근 글부터 조금씩 풀어 보며 고릅니다. 다 못 채우면 어디까지 봤는지(cursor)와 함께 돌려줍니다 */
+function linkPostsFromRows_(rows, beforeId, filterFn) {
+  if (beforeId) rows = rows.filter(function (r) { return r - 1 < Number(beforeId); });
+  const size = CONFIG.PAGE_SIZE;
+  const scan = rows.slice(-LINK_SCAN);
+  const all = readPostRows_(scan).filter(filterFn).sort(function (a, b) { return b.id - a.id; });
+  const hits = [];
+  let cursor = 0;
+  for (let i = 0; i < all.length && hits.length < size; i++) {
+    cursor = all[i].id;
+    if (LINK_RE.test(all[i].content || '')) hits.push(all[i]);
+  }
+  if (!all.length && scan.length) cursor = scan[0] - 1;
+  const left = rows.length > scan.length || all.some(function (p) { return p.id < cursor; });
+  return { posts: hits, hasMore: left, cursor: left ? cursor : 0 };
 }
 
 // 5. 백업 ────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 // 홈 화면에 추가 안내 · 알림(이메일) · 테마 내보내기/불러오기
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
+const { openHome, closeHome, writeHome } = require('./home-compose');
 // 글 올리기는 서버 답을 기다리지 않고 먼저 보여 주고, 타래는 받아 둔 글부터 보여 줍니다.
 // 화면에서 글 번호·순서를 읽기 전에, 보내는 중인 글과 불러오는 중인 타래가 끝나기를 기다립니다.
 const settle = pg => pg.waitForFunction(() => !document.querySelector('.is-pending') && !document.querySelector('.list-loading') && !(document.querySelector('#thread-loading') && !document.querySelector('#thread-loading').hidden) && !(document.querySelector('#sync-bar') && !document.querySelector('#sync-bar').hidden), null, { timeout: 15000 });
@@ -114,8 +115,7 @@ async function signup(page, handle, pw) {
   // ── 3. 언제 보내나 ──
   const mails = async () => (await state()).mails;
   await B.click('.tabbar [data-nav="home"]');
-  await B.fill('.composer[data-key="home"] textarea', '엘레나는 창밖을 보았다.');
-  await B.click('.composer[data-key="home"] [type=submit]'); await settle(B);
+  await writeHome(B, '엘레나는 창밖을 보았다.'); await settle(B);
   await A.waitForFunction(() => Array.from(document.querySelectorAll('#feed .post-text')).some(e => e.textContent.includes('창밖')), null, { timeout: 12000 });
   const before = (await mails()).length;
   const ePostId = await A.$$eval('#feed .post', els => els.find(e => e.querySelector('.post-text').textContent.includes('창밖')).dataset.id);

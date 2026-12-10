@@ -27,7 +27,7 @@ const v = r => { if (!r.ok) throw new Error(r.message); return r.value; };
     pg.errs = [];
     pg.on('pageerror', e => pg.errs.push(e.message));
     await pg.goto(BASE);
-    await pg.waitForSelector('.composer[data-key="home"] textarea');
+    await pg.waitForSelector('#feed');
     return pg;
   };
   const A = await open(tA);

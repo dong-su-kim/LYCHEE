@@ -1253,10 +1253,14 @@ function defaultAu() {
   const last = Number(store.get(K.lastAu) || 0);
   return S.aus.has(last) ? last : 0;
 }
+// 휴대폰 폭: 홈 위의 작성창 대신 하단 메뉴의 작성 단추로 씁니다
+const narrow = () => { try { return matchMedia('(max-width: 720px)').matches; } catch (e) { return false; } };
 function openCompose() {
-  openModal(modalHead('새 글') + composerHTML('new', { placeholder: '무슨 일이 일어나고 있나요?', rows: 4, auPick: true, au: defaultAu() }), card => {
+  // 휴대폰에서는 숨긴 홈 작성창과 같은 임시 저장을 이어 씁니다
+  const key = narrow() ? 'home' : 'new';
+  openModal(modalHead('새 글') + composerHTML(key, { placeholder: '무슨 일이 일어나고 있나요?', rows: 4, auPick: true, au: defaultAu() }), card => {
     const form = $('.composer', card);
-    bindComposer(form, { key: 'new', replyTo: 0, onDone: () => { closeModal(); toast('게시했습니다.'); } });
+    bindComposer(form, { key, replyTo: 0, onDone: () => { closeModal(); toast('게시했습니다.'); } });
     form.elements.content.focus();
   });
 }
@@ -1437,7 +1441,7 @@ function auTabsHTML() {
 function renderHome(el) {
   const L = homeList();
   el.innerHTML = installTipHTML() + auTabsHTML() +
-    composerHTML('home', { placeholder: '무슨 일이 일어나고 있나요?', auPick: true, au: defaultAu() }) +
+    '<div class="home-composer">' + composerHTML('home', { placeholder: '무슨 일이 일어나고 있나요?', auPick: true, au: defaultAu() }) + '</div>' +
     '<div class="new-pill-wrap"><button type="button" class="new-pill" data-act="totop" hidden></button></div>' +
     '<div class="feed" id="feed"></div><div class="feed-more" id="feed-more"></div>';
   bindComposer($('.composer', el), { key: 'home', replyTo: 0 });
@@ -1856,8 +1860,24 @@ function fieldsHTML(fields) {
   return `<dl class="p-fields">${list.map(f => `<div><dt>${esc(f.name)}</dt><dd>${renderText(f.value)}</dd></div>`).join('')}</dl>`;
 }
 function joined(ts) { const d = new Date(ts); return `${d.getFullYear()}년 ${d.getMonth() + 1}월에 가입`; }
+// 프로필 탭: 글 / 이미지(첨부가 있는 글, GitHub판) / 링크(본문에 주소가 있는 글)
+const LINK_RE = /https?:\/\/[^\s<>"']/i;
+function profTabs() {
+  return [
+    { id: '', label: '글', empty: '아직 작성한 글이 없습니다.' },
+    CF ? { id: 'media', label: '이미지', empty: '이미지를 첨부한 글이 없습니다.' } : null,
+    { id: 'links', label: '링크', empty: '링크가 있는 글이 없습니다.' },
+  ].filter(Boolean);
+}
+function profTab(id) { return profTabs().find(t => t.id === (id || '')) || profTabs()[0]; }
+function profMatch(p, tab) {
+  if (tab === 'media') return !!(p.media && p.media.length);
+  if (tab === 'links') return LINK_RE.test(p.content || '');
+  return true;
+}
 function renderProfile(el, params) {
   const au = params.au != null && (params.au === 0 || S.aus.has(params.au)) ? params.au : null;
+  const tab = profTab(params.tab);
   const base = user(params.uid);
   const u = persona(params.uid, au || 0);
   const mine = S.me && u.id === S.me.id;
@@ -1869,7 +1889,7 @@ function renderProfile(el, params) {
       worlds.map(a => chip(a.id, `${avatar(persona(u.id, a.id), 'xs')}${esc(a.name)}`, au === a.id)).join('') + '</div>'
     : '';
   const editBtn = mine
-    ? (au ? `<button type="button" class="btn" data-act="au-persona" data-au="${au}">이 구분의 프로필 수정</button>` : '<button type="button" class="btn" data-nav="settings">프로필 편집</button>')
+    ? (au ? `<button type="button" class="btn" data-act="au-persona" data-au="${au}">이 구분의 프로필 수정</button>` : '<button type="button" class="btn" data-set="profile">프로필 편집</button>')
     : '';
   el.innerHTML = `<div style="--c:${esc(u.color)}">
       <div class="p-header">${base.headerUrl ? `<img src="${esc(base.headerUrl)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
@@ -1882,18 +1902,17 @@ function renderProfile(el, params) {
         <div class="p-meta">${!au && u.createdAt ? joined(u.createdAt) : ''}</div>
         ${chips}
       </div>
-      <div class="p-tabs"><span>${au ? esc(auName(au)) + '의 글' : au === 0 ? '기본 구분의 글' : '글'}</span></div>
+      <div class="p-tabs" role="tablist" aria-label="${au ? esc(auName(au)) + '의 글' : au === 0 ? '기본 구분의 글' : '글'}">${profTabs().map(t =>
+        `<button type="button" role="tab" data-act="profile-tab" data-tab="${t.id}" aria-selected="${t.id === tab.id}">${esc(t.label)}</button>`).join('')}</div>
     </div>
     <div class="feed" id="plist"><div class="loading">불러오는 중…</div></div>
     <div class="feed-more" id="pmore"></div>`;
   const myView = S.view;
-  S.prof = { uid: u.id, au, ids: [], hasMore: false, cursor: 0, loaded: false };
-  const prov = cachedIds(p => p.userId === u.id && p.id < ARCH_BASE() && (au == null || (p.au || 0) === au));
+  S.prof = { uid: u.id, au, tab: tab.id, ids: [], hasMore: false, cursor: 0, loaded: false };
+  const prov = cachedIds(p => p.userId === u.id && p.id < ARCH_BASE() && (au == null || (p.au || 0) === au) && profMatch(p, tab.id));
   if (prov.length) { S.prof.ids = prov; renderProfList(); listLoading('#plist', true); }
-  call('apiUserPosts', S.token, u.id, 0, au).then(r => {
+  fetchProf(true).then(() => {
     if (S.view !== myView) return;
-    ingest(r.posts);
-    Object.assign(S.prof, { ids: r.posts.map(p => p.id), hasMore: r.hasMore, cursor: r.cursor, loaded: true });
     listLoading('#plist', false);
     renderProfList();
   }).catch(e => {
@@ -1901,8 +1920,30 @@ function renderProfile(el, params) {
     handleErr(e, true);
   });
 }
+/** 프로필 글 한 쪽. 링크 탭은 서버가 조금씩 찾아 주므로 한 쪽이 찰 때까지(최대 몇 번) 이어서 받습니다 */
+async function fetchProf(first) {
+  const st = S.prof;
+  const myView = S.view;
+  const want = 15;
+  let found = [];
+  let rounds = 0;
+  let cursor = first ? 0 : st.cursor;
+  let hasMore = true;
+  do {
+    const r = await call('apiUserPosts', S.token, st.uid, cursor, st.au, st.tab || '');
+    if (S.view !== myView || S.prof !== st) return;
+    ingest(r.posts);
+    found = found.concat(r.posts.map(p => p.id));
+    cursor = r.cursor;
+    hasMore = r.hasMore;
+    rounds++;
+  } while (st.tab === 'links' && hasMore && found.length < want && rounds < 8);
+  if (first) st.ids = [];
+  found.forEach(id => addSorted(st.ids, id));
+  Object.assign(st, { hasMore, cursor, loaded: true });
+}
 function renderProfList() {
-  renderIdList('#plist', S.prof.ids, '아직 작성한 글이 없습니다.');
+  renderIdList('#plist', S.prof.ids, profTab(S.prof.tab).empty);
   const m = $('#pmore');
   if (m) m.innerHTML = S.prof.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="prof">이전 글 더 보기</button>' : '';
 }
@@ -2035,16 +2076,15 @@ async function loadMoreList(kind, btn) {
   btn.disabled = true;
   btn.textContent = '불러오는 중…';
   try {
-    const r = kind === 'prof'
-      ? await call('apiUserPosts', S.token, st.uid, st.cursor, st.au)
-      : kind === 'bm' ? await call('apiBookmarks', S.token, st.cursor)
-        : await call('apiNotifications', S.token, st.cursor);
+    if (kind === 'prof') { await fetchProf(false); renderProfList(); return; }
+    const r = kind === 'bm' ? await call('apiBookmarks', S.token, st.cursor)
+      : await call('apiNotifications', S.token, st.cursor);
     ingest(r.posts);
     if (kind === 'bm') r.posts.forEach(p => { if (st.ids.indexOf(p.id) < 0) st.ids.push(p.id); });
     else r.posts.forEach(p => addSorted(st.ids, p.id));
     st.hasMore = r.hasMore;
     st.cursor = r.cursor;
-    if (kind === 'prof') renderProfList(); else if (kind === 'bm') renderBmList(); else renderNotifList();
+    if (kind === 'bm') renderBmList(); else renderNotifList();
   } catch (e) {
     handleErr(e);
   } finally {
@@ -5488,8 +5528,10 @@ function patchView(fresh, upd, incoming) {
     all.forEach(p => {
       if (p.userId !== S.prof.uid) return;
       if (S.prof.au != null && (p.au || 0) !== S.prof.au) { changed = removeId(S.prof.ids, p.id) || changed; return; }
-      if (p.deleted) changed = removeId(S.prof.ids, p.id) || changed;
-      else changed = (freshIds.has(p.id) ? addSorted(S.prof.ids, p.id) : S.prof.ids.indexOf(p.id) >= 0) || changed;
+      if (p.deleted || !profMatch(p, S.prof.tab)) changed = removeId(S.prof.ids, p.id) || changed;
+      // 새 글이거나, 고쳐서 링크가 생긴 글(받아 둔 범위 안)이면 넣습니다
+      else if (freshIds.has(p.id) || !S.prof.cursor || p.id > S.prof.cursor) changed = addSorted(S.prof.ids, p.id) || changed;
+      else changed = S.prof.ids.indexOf(p.id) >= 0 || changed;
     });
     if (changed) renderProfList();
     return;
@@ -5832,7 +5874,19 @@ function onAct(act, el) {
     case 'profile-au': {
       const prm = { uid: +el.dataset.uid };
       if (el.dataset.au !== '') prm.au = +el.dataset.au;
+      if (S.prof && S.prof.tab) prm.tab = S.prof.tab;
       return go('profile', prm, { replace: true, noHistory: false });
+    }
+    case 'profile-tab': {
+      const cur = S.view && S.view.params || {};
+      const prm = { uid: cur.uid };
+      if (cur.au != null) prm.au = cur.au;
+      if (el.dataset.tab) prm.tab = el.dataset.tab;
+      const y = window.scrollY;
+      go('profile', prm, { replace: true, noHistory: false });
+      // 탭을 바꿔도 머리글 위치는 그대로
+      window.scrollTo(0, Math.min(y, ($('.p-tabs') || {}).offsetTop || 0));
+      return;
     }
     case 'home-au':
       S.auNew.delete(Number(el.dataset.au));

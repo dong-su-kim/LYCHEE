@@ -17,7 +17,7 @@ import * as jobs from './jobs.js';
 import { apiHelperTicket, apiGetHelper, apiSetHelper } from './helper.js';
 import { apiGetBot, apiSaveBot } from './bot.js';
 import { apiMediaInfo, apiSetMediaStore, apiMediaTickets, mediaUpload, mediaGet, mediaProxy, cleanOrphans } from './media.js';
-import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginCall, apiPluginUpdates, pluginFileGet, pluginsDaily } from './plugins.js';
+import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginSetCatalogs, apiPluginCall, apiPluginUpdates, pluginFileGet, pluginsDaily } from './plugins.js';
 import { sharePage, SHARE_PATH_RE } from './share.js';
 
 export { Room, Job };
@@ -56,6 +56,7 @@ const API = {
   apiPluginCatalog,
   apiPluginUpdates,
   apiPluginSetCatalog,
+  apiPluginSetCatalogs,
   apiPluginCall,
   apiSaveAu: aus.apiSaveAu,
   apiDeleteAu: aus.apiDeleteAu,

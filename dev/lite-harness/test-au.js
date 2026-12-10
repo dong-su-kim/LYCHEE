@@ -224,7 +224,8 @@ function decryptPush(bytes) {
   await ctxC.close();
 
   // 타래 세계관 바꾸기 → 상대 화면도
-  await B.click(`#feed .post[data-id="${rootId}"] .post-text`);
+  // 본문 가운데에 @멘션이 걸릴 수 있어 글 앞쪽을 누릅니다(멘션을 누르면 프로필로 감)
+  await B.click(`#feed .post[data-id="${rootId}"] .post-text`, { position: { x: 6, y: 8 } });
   await B.waitForSelector('#thread-list .post'); await settle(B);
   await A.click(`#feed .post[data-id="${rootId}"] .post-text`);
   await A.waitForSelector('.thread-au');

@@ -1253,10 +1253,14 @@ function defaultAu() {
   const last = Number(store.get(K.lastAu) || 0);
   return S.aus.has(last) ? last : 0;
 }
+// 휴대폰 폭: 홈 위의 작성창 대신 하단 메뉴의 작성 단추로 씁니다
+const narrow = () => { try { return matchMedia('(max-width: 720px)').matches; } catch (e) { return false; } };
 function openCompose() {
-  openModal(modalHead('새 글') + composerHTML('new', { placeholder: '무슨 일이 일어나고 있나요?', rows: 4, auPick: true, au: defaultAu() }), card => {
+  // 휴대폰에서는 숨긴 홈 작성창과 같은 임시 저장을 이어 씁니다
+  const key = narrow() ? 'home' : 'new';
+  openModal(modalHead('새 글') + composerHTML(key, { placeholder: '무슨 일이 일어나고 있나요?', rows: 4, auPick: true, au: defaultAu() }), card => {
     const form = $('.composer', card);
-    bindComposer(form, { key: 'new', replyTo: 0, onDone: () => { closeModal(); toast('게시했습니다.'); } });
+    bindComposer(form, { key, replyTo: 0, onDone: () => { closeModal(); toast('게시했습니다.'); } });
     form.elements.content.focus();
   });
 }
@@ -1437,7 +1441,7 @@ function auTabsHTML() {
 function renderHome(el) {
   const L = homeList();
   el.innerHTML = installTipHTML() + auTabsHTML() +
-    composerHTML('home', { placeholder: '무슨 일이 일어나고 있나요?', auPick: true, au: defaultAu() }) +
+    '<div class="home-composer">' + composerHTML('home', { placeholder: '무슨 일이 일어나고 있나요?', auPick: true, au: defaultAu() }) + '</div>' +
     '<div class="new-pill-wrap"><button type="button" class="new-pill" data-act="totop" hidden></button></div>' +
     '<div class="feed" id="feed"></div><div class="feed-more" id="feed-more"></div>';
   bindComposer($('.composer', el), { key: 'home', replyTo: 0 });

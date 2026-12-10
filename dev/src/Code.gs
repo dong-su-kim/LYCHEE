@@ -156,7 +156,7 @@ function apiTable_() {
     apiUserPosts: apiUserPosts, apiHideNotification: apiHideNotification, apiClearNotifications: apiClearNotifications,
     apiBookmark: apiBookmark, apiBookmarks: apiBookmarks, apiExport: apiExport, apiSaveBackupFile: apiSaveBackupFile, apiDriveBackup: apiDriveBackup,
     apiImportMastodon: apiImportMastodon, apiImportFinish: apiImportFinish, apiArchive: apiArchive,
-    apiClearMyImport: apiClearMyImport, apiSaveTheme: apiSaveTheme, apiGetNotify: apiGetNotify,
+    apiClearMyImport: apiClearMyImport, apiSaveTheme: apiSaveTheme, apiSaveMyTheme: apiSaveMyTheme, apiGetNotify: apiGetNotify,
     apiSaveNotify: apiSaveNotify, apiTestNotify: apiTestNotify, apiSavePush: apiSavePush, apiDeletePush: apiDeletePush, apiSavePushPrefs: apiSavePushPrefs,
     apiSaveAu: apiSaveAu, apiDeleteAu: apiDeleteAu, apiSaveAuProfile: apiSaveAuProfile, apiSetThreadAu: apiSetThreadAu,
     apiSaveSiteUrl: apiSaveSiteUrl, apiSetPublic: apiSetPublic, apiPublicPost: apiPublicPost,
@@ -1655,6 +1655,7 @@ function apiBootstrap(token, client) {
   rememberSite_(client);
   const rev = getRev_(); // 글보다 먼저 읽어야 놓치는 변경이 없습니다
   const tl = timeline_(0);
+  const theme = readTheme_();
   return {
     me: publicUser_(me),
     users: readUsers_().map(publicUser_),
@@ -1667,8 +1668,9 @@ function apiBootstrap(token, client) {
     hasMore: tl.hasMore,
     now: Date.now(),
     cfg: publicConfig_(),
-    theme: readTheme_(),
+    theme: theme,
     themeV: themeV_(),
+    myTheme: readMyTheme_(me.id, theme.fonts),
     bookmarks: bookmarkIds_(me.id),
   };
 }
@@ -1740,7 +1742,10 @@ function apiPoll(token, sinceId, sinceRev, _typing, themeV, visible) {
 
   const rev = getRev_();
   const out = { rev: rev, now: now, themeV: themeV_() };
-  if (Number(themeV) !== out.themeV) out.theme = readTheme_(); // 상대가 꾸미기를 바꿨으면 함께 보냅니다
+  if (Number(themeV) !== out.themeV) { // 꾸미기가 바뀌었으면(사이트 꾸미기 또는 내 다른 기기에서 바꾼 내 꾸미기) 함께 보냅니다
+    out.theme = readTheme_();
+    out.myTheme = readMyTheme_(me.id, out.theme.fonts);
+  }
   sinceRev = Number(sinceRev);
   sinceId = Number(sinceId) || 0;
   if (rev === sinceRev) return out;
@@ -2645,6 +2650,39 @@ function themeV_() {
   const p = Number(props_().getProperty('THEME_V') || 0);
   c.put('themeV', String(p), 21600);
   return p;
+}
+
+// 내 꾸미기: 색·배경·글꼴 고르기·글자 크기와 간격만, 사람마다 따로(속성 THEME_<번호>). 없으면 사이트 기본 꾸미기.
+// 사이트 이름·로고·추가한 글꼴은 사이트 꾸미기(THEME)를 따르며, 글꼴은 사이트에 추가한 것만 고를 수 있습니다.
+const LOOK_KEYS = ['preset', 'colors', 'bg', 'type'];
+function sanitizeLook_(t, fonts) {
+  const src = {};
+  Object.keys(t && typeof t === 'object' ? t : {}).forEach(function (k) { src[k] = t[k]; });
+  src.fonts = fonts || []; src.siteTitle = ''; src.logoUrl = '';
+  const clean = sanitizeTheme_(src);
+  const out = { v: 1 };
+  LOOK_KEYS.forEach(function (k) { out[k] = clean[k]; });
+  return out;
+}
+function readMyTheme_(uid, fonts) {
+  const raw = props_().getProperty('THEME_' + uid);
+  if (!raw) return null;
+  try { return sanitizeLook_(JSON.parse(raw), fonts); } catch (e) { return null; }
+}
+/** 내 꾸미기 저장. look이 null이면 지우고 사이트 기본 꾸미기를 씁니다 */
+function apiSaveMyTheme(token, look) {
+  const me = auth_(token);
+  const mine = look ? sanitizeLook_(look, readTheme_().fonts) : null;
+  const json = mine ? JSON.stringify(mine) : '';
+  if (json.length > 4000) throw new Error('꾸미기 설정이 너무 깁니다.');
+  return withLock_(function () {
+    const props = props_();
+    const v = Number(props.getProperty('THEME_V') || 0) + 1;
+    if (mine) props.setProperties({ ['THEME_' + me.id]: json, THEME_V: String(v) });
+    else { props.deleteProperty('THEME_' + me.id); props.setProperty('THEME_V', String(v)); }
+    cache_().put('themeV', String(v), 21600); // 내 다른 기기도 바로 받아 가게
+    return { myTheme: mine, themeV: v };
+  });
 }
 
 function apiSaveTheme(token, theme) {

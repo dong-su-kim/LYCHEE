@@ -1,4 +1,6 @@
-// 꾸미기(테마): 사이트 전체에 하나. 로그인 화면에도 쓰여서 암호화하지 않습니다.
+// 꾸미기(테마)
+// - 사이트 꾸미기(meta 'theme'): 사이트 이름·로고·추가한 글꼴과 기본 꾸미기. 두 사람 모두 [사이트 관리]에서 고치고, 로그인 화면에도 쓰여서 암호화하지 않습니다.
+// - 내 꾸미기(settings 'theme'): 색·배경·글꼴 고르기·글자 크기와 간격만. 사람마다 따로이며 없으면 사이트 기본 꾸미기를 씁니다.
 // 저장 전에 모든 값을 검사하고, 글꼴은 이름·주소만 받아 CSS는 브라우저에서 다시 만듭니다(CSS 주입 차단).
 import { cleanLine } from './util.js';
 import { q, first, batch, setMetaStmt, getMeta, BUMP_REV } from './db.js';
@@ -110,6 +112,42 @@ export function sanitizeTheme(t) {
     display: { font: fontOk(d.font) ? d.font : D.type.display.font },
   };
   return out;
+}
+
+/** 내 꾸미기에 들어가는 값(나머지는 사이트 꾸미기를 따름) */
+const LOOK_KEYS = ['preset', 'colors', 'bg', 'type'];
+/** 내 꾸미기 검사: 글꼴은 사이트에 추가한 글꼴(fonts)만 고를 수 있습니다 */
+export function sanitizeLook(t, fonts) {
+  const clean = sanitizeTheme(Object.assign({}, t && typeof t === 'object' ? t : {}, { fonts: fonts || [], siteTitle: '', logoUrl: '' }));
+  const out = { v: 1 };
+  LOOK_KEYS.forEach(k => { out[k] = clean[k]; });
+  return out;
+}
+/** 저장된 내 꾸미기 → 검사 통과한 값, 없으면 null(사이트 기본 꾸미기) */
+export function parseLook(raw, fonts) {
+  if (!raw) return null;
+  try { return sanitizeLook(JSON.parse(raw), fonts); } catch (e) { return null; }
+}
+export const MY_THEME_SQL = "SELECT st.v FROM sessions s JOIN settings st ON st.user_id = s.user_id WHERE s.token_hash = ? AND st.k = 'theme'";
+
+/** 내 꾸미기 저장. look이 null이면 지우고 사이트 기본 꾸미기를 씁니다 */
+export async function apiSaveMyTheme(c, token, look) {
+  const me = await c.auth(token);
+  const site = await readTheme(c.env);
+  let mine = null;
+  let stmt;
+  if (look) {
+    mine = sanitizeLook(look, site.fonts);
+    const json = JSON.stringify(mine);
+    if (json.length > 4000) throw new Error('꾸미기 설정이 너무 깁니다.');
+    stmt = q(c.env, "INSERT INTO settings (user_id, k, v) VALUES (?, 'theme', ?) ON CONFLICT(user_id, k) DO UPDATE SET v = excluded.v", me.id, json);
+  } else {
+    stmt = q(c.env, "DELETE FROM settings WHERE user_id = ? AND k = 'theme'", me.id);
+  }
+  // 변경 번호를 올려 내 다른 기기도 바로 받아 가게 합니다
+  const [, v, rev] = await batch(c.env, [stmt, q(c.env, "UPDATE counters SET n = n + 1 WHERE k = 'theme_v' RETURNING n"), q(c.env, BUMP_REV)]);
+  c.changed(Number(rev[0].n));
+  return { myTheme: mine, themeV: Number(v[0].n) };
 }
 
 /** 저장된 JSON 문자열 → 테마(검사 통과한 값만) */

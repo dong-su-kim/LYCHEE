@@ -38,6 +38,7 @@ const K = {
   cwOpenAll: 'rp.cwOpenAll',
   snap: 'rp.snap',
   fastStart: 'rp.fastStart',
+  mine: 'rp.myTheme',
   notifRead: uid => 'rp.notifRead.' + uid,
   notifHide: uid => 'rp.notifHide.' + uid,
   draft: key => 'rp.draft.' + key,
@@ -1330,6 +1331,7 @@ const VIEWS = {
   archive: { title: () => '보관함', nav: 'archive', render: renderArchive },
   import: { title: () => '마스토돈에서 가져오기', nav: 'archive', render: renderImport },
   theme: { title: () => '꾸미기', nav: 'theme', render: renderTheme },
+  siteadmin: { title: () => '사이트 관리', nav: 'siteadmin', render: renderSiteAdmin },
   aus: { title: () => '구분', nav: 'aus', render: renderAus },
   plugins: { title: () => '플러그인', nav: 'more', render: renderPlugins },
 };
@@ -1338,10 +1340,13 @@ const viewKey = v => v.name + ':' + JSON.stringify(v.params || {});
 function go(name, params, opts) {
   params = params || {};
   opts = opts || {};
-  if (S.view && S.view.name === 'theme' && name !== 'theme' && S.themeDirty) {
+  if (S.view && isThemeEditor(S.view.name) && name !== S.view.name && S.themeDirty) {
     S.themeDirty = false;
-    applyTheme(S.theme);
+    S.followSite = false;
+    applyTheme(shownTheme());
     toast('저장하지 않은 꾸미기는 되돌렸습니다.');
+  } else if (S.view && isThemeEditor(S.view.name) && name !== S.view.name) {
+    applyTheme(shownTheme()); // 사이트 관리에서는 기본 꾸미기를 보여 주므로 나가면 내 꾸미기로
   }
   const hadView = !!S.view;
   if (S.view) {
@@ -1366,7 +1371,7 @@ function go(name, params, opts) {
   const navKey = typeof v.nav === 'function' ? v.nav(params) : v.nav;
   $$('[data-nav]').forEach(b => {
     const k = b.dataset.nav;
-    const on = k === navKey || (k === 'more' && ['backup', 'settings', 'archive', 'theme', 'aus', 'bookmarks'].indexOf(navKey) >= 0);
+    const on = k === navKey || (k === 'more' && ['backup', 'settings', 'archive', 'theme', 'siteadmin', 'aus', 'bookmarks'].indexOf(navKey) >= 0);
     if (b.classList.contains('nav')) { if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
   });
   const el = $('#view');
@@ -1391,7 +1396,7 @@ function routeHash(name, params) {
   return '#/' + name;
 }
 function parseHash(h) {
-  const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|more|aus|plugins)(?:\/(\d+|[a-z]+))?\/?$/);
+  const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|siteadmin|more|aus|plugins)(?:\/(\d+|[a-z]+))?\/?$/);
   if (!m) return null;
   if (m[1] === 'post') return m[2] ? ['thread', { id: +m[2] }] : null;
   if (m[1] === 'user') return m[2] && S.users.has(+m[2]) ? ['profile', { uid: +m[2] }] : null;
@@ -2820,6 +2825,7 @@ function renderMore(el) {
     <button type="button" data-nav="archive"><svg><use href="#i-books"/></svg>보관함</button>
     <button type="button" data-nav="backup"><svg><use href="#i-box"/></svg>백업</button>
     <button type="button" data-nav="theme"><svg><use href="#i-palette"/></svg>꾸미기</button>
+    <button type="button" data-nav="siteadmin"><svg><use href="#i-sliders"/></svg>사이트 관리</button>
     ${CFG.plugins ? '<button type="button" data-nav="plugins"><svg><use href="#i-puzzle"/></svg>플러그인</button>' : ''}
     <button type="button" data-act="${S.installEvt ? 'install-now' : 'install-help'}"><svg><use href="#i-home"/></svg>${S.installEvt ? '앱 설치' : '홈 화면에 추가'}</button>
     <button type="button" data-nav="settings"><svg><use href="#i-gear"/></svg>설정</button>
@@ -4346,7 +4352,8 @@ function applyTheme(t) {
     slot.dataset.cur = want;
     slot.innerHTML = logoInner(slot.dataset.logo, logo, title);
   });
-  if (t === S.theme) rememberBrand(logo, title);
+  // 알림 아이콘에는 저장된 사이트 로고만(사이트 관리에서 고치는 중인 미리 보기는 빼고)
+  if (S.theme) rememberBrand(S.theme.logoUrl && SAFE_URL.test(S.theme.logoUrl) ? S.theme.logoUrl : '', S.theme.siteTitle || CFG.title);
 }
 
 // ───────────── 로고: 기본 리치 그림이 보이는 곳마다 꾸미기의 로고로 ─────────────
@@ -4372,16 +4379,47 @@ function rememberBrand(logo, title) {
   caches.open('lychee-meta').then(c => c.put('brand', new Response(JSON.stringify({ logo, title })))).catch(() => {});
 }
 
-/** 상대가 바꾼 꾸미기가 폴링으로 들어왔을 때 */
-function receiveTheme(theme, v) {
-  if (v == null || Number(v) === S.themeV) return;
-  S.themeV = Number(v);
-  if (!theme) return;
-  S.theme = theme;
-  const editing = S.view && S.view.name === 'theme';
-  if (editing && S.themeDirty) { toast('상대가 꾸미기를 변경했습니다. 지금 저장하면 내 변경 사항으로 덮어씁니다.'); return; }
-  applyTheme(theme);
-  if (editing) { S.themeDraft = clone(theme); renderThemeForm(); }
+// ───────────── 사이트 꾸미기와 내 꾸미기 ─────────────
+// S.theme: 사이트 꾸미기(사이트 이름·로고·추가한 글꼴 + 기본 꾸미기, 두 사람 공용). 로그인 화면도 이것으로 그립니다.
+// S.mine: 내 꾸미기(색·배경·글꼴 고르기·글자 크기와 간격). 없으면(null) 사이트 기본 꾸미기를 씁니다.
+const LOOK_KEYS = ['preset', 'colors', 'bg', 'type'];
+function lookOf(t) { const o = {}; LOOK_KEYS.forEach(k => { o[k] = clone(t[k]); }); return o; }
+/** 지금 화면에 입힐 꾸미기: 사이트 꾸미기 위에 내 꾸미기 */
+function shownTheme() { return S.token && S.mine ? Object.assign(clone(S.theme), lookOf(S.mine)) : S.theme; }
+function setMine(m) {
+  S.mine = m || null;
+  if (S.mine) store.set(K.mine, JSON.stringify(S.mine)); else store.del(K.mine);
+}
+function storedMine() {
+  try { const m = JSON.parse(store.get(K.mine) || 'null'); return m && typeof m === 'object' && m.type ? m : null; } catch (e) { return null; }
+}
+const isThemeEditor = name => name === 'theme' || name === 'siteadmin';
+/** 편집을 시작할 값: 사이트 관리는 사이트 꾸미기, 꾸미기는 지금 보이는 내 꾸미기 */
+function editorBase() { return clone(S.themeMode === 'site' ? S.theme : shownTheme()); }
+const SITE_KEYS = ['siteTitle', 'showTitle', 'logoUrl', 'fonts'];
+function siteIdentity(t) { const o = {}; SITE_KEYS.forEach(k => { o[k] = clone(t[k]); }); return o; }
+
+/** 꾸미기가 바뀌었을 때(상대가 사이트 관리를 저장, 내 다른 기기에서 내 꾸미기를 저장). mine이 undefined면 내 꾸미기는 그대로 */
+function receiveTheme(theme, v, mine) {
+  const vChanged = v != null && Number(v) !== S.themeV;
+  if (vChanged) S.themeV = Number(v);
+  const before = JSON.stringify([S.theme, S.mine]);
+  const beforeMine = JSON.stringify(S.mine);
+  if (vChanged && theme) S.theme = theme;
+  if (mine !== undefined && S.token) setMine(mine); // 처음 열 때(서버 답)는 번호가 같아도 내 꾸미기를 맞춥니다
+  if (JSON.stringify([S.theme, S.mine]) === before) return; // 상대가 자기 꾸미기만 바꿈
+  const editing = S.view && isThemeEditor(S.view.name) && S.themeDraft;
+  if (editing && S.themeDirty) {
+    if (S.themeMode === 'site') { toast('사이트 관리가 다른 곳에서 변경되었습니다. 지금 저장하면 내 변경 사항으로 덮어씁니다.'); return; }
+    // 내 꾸미기를 고치는 중: 사이트 이름·로고·글꼴은 새 값으로, 고치던 색·글자는 그대로
+    Object.assign(S.themeDraft, siteIdentity(theme));
+    applyTheme(S.themeDraft);
+    renderThemeForm();
+    if (JSON.stringify(S.mine) !== beforeMine) toast('다른 기기에서 내 꾸미기가 변경되었습니다. 지금 저장하면 내 변경 사항으로 덮어씁니다.');
+    return;
+  }
+  if (editing) { S.themeDraft = editorBase(); applyTheme(S.themeDraft); renderThemeForm(); return; }
+  applyTheme(shownTheme());
 }
 
 /** 내보내기(웹 페이지 로그)에 지금 꾸미기를 입힙니다 */
@@ -4459,12 +4497,22 @@ function parseFontInput(text, fam) {
   return { font: out };
 }
 
-// 꾸미기 화면
-function renderTheme(el) {
-  S.themeDraft = clone(S.theme);
+// 꾸미기 화면(내 꾸미기)과 사이트 관리(사이트 이름·로고·추가한 글꼴·기본 꾸미기): 같은 편집기를 씁니다
+function renderTheme(el) { renderThemeEditor(el, 'me'); }
+function renderSiteAdmin(el) { renderThemeEditor(el, 'site'); }
+function renderThemeEditor(el, mode) {
+  S.themeMode = mode;
+  S.themeDraft = editorBase();
   S.themeDirty = false;
+  S.followSite = false;
+  if (mode === 'site') applyTheme(S.themeDraft); // 사이트 관리에서는 기본 꾸미기를 보여 줍니다
+  const site = mode === 'site';
   el.innerHTML = `<div class="page theme-head">
-      <p class="lead">이곳에서 변경한 꾸미기는 두 사람 모두에게 똑같이 적용됩니다. 변경 내용은 바로 표시되며, <b>저장</b>해야 상대 화면에도 적용됩니다.</p>
+      ${site
+        ? `<p class="lead">사이트 이름·로고·추가한 글꼴은 두 사람 모두에게 적용됩니다. 아래 <b>기본 꾸미기</b>는 로그인 화면과, 꾸미기를 따로 정하지 않은 사람에게 보입니다. 두 사람 모두 변경할 수 있으며 <b>저장</b>해야 적용됩니다.</p>
+      <p class="hint-line">${esc(settingsSec('site').sub())}는 <button type="button" class="link-btn" data-act="go-settings-site">설정 → 사이트</button>에서 변경합니다.</p>`
+        : `<p class="lead">이곳의 꾸미기는 나에게만 적용됩니다. 변경 내용은 바로 표시되며, <b>저장</b>해야 내 다른 기기에도 적용됩니다.</p>
+      <p class="hint-line">사이트 이름·로고·글꼴 추가와 처음 보이는 기본 꾸미기는 <button type="button" class="link-btn" data-nav="siteadmin">사이트 관리</button>에서 변경합니다.</p>`}
       <div class="theme-io">
         <button type="button" class="btn" data-act="theme-export">파일로 내보내기</button>
         <button type="button" class="btn" data-act="theme-export-drive">드라이브에 저장</button>
@@ -4476,12 +4524,13 @@ function renderTheme(el) {
         <div class="row"><button type="button" class="btn" data-act="theme-code-load">이 코드 불러오기</button>
           <span class="hint-line">현재 꾸미기가 코드로 담겨 있습니다. 전체를 복사해 보내거나, 받은 코드를 붙여넣고 불러오세요.</span></div>
       </div>
-      <p class="hint-line">불러온 테마는 미리 보기만 가능하며, 저장해야 적용됩니다. 업로드한 배경·로고 이미지는 주소로 저장되므로, 원래 드라이브 파일이 삭제되면 표시되지 않습니다.</p>
+      <p class="hint-line">${site ? '불러온 테마는 미리 보기만 가능하며, 저장해야 적용됩니다. 업로드한 배경·로고 이미지는 주소로 저장되므로, 원래 드라이브 파일이 삭제되면 표시되지 않습니다.'
+        : '불러온 테마는 미리 보기만 가능하며, 저장해야 적용됩니다. 테마의 색·배경·글자 설정만 불러오며, 로고·사이트 이름·추가 글꼴은 사이트 관리에서 불러옵니다.'}</p>
     </div>
     <div class="page theme-page" id="theme-page"></div>
     <div class="theme-bar">
       <span id="theme-state" class="theme-state"></span>
-      <button type="button" class="link-btn" data-act="theme-default">기본값으로</button>
+      <button type="button" class="link-btn" data-act="theme-default">${site ? '기본값으로' : '사이트 기본값으로'}</button>
       <button type="button" class="btn" data-act="theme-revert">되돌리기</button>
       <button type="button" class="btn btn-primary" data-act="theme-save">저장</button>
     </div>`;
@@ -4498,7 +4547,8 @@ function renderTheme(el) {
 function themeState() {
   const el = $('#theme-state');
   if (!el) return;
-  el.textContent = S.themeDirty ? '저장하지 않은 변경 사항이 있습니다' : '저장된 꾸미기입니다';
+  el.textContent = S.themeDirty ? (S.followSite ? '저장하면 사이트 기본 꾸미기를 사용합니다' : '저장하지 않은 변경 사항이 있습니다')
+    : S.themeMode === 'me' && !S.mine ? '사이트 기본 꾸미기를 사용하고 있습니다' : '저장된 꾸미기입니다';
   el.classList.toggle('dirty', !!S.themeDirty);
   const rv = $('[data-act="theme-revert"]');
   if (rv) rv.disabled = !S.themeDirty;
@@ -4540,8 +4590,28 @@ function renderThemeForm() {
     id: 0, userId: S.me.id, createdAt: now(), replyToId: 0, rootId: 0, mentions: [], editedAt: 0,
     content: '성문 앞에서 그는 잠시 하늘을 올려다보았다.\n“늦었군. 해가 지기 전에 숲을 지나야 해.”\n글자 크기, 줄 간격, 자간을 변경하면 이 글에 바로 반영됩니다.',
   };
+  const site = S.themeMode === 'site';
   page.innerHTML = `
     <form id="theme-form" class="stack" novalidate>
+      ${site ? `<h3>로고와 사이트 이름</h3>
+      ${imgField('logo-url', 'logo', d.logoUrl, 'logo-prev', '또는 로고 이미지 주소 (https://…)')}
+      <label>사이트 이름 <small>비워 두면 ‘${esc(CFG.title)}’</small><input name="site-title" maxlength="30" value="${esc(d.siteTitle)}"></label>
+      <label class="check"><input type="checkbox" name="show-title"${d.showTitle !== false ? ' checked' : ''}><span>로고를 넣었을 때 사이트 이름도 함께 표시</span></label>
+
+      <h3>글꼴 추가</h3>
+      <p class="hint-line">추가한 글꼴은 두 사람 모두 꾸미기에서 고를 수 있습니다.</p>
+      ${d.fonts.length ? `<div class="font-list">${d.fonts.map(f => `<div class="font-row"><span class="font-name">${esc(f.name)}</span>
+        <small>${esc(f.family)} (${f.kind === 'css' ? 'CSS 주소' : `파일 ${f.files.length}개`})</small>
+        <button type="button" class="link-btn" data-font-del="${esc(f.id)}">제거</button></div>`).join('')}</div>` : ''}
+      <div class="font-add">
+        <label>글꼴 추가 <small>눈누 등에서 복사한 @font-face 코드를 그대로 붙여넣거나, 글꼴 CSS·파일 주소를 입력하세요. 8개까지</small>
+          <textarea class="field" name="font-src" rows="4" spellcheck="false" placeholder="@font-face { font-family: '글꼴이름'; src: url('https://….woff2') format('woff2'); }"></textarea></label>
+        <label>글꼴 이름 (font-family) <small>코드에 포함되어 있으면 비워 두어도 됩니다</small><input name="font-family" spellcheck="false"></label>
+        <div class="row"><button type="button" class="btn" data-act="font-add"${d.fonts.length >= 8 ? ' disabled' : ''}>글꼴 추가</button><span class="form-err" id="font-err" role="alert"></span></div>
+      </div>
+
+      <h2 class="theme-sub">기본 꾸미기</h2>
+      <p class="hint-line">로그인 화면과, 꾸미기를 따로 정하지 않은 사람에게 보입니다.</p>` : ''}
       <h3>색</h3>
       <div class="presets" role="group" aria-label="색 조합">
         <button type="button" class="preset" data-preset="auto" aria-pressed="${d.preset === 'auto'}"><span class="preset-sw auto"></span>기기 설정 따라가기</button>
@@ -4568,26 +4638,13 @@ function renderThemeForm() {
       ${slider('bg-dim', '배경 흐리게', d.bg.dim, 0, 85, 1, '%')}
       ${slider('bg-panel', '글 영역 불투명도', d.bg.panel, 50, 100, 1, '%')}
 
-      <h3>로고와 사이트 이름</h3>
-      ${imgField('logo-url', 'logo', d.logoUrl, 'logo-prev', '또는 로고 이미지 주소 (https://…)')}
-      <label>사이트 이름 <small>비워 두면 ‘${esc(CFG.title)}’</small><input name="site-title" maxlength="30" value="${esc(d.siteTitle)}"></label>
-      <label class="check"><input type="checkbox" name="show-title"${d.showTitle !== false ? ' checked' : ''}><span>로고를 넣었을 때 사이트 이름도 함께 표시</span></label>
-
       <h3>글꼴</h3>
       <div class="font-selects">
         <label>본문 <small>글, 소개, 글쓰기 칸</small><select name="f-body">${fontOptions(d.type.body.font, d)}</select></label>
         <label>화면 <small>메뉴, 버튼, 이름</small><select name="f-ui">${fontOptions(d.type.ui.font, d)}</select></label>
         <label>제목 <small>사이트 이름, 프로필 이름</small><select name="f-display">${fontOptions(d.type.display.font, d)}</select></label>
       </div>
-      ${d.fonts.length ? `<div class="font-list">${d.fonts.map(f => `<div class="font-row"><span class="font-name">${esc(f.name)}</span>
-        <small>${esc(f.family)} (${f.kind === 'css' ? 'CSS 주소' : `파일 ${f.files.length}개`})</small>
-        <button type="button" class="link-btn" data-font-del="${esc(f.id)}">제거</button></div>`).join('')}</div>` : ''}
-      <div class="font-add">
-        <label>글꼴 추가 <small>눈누 등에서 복사한 @font-face 코드를 그대로 붙여넣거나, 글꼴 CSS·파일 주소를 입력하세요. 8개까지</small>
-          <textarea class="field" name="font-src" rows="4" spellcheck="false" placeholder="@font-face { font-family: '글꼴이름'; src: url('https://….woff2') format('woff2'); }"></textarea></label>
-        <label>글꼴 이름 (font-family) <small>코드에 포함되어 있으면 비워 두어도 됩니다</small><input name="font-family" spellcheck="false"></label>
-        <div class="row"><button type="button" class="btn" data-act="font-add"${d.fonts.length >= 8 ? ' disabled' : ''}>글꼴 추가</button><span class="form-err" id="font-err" role="alert"></span></div>
-      </div>
+      ${site ? '' : `<p class="hint-line">글꼴은 <button type="button" class="link-btn" data-nav="siteadmin">사이트 관리</button>에서 추가합니다.</p>`}
 
       <h3>글자 크기와 간격</h3>
       <div class="theme-sample compact">${postHTML(sample, { inThread: true })}</div>
@@ -4617,9 +4674,11 @@ function readThemeForm(form) {
     url: f['bg-url'].value.trim(), fit: f['bg-fit'].value, fixed: f['bg-fixed'].checked,
     dim: Number(f['bg-dim'].value), panel: Number(f['bg-panel'].value),
   };
-  d.logoUrl = f['logo-url'].value.trim();
-  d.siteTitle = f['site-title'].value.trim();
-  d.showTitle = f['show-title'].checked;
+  if (f['logo-url']) {
+    d.logoUrl = f['logo-url'].value.trim();
+    d.siteTitle = f['site-title'].value.trim();
+    d.showTitle = f['show-title'].checked;
+  }
   d.type = {
     body: { font: f['f-body'].value, size: Number(f['b-size'].value), line: Number(f['b-line'].value), track: Number(f['b-track'].value) },
     ui: { font: f['f-ui'].value, size: Number(f['u-size'].value), track: Number(f['u-track'].value) },
@@ -4629,6 +4688,7 @@ function readThemeForm(form) {
 
 function themeChanged() {
   S.themeDirty = true;
+  S.followSite = false;
   applyTheme(S.themeDraft);
   themeState();
 }
@@ -4733,21 +4793,40 @@ async function uploadThemeImage(inp, form) {
 function themeReset(next, markDirty) {
   S.themeDraft = next;
   S.themeDirty = !!markDirty;
-  applyTheme(markDirty ? next : S.theme);
+  applyTheme(next);
   renderThemeForm();
+}
+/** 기본값 단추: 사이트 관리는 기본 꾸미기를 처음 상태로(사이트 이름·로고·글꼴은 그대로), 꾸미기는 사이트 기본 꾸미기 사용 */
+function themeDefault() {
+  if (S.themeMode === 'site') return themeReset(Object.assign(clone(THEME_DEFAULT), siteIdentity(S.themeDraft)), true);
+  themeReset(clone(S.theme), true);
+  S.followSite = true;
+  themeState();
 }
 
 async function saveTheme(btn) {
   btn.disabled = true;
   try {
-    const r = await call('apiSaveTheme', S.token, S.themeDraft);
-    S.theme = r.theme;
+    if (S.themeMode === 'site') {
+      const r = await call('apiSaveTheme', S.token, S.themeDraft);
+      S.theme = r.theme;
+      S.themeV = r.themeV;
+      S.themeDraft = clone(r.theme);
+      S.themeDirty = false;
+      applyTheme(S.themeDraft);
+      renderThemeForm();
+      toast('사이트 관리를 저장했습니다. 상대 화면에도 곧 적용됩니다.');
+      return;
+    }
+    const r = await call('apiSaveMyTheme', S.token, S.followSite ? null : lookOf(S.themeDraft));
+    setMine(r.myTheme);
     S.themeV = r.themeV;
-    S.themeDraft = clone(r.theme);
     S.themeDirty = false;
-    applyTheme(S.theme);
+    S.followSite = false;
+    S.themeDraft = editorBase();
+    applyTheme(shownTheme());
     renderThemeForm();
-    toast('꾸미기를 저장했습니다. 상대 화면에도 곧 적용됩니다.');
+    toast(S.mine ? '꾸미기를 저장했습니다.' : '사이트 기본 꾸미기를 사용합니다.');
   } catch (e) {
     handleErr(e);
   } finally {
@@ -4833,10 +4912,10 @@ function loadThemeText(text) {
     toast(e instanceof SyntaxError ? '테마 코드를 읽지 못했습니다. 처음부터 끝까지 전체를 붙여넣었는지 확인해 주세요.' : errMsg(e));
     return;
   }
-  S.themeDraft = theme;
+  S.themeDraft = S.themeMode === 'site' ? theme : Object.assign(clone(S.theme), lookOf(theme));
   themeChanged();
   renderThemeForm();
-  $('#theme-code').value = themeCode(theme);
+  $('#theme-code').value = themeCode(S.themeDraft);
   toast('테마를 불러왔습니다. 확인 후 저장하면 적용됩니다.');
 }
 
@@ -5526,14 +5605,14 @@ async function poll() {
 
 async function applyPoll(r) {
   S.skew = r.now - Date.now();
-  receiveTheme(r.theme, r.themeV);
+  receiveTheme(r.theme, r.themeV, r.myTheme);
   if (r.resync) { await resync(); return false; }
   let usersChanged = false;
   if (r.users) usersChanged = setUsers(r.users);
   if (r.bot && setBot(r.bot)) usersChanged = true;
   // 플러그인 테마가 바뀌면 꾸미기 화면의 프리셋도 다시 그립니다(고치던 내용은 S.themeDraft에 그대로)
   if (r.code && setCodeState(r.code)) usersChanged = true;
-  if (r.plugins && setPlugins(r.plugins) && S.view && S.view.name === 'theme' && S.themeDraft && $('#theme-form')) renderThemeForm();
+  if (r.plugins && setPlugins(r.plugins) && S.view && isThemeEditor(S.view.name) && S.themeDraft && $('#theme-form')) renderThemeForm();
   if (r.aus && setAus(r.aus)) {
     usersChanged = true;
     if (S.view && S.view.name === 'aus' && $('#modal').hidden) go('aus', {}, { replace: true, restore: true, noHistory: true });
@@ -5694,7 +5773,7 @@ function loadBootstrap(r, merge) {
   S.pluginsSig = '';
   setPlugins(r.plugins || []);
   // 저장해 둔 화면으로 먼저 열었으면, 받은 플러그인 테마로 꾸미기 프리셋을 다시 그립니다
-  if (hadThemes !== JSON.stringify(S.plugins) && S.view && S.view.name === 'theme' && S.themeDraft && $('#theme-form')) renderThemeForm();
+  if (hadThemes !== JSON.stringify(S.plugins) && S.view && isThemeEditor(S.view.name) && S.themeDraft && $('#theme-form')) renderThemeForm();
   S.ausSig = '';
   setAus(r.aus || []);
   if (!merge) { S.lists = {}; S.auNew = new Set(); }
@@ -5721,7 +5800,7 @@ async function boot(isNew, refresh) {
     const sigBefore = S.usersSig + '\n' + S.ausSig;
     loadBootstrap(r, true);
     const peopleChanged = S.usersSig + '\n' + S.ausSig !== sigBefore;
-    receiveTheme(r.theme, r.themeV);
+    receiveTheme(r.theme, r.themeV, r.myTheme);
     setRefreshing(false);
     updateBadges();
     renderPresence();
@@ -5742,7 +5821,7 @@ async function boot(isNew, refresh) {
   }
   setRefreshing(false);
   loadBootstrap(r);
-  receiveTheme(r.theme, r.themeV);
+  receiveTheme(r.theme, r.themeV, r.myTheme);
   $('#auth').hidden = true;
   $('#shell').hidden = false;
   $('#boot').hidden = true;
@@ -5822,7 +5901,7 @@ function showFromSnap(s) {
   const hash = STATIC ? location.hash : (CFG.openPost ? '#/post/' + CFG.openPost : '');
   CFG.openPost = 0;
   loadBootstrap(s.r);
-  receiveTheme(s.r.theme, s.r.themeV);
+  receiveTheme(s.r.theme, s.r.themeV); // 내 꾸미기는 저장해 둔 화면보다 따로 적어 둔 것(K.mine)이 최신
   $('#auth').hidden = true;
   $('#shell').hidden = false;
   $('#boot').hidden = true;
@@ -5856,6 +5935,8 @@ function logoutLocal() {
   S.view = null;
   S.stack = [];
   S.thread = S.prof = S.notif = S.bm = null;
+  setMine(null);
+  applyTheme(S.theme); // 로그인 화면은 사이트 기본 꾸미기
   if (STATIC) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* noop */ } }
   closeModal();
   showAuth();
@@ -6049,8 +6130,9 @@ function onAct(act, el) {
     case 'clear-import': return clearMyImport();
     case 'run-import': return runImport(el);
     case 'theme-save': return saveTheme(el);
-    case 'theme-revert': return themeReset(clone(S.theme), false);
-    case 'theme-default': return themeReset(Object.assign(clone(THEME_DEFAULT), { fonts: clone(S.themeDraft.fonts) }), true);
+    case 'theme-revert': S.followSite = false; return themeReset(editorBase(), false);
+    case 'theme-default': return themeDefault();
+    case 'go-settings-site': return go('settings', { section: 'site' });
     case 'font-add': return addFont();
     case 'theme-export': return exportThemeFile(false, el);
     case 'theme-export-drive': return exportThemeFile(true, el);
@@ -6088,9 +6170,10 @@ async function start() {
   const injected = window.APP_THEME || (cached ? { theme: cached.theme, v: cached.themeV } : {});
   S.theme = injected.theme || clone(THEME_DEFAULT);
   S.themeV = Number(injected.v) || 0;
+  S.mine = S.token ? storedMine() : null; // 내 꾸미기는 이 기기에 적어 둔 것부터(서버 답이 오면 맞춤)
   const savedAu = store.get(K.homeAu);
   S.homeAu = savedAu && /^(all|\d+)$/.test(savedAu) ? savedAu : 'all';
-  applyTheme(S.theme);
+  applyTheme(shownTheme());
   bindGlobal();
   bindAuth();
   setStrands();

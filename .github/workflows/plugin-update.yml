@@ -1,0 +1,37 @@
+# 플러그인 모두 업데이트: 설치한 코드 플러그인(plugins/ 폴더)을 모두 새 판으로 바꿉니다.
+# 쓰는 법: 이 저장소 → Actions → '플러그인 모두 업데이트' → Run workflow
+# 바뀌면 Cloudflare가 자동으로 다시 배포합니다(1~3분). 써 둔 플러그인 자료는 그대로 남습니다.
+# 리치 본체도 새 판이 필요할 수 있으니, [업데이트 받기]를 먼저 실행하는 것이 안전합니다.
+# (봇 명령·테마 같은 설정형 플러그인은 사이트의 설정 → 플러그인에서 [업데이트]를 누릅니다)
+name: 플러그인 모두 업데이트
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 새 판 받기
+        id: get
+        run: node tools/plugin-update.mjs
+      - name: 묶어 보기(문제가 있으면 여기서 멈춰요)
+        run: node tools/build-plugins.mjs
+      - name: 저장소에 넣기
+        env:
+          UPDATED: ${{ steps.get.outputs.updated }}
+        run: |
+          git config user.name "lychee-plugins"
+          git config user.email "lychee-plugins@users.noreply.github.com"
+          git add plugins
+          if git diff --cached --quiet; then
+            echo "모두 최신 판입니다."
+            exit 0
+          fi
+          git commit -m "플러그인 업데이트: ${UPDATED:-받은 곳 기록}"
+          git push origin HEAD
+          echo "업데이트했습니다. Cloudflare가 곧 다시 배포합니다."

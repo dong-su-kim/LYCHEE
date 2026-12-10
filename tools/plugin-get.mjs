@@ -2,7 +2,8 @@
 // 쓰는 법: node tools/plugin-get.mjs <원본> [카탈로그 주소]
 //   <원본>: 카탈로그 id(예: poll) · plugin.json 주소 · 플러그인 폴더 주소 · GitHub 폴더 주소(https://github.com/계정/저장소/tree/main/plugins/poll)
 //   카탈로그 주소를 안 주면 wrangler.toml의 PLUGIN_CATALOG를 씁니다
-// 받은 파일은 plugins/<id>/ 에 넣습니다(같은 id가 있으면 새 판으로 바꿈). 저장소에 올리는 일(git)은 워크플로가 합니다.
+// 받은 파일은 plugins/<id>/ 에 넣습니다(같은 id가 있으면 새 판으로 바꿈). 받은 곳은 plugins/<id>/source.json에 적어 둡니다.
+// 저장소에 올리는 일(git)은 워크플로가 합니다.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +76,8 @@ for (const k of ['server', 'client', 'style']) {
   if (!FILE_RE.test(String(m[k]))) fail(`${k} 파일 이름이 올바르지 않습니다(${m[k]}).`);
   files[m[k]] = await get(base + m[k], `${k} 파일(${m[k]})`);
 }
+// 받은 곳을 적어 둡니다([플러그인 모두 업데이트]가 같은 곳에서 새 판을 받음)
+files['source.json'] = JSON.stringify({ from: src, base }, null, 2) + '\n';
 const dir = path.join(ROOT, 'plugins', m.id);
 const had = fs.existsSync(dir);
 fs.rmSync(dir, { recursive: true, force: true });

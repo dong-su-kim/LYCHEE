@@ -285,7 +285,7 @@ bucket_name = "lychee-media"
 | 위치 | 적용 범위 | 비고 |
 | --- | --- | --- |
 | 사이트의 [더보기] > [플러그인] > [카탈로그] | 사이트 화면의 [카탈로그 목록 보기] | 비워 두고 저장하면 PLUGIN_CATALOG 값을 씁니다 |
-| `wrangler.toml`의 PLUGIN_CATALOG | 사이트 화면의 기본값, [플러그인 설치]의 카탈로그 id | 8.1 |
+| `wrangler.toml`의 PLUGIN_CATALOG | 사이트 화면의 기본값, [플러그인 설치]의 카탈로그 id | 기본값은 리치 플러그인 모음(`LYCHEE-PLUGIN`)의 카탈로그입니다(8.1) |
 
 ### 7.2 설정형 플러그인 설치
 
@@ -311,7 +311,7 @@ bucket_name = "lychee-media"
 6. 실행 기록의 요약(Summary)에서 설치한 플러그인의 이름, 판, 권한을 확인합니다.
 
 - 왼쪽 목록에 [플러그인 설치]가 없으면 3.6에 따라 작업 파일을 넣습니다.
-- 카탈로그 id로 설치하려면 `wrangler.toml`의 PLUGIN_CATALOG에 카탈로그 주소가 있어야 합니다. 주소가 없으면 플러그인 폴더 주소를 입력합니다.
+- 카탈로그 id는 `wrangler.toml`의 PLUGIN_CATALOG에 적힌 카탈로그에서 찾습니다. 기본값은 리치 플러그인 모음입니다. 카탈로그에 없는 플러그인은 플러그인 폴더 주소를 입력합니다.
 - 플러그인 폴더 주소는 GitHub 폴더 주소(`https://github.com/<사용자 이름>/<저장소>/tree/main/plugins/poll`)와 `plugin.json` 주소를 모두 받습니다.
 - 같은 플러그인을 다시 설치하면 새 판으로 바뀝니다.
 - 플러그인 코드에 문법 오류가 있으면 저장소에 올리기 전에 작업이 멈춥니다. 사이트는 바뀌지 않습니다.
@@ -339,9 +339,15 @@ watch_dir = "plugins"
 3. 새 버전 압축 파일에서 `.github/workflows/plugin-install.yml`과 `plugin-remove.yml`을 찾습니다.
 4. 사용자 저장소의 `.github/workflows` 폴더를 열고 [Add file] > [Upload files]로 두 파일을 올립니다.
 
+카탈로그 id로 코드형 플러그인을 설치하려면 `wrangler.toml`의 `[vars]` 아래에 다음 줄도 추가합니다. 이 줄이 없으면 [플러그인 설치]에 플러그인 폴더 주소(예: `https://github.com/dong-su-kim/LYCHEE-PLUGIN/tree/main/plugins/dday`)를 입력합니다.
+
+```toml
+PLUGIN_CATALOG = "https://raw.githubusercontent.com/dong-su-kim/LYCHEE-PLUGIN/main/index.json"
+```
+
 ### 7.6 플러그인 만들기
 
-플러그인 형식, 서버와 화면에서 쓸 수 있는 기능, 카탈로그 게시 방법은 플러그인 모음 저장소(`lychee-plugins`)의 `README.md`에 있습니다.
+플러그인 형식, 서버와 화면에서 쓸 수 있는 기능, 카탈로그 게시 방법은 리치 플러그인 모음 저장소(https://github.com/dong-su-kim/LYCHEE-PLUGIN)의 `README.md`에 있습니다.
 
 ## 8. 설정 변경
 
@@ -364,7 +370,7 @@ watch_dir = "plugins"
 | PW_ITERATIONS | 비밀번호 계산 반복 횟수 | 600000 |
 | SITE_URL | 사용자 지정 도메인 주소 | 없음(필요할 때 대시보드에서 추가) |
 | ALLOWED_ORIGINS | 화면을 다른 주소에 별도로 올린 경우 그 주소 | 없음(필요할 때 대시보드에서 추가) |
-| PLUGIN_CATALOG | 기본 플러그인 카탈로그(`index.json`) 주소(7.1) | 없음(`wrangler.toml`의 `# PLUGIN_CATALOG` 줄에서 #를 지우고 입력) |
+| PLUGIN_CATALOG | 기본 플러그인 카탈로그(`index.json`) 주소(7.1) | 리치 플러그인 모음의 카탈로그(`https://raw.githubusercontent.com/dong-su-kim/LYCHEE-PLUGIN/main/index.json`) |
 
 - SITE_URL이 없으면 사이트는 처음 접속한 주소를 사이트 주소로 기억합니다.
 - PW_ITERATIONS를 늘리면 각 사용자의 다음 로그인 때 새 반복 횟수로 바뀌며, 비밀번호는 그대로 사용합니다.
@@ -443,7 +449,7 @@ npm run deploy
 1. GitHub에서 [New repository]를 누르고, 이름을 `lychee`, 공개 범위를 [Public]으로 지정하여 저장소를 만듭니다.
 2. 배포 파일의 압축을 풀고 다음 명령으로 올립니다. 숨김 파일(`.github`, `.dev.vars.example`, `.gitignore`)이 반드시 포함되어야 합니다.
 3. `README.md`의 설치 버튼 주소와 `UPSTREAM` 파일의 `OWNER`를 배포자의 GitHub 사용자 이름으로 변경합니다.
-4. 플러그인 카탈로그를 제공하려면 `wrangler.toml`의 PLUGIN_CATALOG에 카탈로그 주소(`https://raw.githubusercontent.com/<사용자 이름>/lychee-plugins/main/index.json`)를 입력합니다.
+4. 플러그인 카탈로그를 직접 운영하려면 `wrangler.toml`의 PLUGIN_CATALOG를 그 카탈로그 주소(`https://raw.githubusercontent.com/<사용자 이름>/<저장소>/main/index.json`)로 바꿉니다. 바꾸지 않으면 리치 플러그인 모음을 씁니다.
 5. 설치 버튼으로 시험 설치를 한 번 수행하여 동작을 확인합니다.
 
 ```bash

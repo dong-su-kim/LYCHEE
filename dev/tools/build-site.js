@@ -196,6 +196,8 @@ const CSP = [
     ? "connect-src 'self' https://script.google.com https://script.googleusercontent.com"
     : "connect-src 'self' https://*.workers.dev wss://*.workers.dev https://script.google.com https://script.googleusercontent.com" + apiOrigin()),
   "worker-src 'self'",
+  // 플러그인이 넣는 유튜브 플레이어(쿠키를 덜 쓰는 주소만). 예: 프로필 확장판의 테마곡
+  "frame-src https://www.youtube-nocookie.com",
   "manifest-src 'self'",
   "frame-ancestors 'none'",
   "base-uri 'self'",

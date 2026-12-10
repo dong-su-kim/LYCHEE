@@ -427,8 +427,13 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .p-fields dd { margin: 0; font: var(--body-size)/var(--body-line) var(--font-body); letter-spacing: var(--body-track); word-break: keep-all; overflow-wrap: anywhere; }
 .pf-fields { display: grid; gap: 8px; }
 .pf-field { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; }
-.p-tabs { display: flex; border-bottom: 1px solid var(--rule); }
-.p-tabs button { padding: 12px 20px; font-weight: 600; color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.p-tabs { display: flex; align-items: stretch; border-bottom: 1px solid var(--rule); }
+.p-tablist { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.p-tablist::-webkit-scrollbar { display: none; }
+.p-tabs button { padding: 12px 20px; font-weight: 600; color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.p-tabs .p-tab-go { display: flex; align-items: center; gap: 2px; padding-inline: 14px 12px; color: var(--ink); }
+.p-tablist + .p-tab-go { margin-left: auto; }
+.p-tab-go svg { width: 15px; height: 15px; transform: rotate(180deg); color: var(--muted); }
 .p-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--c); }
 @media (hover: hover) { .p-tabs button:hover { color: var(--ink); } }
 
@@ -957,6 +962,11 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
 
 /* 코드 플러그인이 더한 화면·탭·메뉴 */
 .rail-plugins { display: contents; }
+/* 플러그인 창: 머리 아래 내용에 좌우 여백 */
+.pl-modal { padding-bottom: 20px; }
+.pl-modal > :not(.modal-head) { margin-inline: 20px; }
+.pl-modal > .modal-head + * { margin-top: 10px; }
+.pl-ext:empty { display: none; }
 .pl-page, .pl-tab { min-width: 0; }
 .pl-tab { padding: 16px 20px 24px; }
 

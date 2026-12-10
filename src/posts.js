@@ -9,7 +9,7 @@ import { auth, publicUser, publicUsers, rowToUser } from './accounts.js';
 import { liveAusStmt, publicAus, publicAu, rowToAu, auId } from './aus.js';
 import { BOT_ID, BOT_META_SQL, botFromRows, publicBot, callsBot, runCommands } from './bot.js';
 import { PLUGINS_SQL, pluginsFromRows, botExtras, publicPlugins, publicCode, decoratePosts } from './plugins.js';
-import { parseTheme } from './theme.js';
+import { parseTheme, parseLook, MY_THEME_SQL } from './theme.js';
 import { cleanMedia, r2Keys, encMedia, decMedia, checkR2, attachStmt, dropR2, dropPostMedia, mediaInfo } from './media.js';
 
 const POLL_MAX_ROWS = 150; // 한 번에 받을 바뀐 글 수. 넘으면 처음부터 다시 받게 합니다
@@ -118,17 +118,20 @@ export async function apiBootstrap(c, token, client) {
     q(env, BOT_META_SQL),
     q(env, PLUGINS_SQL),
     q(env, 'SELECT b.post_id FROM sessions s JOIN bookmarks b ON b.user_id = s.user_id WHERE s.token_hash = ?', th),
+    q(env, MY_THEME_SQL, th),
   ]);
-  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows] = c.extra;
+  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows] = c.extra;
   const C = counterMap(cnt);
   const M = metaMap(meta);
   const remember = rememberSiteStmt(c, client, M.site_url);
   if (remember) { await remember.run(); M.site_url = (await first(env, "SELECT v FROM meta WHERE k = 'site_url'") || {}).v; }
   const [me, users, ausOut, pg, bot, media] = await Promise.all([publicUser(env, c.me), publicUsers(env, c.users), publicAus(env, aus), page(c, rows), botFromRows(env, botRows), mediaInfo(env, M.media_store)]);
+  const theme = parseTheme(M.theme);
   return {
     me, users, aus: ausOut, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
     posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
-    now: Date.now(), cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: C.theme_v || 0,
+    now: Date.now(), cfg: publicConfig(c, M.site_url), theme, themeV: C.theme_v || 0,
+    myTheme: parseLook(myRows[0] && myRows[0].v, theme.fonts),
     bookmarks: bmRows.map(r => Number(r.post_id)),
   };
 }
@@ -277,7 +280,11 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
   const [cnt, rows, botRows, plugRows] = c.extra;
   const C = counterMap(cnt);
   const out = { rev: C.rev || 0, now: Date.now(), themeV: C.theme_v || 0 };
-  if (Number(themeV) !== out.themeV) out.theme = parseTheme((await first(env, "SELECT v FROM meta WHERE k = 'theme'") || {}).v);
+  if (Number(themeV) !== out.themeV) {
+    const [site, mine] = await batch(env, [q(env, "SELECT v FROM meta WHERE k = 'theme'"), q(env, "SELECT v FROM settings WHERE user_id = ? AND k = 'theme'", c.me.id)]);
+    out.theme = parseTheme(site[0] && site[0].v);
+    out.myTheme = parseLook(mine[0] && mine[0].v, out.theme.fonts);
+  }
   if (valid && out.rev === sinceRev) return out;
   // 처음 보는 번호(데이터를 옮겼거나 오래 쉬었음)이거나 바뀐 글이 너무 많으면 처음부터 다시 받게 합니다
   if (!valid || sinceRev > out.rev || rows.length > POLL_MAX_ROWS) {

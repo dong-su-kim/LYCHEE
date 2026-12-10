@@ -44,10 +44,10 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   const typed = await A.$eval('#thread-dock textarea', el => el.value);
   check('자동 완성으로 @bot 이 들어감', /@bot \[선택\]/.test(typed), typed);
   await A.click('#thread-dock button[type=submit]');
-  await A.waitForSelector('#thread-list .post .bot-tag', { timeout: 8000 });
+  await A.waitForSelector('#thread-list .post .post-av[data-uid="-1"]', { timeout: 8000 });
   await A.waitForTimeout(400);
   const botPost = await A.evaluate(() => {
-    const el = [...document.querySelectorAll('#thread-list .post')].find(p => p.querySelector('.bot-tag'));
+    const el = [...document.querySelectorAll('#thread-list .post')].find(p => p.querySelector('.post-av[data-uid="-1"]'));
     return el && { name: el.querySelector('.name strong').textContent, html: el.querySelector('.post-text').innerHTML, acts: [...el.querySelectorAll('.post-actions .link-btn')].map(x => x.textContent) };
   });
   check('보내자마자 봇 답글이 보임(봇 표시)', botPost && botPost.name === '봇', botPost);
@@ -58,9 +58,9 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await A.screenshot({ path: SHOTS + '/bot-1-thread-pc.png' });
 
   // 2) 상대 화면(모바일)에 실시간으로
-  await B.waitForFunction(() => !!document.querySelector('#thread-list .post .bot-tag'), null, { timeout: 12000 });
+  await B.waitForFunction(() => !!document.querySelector('#thread-list .post .post-av[data-uid="-1"]'), null, { timeout: 12000 });
   await B.waitForTimeout(400);
-  const bActs = await B.evaluate(() => [...document.querySelectorAll('#thread-list .post')].find(p => p.querySelector('.bot-tag')).querySelectorAll('.post-actions [data-act="delete"]').length);
+  const bActs = await B.evaluate(() => [...document.querySelectorAll('#thread-list .post')].find(p => p.querySelector('.post-av[data-uid="-1"]')).querySelectorAll('.post-actions [data-act="delete"]').length);
   check('상대 화면에도 봇 답글이 바로 뜸', true);
   check('상대는 남이 부른 봇 답글을 지울 수 없음', bActs === 0);
   await B.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -68,7 +68,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await B.screenshot({ path: SHOTS + '/bot-2-thread-mobile.png' });
 
   // 3) 봇 이름을 누르면 안내 창 → [봇 설정]
-  await A.click('#thread-list .post:has(.bot-tag) .name');
+  await A.click('#thread-list .post:has(.post-av[data-uid="-1"]) .name');
   await A.waitForSelector('#modal:not([hidden]) .bot-help');
   const modal = await A.textContent('#modal .modal-card');
   check('봇을 누르면 프로필 대신 사용법 안내', /\[2d6\]/.test(modal) && /\[선택\]/.test(modal) && /@bot/.test(modal), modal);
@@ -122,8 +122,8 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await B.screenshot({ path: SHOTS + '/bot-6-list-mobile.png' });
 
   // 6) 내가 부른 봇 답글 지우기
-  await A.goto(BASE + '#/post/' + root.id); await A.waitForSelector('#thread-list .post .bot-tag'); await A.waitForTimeout(500);
-  await A.click('#thread-list .post:has(.bot-tag) [data-act="delete"]');
+  await A.goto(BASE + '#/post/' + root.id); await A.waitForSelector('#thread-list .post .post-av[data-uid="-1"]'); await A.waitForTimeout(500);
+  await A.click('#thread-list .post:has(.post-av[data-uid="-1"]) [data-act="delete"]');
   await A.waitForSelector('#modal:not([hidden])');
   check('봇 답글 지우기 확인 문구', /다시 굴릴 수 없습니다/.test(await A.textContent('#modal .modal-card')));
   await A.click('#modal .btn-danger, #modal [data-ok]').catch(async () => { await A.click('#modal button:has-text("삭제")'); });

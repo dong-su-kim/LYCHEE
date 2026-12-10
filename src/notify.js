@@ -17,6 +17,20 @@ export function notifyDefault() {
   return { email: '', events: 'mentions', onlyAway: true, preview: false };
 }
 
+// 앱 알림 조건은 기기마다(이메일은 계정마다). 기기 구독에 세 글자로 붙여 둡니다:
+// 알릴 글(m: 나를 부르거나 답글일 때, a: 모든 글), 보고 있을 때 보내지 않기(1/0), 글 앞부분 표시(1/0)
+const PREFS_RE = /^[am][01][01]$/;
+export function prefsCode(p) {
+  p = p || {};
+  return (p.events === 'all' ? 'a' : 'm') + (p.onlyAway === false ? '0' : '1') + (p.preview === true ? '1' : '0');
+}
+/** 기기의 조건(예전에 켠 기기처럼 없으면 계정 설정을 따름) */
+export function devicePrefs(d, n) {
+  n = n || notifyDefault();
+  const c = d && PREFS_RE.test(d.p || '') ? d.p : prefsCode(n);
+  return { events: c[0] === 'a' ? 'all' : 'mentions', onlyAway: c[1] === '1', preview: c[2] === '1' };
+}
+
 async function cleanNotify(env, f) {
   f = f || {};
   const out = notifyDefault();
@@ -59,7 +73,7 @@ async function notifyForClient(env, n, push) {
   return {
     email: n.email, events: n.events, onlyAway: n.onlyAway, preview: n.preview, mailQuota: null,
     mailReady: await helperReady(env),
-    push: { key: v.pub, devices: await Promise.all(push.map(async x => ({ id: await pushId(x.endpoint), label: x.label || '', at: x.at || 0 }))) },
+    push: { key: v.pub, devices: await Promise.all(push.map(async x => Object.assign({ id: await pushId(x.endpoint), label: x.label || '', at: x.at || 0 }, devicePrefs(x, n)))) },
   };
 }
 
@@ -95,7 +109,8 @@ export async function apiTestNotify(c, token) {
   const n = s.notify || notifyDefault();
   if (!(n.email || s.push.length)) throw new Error('알림 받을 곳을 먼저 저장해 주세요.');
   const info = await siteInfo(c);
-  return sendNotify(c, n, { title: info.name, text: '시험 알림입니다. 이 알림이 보이면 알림 설정이 완료된 것입니다.', url: linkUrl(info, 0), tag: 'rp-test' }, me.id, s.push, info);
+  return sendNotify(c, { email: n.email, push: s.push.map(sub => ({ sub })) },
+    { title: info.name, text: '시험 알림입니다. 이 알림이 보이면 알림 설정이 완료된 것입니다.', url: linkUrl(info, 0), tag: 'rp-test' }, me.id, info);
 }
 
 /** 이 기기에서 알림 켜기. sub: PushSubscription.toJSON() */
@@ -113,8 +128,10 @@ export async function apiSavePush(c, token, sub, label) {
   await takeRate(env, 'push_' + me.id, 40, 3600);
   await vapid(env);
   const s = await readSettings(env, me.id, c.extra[0]);
+  const old = s.push.find(x => x.endpoint === endpoint);
   const list = s.push.filter(x => x.endpoint !== endpoint);
-  list.push({ endpoint, p256dh, auth: authKey, label, at: Date.now() });
+  // 다시 등록(사이트를 열 때마다)해도 이 기기의 조건은 그대로. 처음 켜는 기기는 지금 계정 설정으로 시작
+  list.push({ endpoint, p256dh, auth: authKey, label, at: Date.now(), p: old && PREFS_RE.test(old.p || '') ? old.p : prefsCode(s.notify || notifyDefault()) });
   const keep = list.slice(-PUSH_MAX);
   await (await writePushStmt(env, me.id, keep)).run();
   return notifyForClient(env, s.notify, keep);
@@ -130,19 +147,32 @@ export async function apiDeletePush(c, token, endpoint) {
   return notifyForClient(c.env, s.notify, keep);
 }
 
-/** 정해 둔 곳들로 한꺼번에 보냅니다. 받는 곳마다 성공 여부를 돌려줍니다 */
-async function sendNotify(c, n, msg, uid, pushList, info) {
+/** 이 기기의 앱 알림 조건 저장. prefs: { events, onlyAway, preview } */
+export async function apiSavePushPrefs(c, token, endpoint, prefs) {
+  const me = await auth(c, token, mine(c.env));
+  endpoint = String(endpoint || '');
+  const s = await readSettings(c.env, me.id, c.extra[0]);
+  const d = s.push.find(x => x.endpoint === endpoint);
+  if (!d) throw new Error('이 기기의 앱 알림이 꺼져 있습니다. 먼저 이 기기에서 켜 주세요.');
+  d.p = prefsCode({ events: prefs && prefs.events, onlyAway: !!(prefs && prefs.onlyAway), preview: !!(prefs && prefs.preview) });
+  await (await writePushStmt(c.env, me.id, s.push)).run();
+  return notifyForClient(c.env, s.notify, s.push);
+}
+
+/** 정해 둔 곳들로 한꺼번에 보냅니다. 받는 곳마다 성공 여부를 돌려줍니다.
+ *  to: { email: 주소 또는 '', emailPreview, push: [{ sub, preview }] }, msg.more: 글 앞부분(받는 곳마다 표시 여부가 다름) */
+async function sendNotify(c, to, msg, uid, info) {
   const env = c.env;
-  const text = msg.text + (msg.url ? '\n\n' + msg.url : '');
+  const body = preview => msg.text + (preview && msg.more ? '\n\n' + msg.more : '');
   const jobs = [];
   const fail = via => e => ({ via, ok: false, error: String((e && e.message) || e) });
-  if (n.email) {
-    jobs.push(helperCall(env, 'mail', { to: n.email, subject: msg.title + ' 알림', body: text, name: msg.title })
+  if (to.email) {
+    jobs.push(helperCall(env, 'mail', { to: to.email, subject: msg.title + ' 알림', body: body(to.emailPreview) + (msg.url ? '\n\n' + msg.url : ''), name: msg.title })
       .then(() => ({ via: 'email', ok: true }), fail('email')));
   }
   // 웹 푸시는 기기에서만 풀리게 암호화해 보냅니다. 누르면 그 글로 갑니다
-  const data = { title: msg.title, body: msg.text, hash: msg.postId ? '#/post/' + msg.postId : '', tag: msg.tag || 'rp' };
-  for (const sub of pushList || []) {
+  for (const { sub, preview } of to.push || []) {
+    const data = { title: msg.title, body: body(preview), hash: msg.postId ? '#/post/' + msg.postId : '', tag: msg.tag || 'rp' };
     jobs.push(sendPush(env, sub, data, info.subject).then(
       r => ({ via: 'push', label: sub.label || '', ok: r.ok, error: r.ok ? '' : (r.gone ? '구독이 만료되어 삭제했습니다' : 'HTTP ' + r.status), gone: r.gone ? sub.endpoint : '' }),
       e => ({ via: 'push', label: sub.label || '', ok: false, error: String((e && e.message) || e) })));
@@ -185,9 +215,13 @@ export async function notifyNewPost(c, post, author, looking) {
     const n = s.notify || notifyDefault();
     if (!(n.email || s.push.length)) continue;
     const mentioned = post.mentions.indexOf(u.id) >= 0;
-    if (n.events !== 'all' && !mentioned) continue;
-    if (n.onlyAway && looking && looking[u.id]) continue;
-    cands.push({ u, n, push: s.push, mentioned });
+    const away = !(looking && looking[u.id]);
+    // 받는 곳(이메일, 기기마다)마다 자기 조건으로 거릅니다
+    const wants = p => (p.events === 'all' || mentioned) && (!p.onlyAway || away);
+    const email = n.email && wants(n) ? n.email : '';
+    const push = s.push.map(sub => ({ sub, pr: devicePrefs(sub, n) })).filter(x => wants(x.pr)).map(x => ({ sub: x.sub, preview: x.pr.preview }));
+    if (!email && !push.length) continue;
+    cands.push({ u, n, to: { email, emailPreview: n.preview, push }, mentioned });
   }
   if (!cands.length) return;
   const gate = await roomStub(env).gate(cands.map(x => x.u.id));
@@ -200,13 +234,14 @@ export async function notifyNewPost(c, post, author, looking) {
     const what = x.mentioned && post.replyToId ? '답글을 달았습니다' : x.mentioned ? '나를 멘션했습니다' : '새 글을 올렸습니다';
     let text = (who.au ? '[' + who.au + '] ' : '') + who.name + ' 님이 ' + what + '.';
     if (missed) text += ' (그 전에 놓친 글 ' + missed + '개)';
-    if (x.n.preview && post.cw) text += '\n\n[CW] ' + post.cw; // 내용 경고 글은 본문 대신 경고 문구만
-    else if (x.n.preview && (post.content || post.media)) {
+    let more = '';
+    if (post.cw) more = '[CW] ' + post.cw; // 내용 경고 글은 본문 대신 경고 문구만
+    else if (post.content || post.media) {
       const t = plainEm(post.content || '');
       const pics = post.media && post.media.length ? '(이미지 ' + post.media.length + '장)' : '';
-      text += '\n\n' + [t.slice(0, 120) + (t.length > 120 ? '…' : ''), pics].filter(Boolean).join(' ');
+      more = [t.slice(0, 120) + (t.length > 120 ? '…' : ''), pics].filter(Boolean).join(' ');
     }
-    return sendNotify(c, x.n, { title: info.name, text, url: linkUrl(info, post.id), postId: post.id, tag: 'rp-' + post.rootId }, x.u.id, x.push, info)
+    return sendNotify(c, x.to, { title: info.name, text, more, url: linkUrl(info, post.id), postId: post.id, tag: 'rp-' + post.rootId }, x.u.id, info)
       .catch(e => console.error('notify', e));
   }));
 }

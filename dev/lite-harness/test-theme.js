@@ -1,4 +1,5 @@
-// 꾸미기(테마): 실시간 미리보기, 저장 → 상대 화면 반영, 글꼴 추가, 주입 방어, 로그인 화면 적용
+// 꾸미기(테마): 내 꾸미기(나에게만)와 사이트 관리(사이트 이름·로고·글꼴 추가·기본 꾸미기, 두 사람 공용)
+// 실시간 미리보기, 저장 → 상대 화면 반영(사이트 관리만), 글꼴 추가, 주입 방어, 로그인 화면 적용
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 // 글 올리기는 서버 답을 기다리지 않고 먼저 보여 주고, 타래는 받아 둔 글부터 보여 줍니다.
 // 화면에서 글 번호·순서를 읽기 전에, 보내는 중인 글과 불러오는 중인 타래가 끝나기를 기다립니다.
@@ -41,6 +42,12 @@ async function signup(page, handle, pw) {
   await page.click('#profile-form [type=submit]'); await settle(page);
   await page.waitForSelector('#feed');
 }
+// 정적 사이트는 새로고침해도 보던 화면(주소의 #/…)이 남으므로 홈 주소로 바꾼 뒤 새로고침
+async function reopenHome(page) {
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.reload();
+  await page.waitForSelector('#feed');
+}
 async function setRange(page, name, value) {
   await page.$eval(`#theme-form [name="${name}"]`, (el, v) => {
     el.value = v;
@@ -65,20 +72,22 @@ async function setRange(page, name, value) {
   await A.fill('.composer[data-key="home"] textarea', '성문 앞에서 그는 잠시 하늘을 올려다보았다.\n“늦었군. 해가 지기 전에 숲을 지나야 해.”');
   await A.click('.composer[data-key="home"] [type=submit]'); await settle(A);
   await A.waitForSelector('#feed .post');
+  const state = p => p.textContent('#theme-state');
 
-  // ── 1. 꾸미기 화면, 실시간 미리보기 ──
+  // ── 1. 내 꾸미기: 실시간 미리보기 ──
   await A.click('.rail [data-nav="theme"]');
   await A.waitForSelector('#theme-form');
-  check('theme page opens with saved state', (await A.textContent('#theme-state')).includes('저장된'));
+  check('my theme page: using site default at first', (await state(A)).includes('사이트 기본 꾸미기를 사용'), await state(A));
+  check('my theme has no site fields (logo, title, font add)', !(await A.$('#theme-form [name="logo-url"]')) && !(await A.$('#theme-form [name="site-title"]')) && !(await A.$('#theme-form [name="font-src"]')));
+  check('my theme links to site admin', !!(await A.$('.theme-head [data-nav="siteadmin"]')));
   await A.click('[data-preset="parchment"]');
   check('preset applies instantly (preview)', await rootVar(A, '--bg') === '#ebe2cf', await rootVar(A, '--bg'));
-  check('state shows unsaved change', (await A.textContent('#theme-state')).includes('저장하지 않은'));
+  check('state shows unsaved change', (await state(A)).includes('저장하지 않은'));
   check('partner unaffected before save', await rootVar(B, '--bg') !== '#ebe2cf');
   await A.fill('#theme-form [name="c-accent"]', '#7a2e3b');
   check('editing a color switches to custom', await rootVar(A, '--accent') === '#7a2e3b' &&
     await A.$eval('[data-preset="parchment"]', b => b.getAttribute('aria-pressed')) === 'false');
   check('derived button text color readable', await rootVar(A, '--accent-ink') === '#ffffff');
-
   await setRange(A, 'b-size', 19);
   await setRange(A, 'b-line', 2);
   await setRange(A, 'b-track', 0.02);
@@ -89,14 +98,22 @@ async function setRange(page, name, value) {
   check('UI size scales rem-based interface', await A.evaluate(() => getComputedStyle(document.documentElement).fontSize) === '16px' &&
     Math.abs(parseFloat(await A.$eval('.rail .nav span', el => getComputedStyle(el).fontSize)) - 16.533) < 0.01, await A.$eval('.rail .nav span', el => getComputedStyle(el).fontSize));
   check('slider shows value', (await A.textContent('output[data-for="b-track"]')) === '+0.02em', await A.textContent('output[data-for="b-track"]'));
-
-  // ── 2. 배경·로고·이름 ──
   await A.fill('#theme-form [name="bg-url"]', 'https://example.com/bg.png');
   await setRange(A, 'bg-dim', 35);
   await setRange(A, 'bg-panel', 88);
   const bgImg = await A.evaluate(() => document.body.style.backgroundImage);
   check('background image applied with dim layer', bgImg.includes('url("https://example.com/bg.png")') && bgImg.includes('35%'), bgImg);
   check('panel opacity applied', await rootVar(A, '--panel') === '88%');
+  // 저장하지 않고 나가면 되돌림
+  await A.click('.rail [data-nav="home"]');
+  check('leaving without saving reverts preview', !(await A.evaluate(() => document.body.style.backgroundImage)) && await rootVar(A, '--bg') !== '#ebe2cf');
+  await A.click('.rail [data-nav="theme"]');
+  check('draft discarded on return', await A.$eval('[data-preset="auto"]', b => b.getAttribute('aria-pressed')) === 'true');
+
+  // ── 2. 사이트 관리: 로고·이름 ──
+  await A.click('.rail [data-nav="siteadmin"]');
+  await A.waitForSelector('#theme-form [name="logo-url"]');
+  check('site admin page: title, site fields, default look heading', (await A.textContent('#view-title')) === '사이트 관리' && !!(await A.$('#theme-form [name="font-src"]')) && (await A.textContent('.theme-sub')) === '기본 꾸미기');
   await A.fill('#theme-form [name="logo-url"]', 'https://example.com/logo.png');
   await A.fill('#theme-form [name="site-title"]', '로타르와 엘레나의 밤');
   await A.uncheck('#theme-form [name="show-title"]');
@@ -105,7 +122,7 @@ async function setRange(page, name, value) {
     await A.$eval('.brand-title', el => getComputedStyle(el).display) === 'none');
   await A.check('#theme-form [name="show-title"]');
 
-  // ── 3. 글꼴 추가: 눈누 코드, CSS 주소, 잘못된 입력 ──
+  // ── 3. 글꼴 추가(사이트 관리): 눈누 코드, CSS 주소, 잘못된 입력 ──
   await A.fill('#theme-form [name="font-src"]', "@font-face {\n    font-family: 'KyoboHandwriting2019';\n    src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_20-04@1.0/KyoboHand.woff') format('woff');\n    font-weight: normal;\n    font-style: normal;\n}");
   await A.click('[data-act="font-add"]');
   await A.waitForFunction(() => document.querySelectorAll('.font-row').length === 1);
@@ -126,46 +143,61 @@ async function setRange(page, name, value) {
     await A.click('[data-act="font-add"]');
     check('font input rejected: ' + why, (await A.textContent('#font-err')).length > 0 && (await A.$$('.font-row')).length === 2, await A.textContent('#font-err'));
   }
-  const gaeguKey = await A.$eval('select[name="f-body"] optgroup[label="추가한 글꼴"] option:last-child', o => o.value);
-  await A.selectOption('select[name="f-body"]', gaeguKey);
-  await A.selectOption('select[name="f-display"]', 'nanum-myeongjo');
-  await A.waitForFunction(() => document.fonts.check("16px 'Test Gaegu'", '가'), null, { timeout: 8000 }).catch(() => {});
-  check('custom font used for body', (await rootVar(A, '--font-body')).startsWith("'Test Gaegu'") &&
-    await A.$eval('.theme-sample .post-text', el => getComputedStyle(el).fontFamily.startsWith('"Test Gaegu"') || getComputedStyle(el).fontFamily.startsWith("'Test Gaegu'")));
-  check('custom font actually loaded', await A.evaluate(() => document.fonts.check("16px 'Test Gaegu'", '가')));
-  await A.screenshot({ path: SHOTS + '/30-theme-editor.png', fullPage: true });
+  // KyoboHandwriting은 이 시험에서 받을 수 없어 빼고 시작
+  await A.click('[data-font-del]');
+  await A.waitForFunction(() => document.querySelectorAll('.font-row').length === 1);
 
-  // ── 4. 저장하지 않고 나가면 되돌림 ──
-  await A.click('.rail [data-nav="home"]');
-  check('leaving without saving reverts preview', !(await A.evaluate(() => document.body.style.backgroundImage)) && await rootVar(A, '--bg') !== '#ebe2cf');
-  await A.click('.rail [data-nav="theme"]');
-  check('draft discarded on return', await A.$eval('[data-preset="auto"]', b => b.getAttribute('aria-pressed')) === 'true');
-
-  // 다시 만들고 저장
+  // 기본 꾸미기: 밤, 배경, 글자, 화면 글꼴 = 추가한 글꼴 → 저장
   await A.click('[data-preset="night"]');
   await A.fill('#theme-form [name="bg-url"]', 'https://example.com/bg.png');
   await setRange(A, 'bg-dim', 30);
   await setRange(A, 'bg-panel', 86);
-  await A.fill('#theme-form [name="logo-url"]', 'https://example.com/logo.png');
-  await A.fill('#theme-form [name="site-title"]', '로타르와 엘레나의 밤');
   await setRange(A, 'b-size', 17.5);
   await setRange(A, 'b-line', 1.9);
-  await A.fill('#theme-form [name="font-src"]', 'https://fonts.example.com/test.css');
-  await A.fill('#theme-form [name="font-family"]', 'Test Gaegu');
-  await A.click('[data-act="font-add"]');
-  await A.waitForFunction(() => document.querySelectorAll('.font-row').length === 1);
-  await A.selectOption('select[name="f-ui"]', await A.$eval('select[name="f-ui"] optgroup[label="추가한 글꼴"] option', o => o.value));
+  const gaeguKey = await A.$eval('select[name="f-ui"] optgroup[label="추가한 글꼴"] option', o => o.value);
+  await A.selectOption('select[name="f-ui"]', gaeguKey);
+  await A.waitForFunction(() => document.fonts.check("16px 'Test Gaegu'", '가'), null, { timeout: 8000 }).catch(() => {});
+  check('custom font actually loaded', await A.evaluate(() => document.fonts.check("16px 'Test Gaegu'", '가')));
+  await A.screenshot({ path: SHOTS + '/30-theme-editor.png', fullPage: true });
   await A.click('[data-act="theme-save"]');
   await A.waitForFunction(() => document.querySelector('#theme-state').textContent.includes('저장된'));
-  check('saved', true);
+  check('site admin saved', true);
 
-  // ── 5. 상대 화면에 실시간 반영 ──
+  // ── 4. 상대 화면에 실시간 반영(상대는 내 꾸미기가 없어 기본 꾸미기) ──
   await B.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() === '#15141c' && document.body.style.backgroundImage.includes('bg.png'), null, { timeout: 15000 });
-  check('partner gets theme live via poll', true);
+  check('partner gets site default look live via poll', true);
   check('partner gets UI font', (await rootVar(B, '--font-ui')).startsWith("'Test Gaegu'"));
+  check('partner gets site title', await B.evaluate(() => document.title) === '로타르와 엘레나의 밤' || (await B.textContent('.brand-title')) === '로타르와 엘레나의 밤');
+
+  // ── 5. 내 꾸미기 저장: 나에게만 ──
+  await A.click('.rail [data-nav="theme"]');
+  await A.waitForSelector('#theme-form');
+  check('my theme starts from what I see (site default)', await A.$eval('[data-preset="night"]', b => b.getAttribute('aria-pressed')) === 'true');
+  check('site fonts selectable in my theme', !!(await A.$('select[name="f-body"] optgroup[label="추가한 글꼴"] option')));
+  await A.click('[data-preset="parchment"]');
+  await A.selectOption('select[name="f-body"]', gaeguKey);
+  await A.click('[data-act="theme-save"]');
+  await A.waitForFunction(() => document.querySelector('#theme-state').textContent.includes('저장된'));
+  check('my theme applied to me', await rootVar(A, '--bg') === '#ebe2cf' && (await rootVar(A, '--font-body')).startsWith("'Test Gaegu'"));
+  await B.waitForTimeout(2500);
+  check('partner keeps site default (my theme is mine only)', await rootVar(B, '--bg') === '#15141c', await rootVar(B, '--bg'));
+  check('site logo and title stay in my theme', await A.$('.brand img.logo-img') !== null && (await A.textContent('.brand-title')) === '로타르와 엘레나의 밤');
+  await reopenHome(A);
+  check('my theme kept after reload', await rootVar(A, '--bg') === '#ebe2cf');
+  // 다른 기기에서 열어도 내 꾸미기
+  const cA2 = await browser.newContext({ viewport: { width: 1000, height: 760 } });
+  await routes(cA2);
+  const A2 = await cA2.newPage();
+  const tokA = await A.evaluate(() => localStorage.getItem('rp.token'));
+  await A2.addInitScript(t => localStorage.setItem('rp.token', t), tokA);
+  await A2.goto(BASE);
+  await A2.waitForSelector('#feed');
+  await A2.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() === '#ebe2cf', null, { timeout: 8000 }).catch(() => {});
+  check('my theme follows me to another device', await rootVar(A2, '--bg') === '#ebe2cf', await rootVar(A2, '--bg'));
+  await cA2.close();
 
   // ── 6. 서버 검증: 직접 API로 이상한 값 ──
-  const tok = await A.evaluate(() => localStorage.getItem('rp.token'));
+  const tok = tokA;
   const base = (await run('apiPoll', [tok, 0, -1, null, -1])).value.theme;
   const attempts = [
     ['logo url with quote/paren', Object.assign({}, base, { logoUrl: "https://a.com/x.png'); background:url(https://evil" })],
@@ -181,43 +213,62 @@ async function setRange(page, name, value) {
     weird.value.theme.type.body.line === 1.1 && weird.value.theme.type.body.font === 'gowun-batang', weird.value && weird.value.theme.type);
   const restore = await run('apiSaveTheme', [tok, base]);
   check('restore saved theme', restore.ok);
+  const myBad = await run('apiSaveMyTheme', [tok, { siteTitle: '가로채기', logoUrl: 'https://evil.example/x.png', fonts: [{ id: 'z', name: 'z', family: 'Z', kind: 'css', url: 'https://evil.example/z.css' }], preset: 'auto', type: { body: { font: 'u:z', size: 999 }, ui: {}, display: {} } }]);
+  check('my theme: site fields ignored, only site fonts allowed, numbers clamped', myBad.ok && !('siteTitle' in myBad.value.myTheme) && !('fonts' in myBad.value.myTheme) &&
+    myBad.value.myTheme.type.body.font === 'gowun-batang' && myBad.value.myTheme.type.body.size === 26, myBad.value);
+  const myBadUrl = await run('apiSaveMyTheme', [tok, { bg: { url: 'javascript:alert(1)' } }]);
+  check('my theme: bad background url rejected', !myBadUrl.ok, myBadUrl.message);
+  const siteNow = (await run('apiPoll', [tok, 0, -1, null, -1])).value.theme;
+  check('site theme untouched by my theme', siteNow.siteTitle === '로타르와 엘레나의 밤' && siteNow.fonts.length === 1);
 
-  // ── 7. 로그인 화면에도 적용(처음 열 때부터) ──
-  const C = await cB.newPage();
-  await C.evaluate(() => localStorage.removeItem('rp.token')).catch(() => {});
+  // ── 7. 로그인 화면은 사이트 꾸미기(처음 열 때부터) ──
   const fresh = await browser.newContext({ viewport: { width: 1000, height: 760 } });
   await routes(fresh);
   const D = await fresh.newPage();
   await D.goto(BASE);
   await D.waitForSelector('#auth:not([hidden])');
-  check('login screen themed (title, logo, colors) before login', (await D.textContent('.auth-title')) === '로타르와 엘레나의 밤' &&
+  check('login screen themed (title, logo, site colors) before login', (await D.textContent('.auth-title')) === '로타르와 엘레나의 밤' &&
     await D.$('.auth img.logo-img') !== null && await rootVar(D, '--bg') === '#15141c');
   await D.waitForTimeout(400);
   await D.screenshot({ path: SHOTS + '/31-theme-login.png' });
 
-  // 홈 화면 스크린샷
+  // ── 8. 사이트 기본값으로 → 저장: 나는 다시 기본 꾸미기 ──
+  await reopenHome(A);
+  await A.click('.rail [data-nav="theme"]');
+  await A.waitForSelector('#theme-form');
+  await A.click('[data-act="theme-default"]');
+  check('back-to-site-default shows site look and says so', await rootVar(A, '--bg') === '#15141c' && (await state(A)).includes('사이트 기본 꾸미기를 사용합니다'), await state(A));
+  await A.click('[data-act="theme-save"]');
+  await A.waitForFunction(() => document.querySelector('#theme-state').textContent.includes('사이트 기본 꾸미기를 사용하고'));
+  check('using site default again', await rootVar(A, '--bg') === '#15141c');
+  const myNow = (await run('apiPoll', [tok, 0, -1, null, -1])).value.myTheme;
+  check('my theme removed on server', myNow === null, myNow);
+
+  // 홈·휴대폰 화면
   await A.click('.rail [data-nav="home"]');
   await A.waitForSelector('#feed .post');
   await A.waitForTimeout(500);
   await A.screenshot({ path: SHOTS + '/32-theme-home.png' });
   await B.click('.tabbar [data-nav="more"]');
+  check('more menu has site admin', !!(await B.$('.menu-list [data-nav="siteadmin"]')));
   await B.click('.menu-list [data-nav="theme"]');
   await B.waitForSelector('#theme-form');
   await B.screenshot({ path: SHOTS + '/33-theme-mobile.png' });
 
-  // ── 8. 내보내기에 테마 반영 ──
+  // ── 9. 내보내기에 보이는 꾸미기 반영 ──
   await A.click('.rail [data-nav="backup"]');
   const [d] = await Promise.all([A.waitForEvent('download'), A.click('[data-act="export"][data-fmt="html"][data-to="download"]')]);
   const html = fs.readFileSync(await d.path(), 'utf8');
   check('HTML log uses theme colors, fonts and title', html.includes('--bg:#15141c') && html.includes('Test Gaegu') && html.includes('로타르와 엘레나의 밤'));
 
-  // ── 9. 기본값으로 → 저장 ──
-  await A.click('.rail [data-nav="theme"]');
+  // ── 10. 사이트 관리 기본값으로 → 저장: 기본 꾸미기만 처음 상태, 이름·로고·글꼴은 그대로 ──
+  await A.click('.rail [data-nav="siteadmin"]');
+  await A.waitForSelector('#theme-form');
   await A.click('[data-act="theme-default"]');
   await A.click('[data-act="theme-save"]');
   await A.waitForFunction(() => document.querySelector('#theme-state').textContent.includes('저장된'));
-  check('reset to default (auto colors, no bg)', !(await A.evaluate(() => document.body.style.backgroundImage)) && (await A.evaluate(() => document.documentElement.style.getPropertyValue('--bg'))) === '');
-  check('added fonts kept after reset', (await A.$$('.font-row')).length === 1);
+  check('reset to default look (auto colors, no bg)', !(await A.evaluate(() => document.body.style.backgroundImage)) && (await A.evaluate(() => document.documentElement.style.getPropertyValue('--bg'))) === '');
+  check('added fonts, title and logo kept after reset', (await A.$$('.font-row')).length === 1 && (await A.inputValue('#theme-form [name="site-title"]')) === '로타르와 엘레나의 밤' && (await A.inputValue('#theme-form [name="logo-url"]')) === 'https://example.com/logo.png');
 
   check('no page errors', errors.length === 0, errors);
   console.log(`\n${results.filter(Boolean).length}/${results.length} passed`);

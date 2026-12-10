@@ -120,6 +120,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.indexOf('/media/') === 0) return; // 글에 첨부한 이미지는 저장해 두지 않습니다(지운 이미지가 기기에 남지 않게, 캐시는 브라우저에 맡김)
+  if (url.pathname.indexOf('/p/') === 0 || url.pathname.indexOf('/x/') === 0) return; // 공개 링크 주소와 플러그인 공개 파일도(끈 링크가 기기에 남지 않게)
   e.respondWith(fetch(req).then(res => {
     if (res.ok && res.type === 'basic') { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
     return res;

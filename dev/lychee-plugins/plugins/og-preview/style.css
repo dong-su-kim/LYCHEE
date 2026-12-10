@@ -1,0 +1,20 @@
+/* 공개 링크 미리보기 플러그인 */
+.ogp { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.ogp-head { margin: 0 0 8px; font-weight: 600; font-size: .92rem; }
+.ogp-row { display: flex; gap: 12px; align-items: flex-start; }
+.ogp-thumb { flex: none; width: 120px; aspect-ratio: 1200 / 630; object-fit: cover; border-radius: 6px; border: 1px solid var(--rule); background: var(--surface); }
+.ogp-empty { display: grid; place-items: center; font-size: .8rem; color: var(--muted); }
+.ogp-side { min-width: 0; flex: 1; }
+.ogp-side .hint-line { margin: 6px 0 0; }
+.ogp-mode { display: flex; gap: 8px; align-items: center; margin: 0; font-size: .92rem; }
+.ogp-mode select { min-width: 0; flex: 1; max-width: 220px; }
+.ogp-set { display: grid; gap: 8px; margin-top: 10px; }
+.ogp-set .ogp-head { margin: 6px 0 0; }
+.ogp-modes { display: grid; gap: 6px; }
+.ogp-modes small { color: var(--muted); }
+.ogp-colors { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.ogp-colors label { display: flex; gap: 6px; align-items: center; }
+.ogp-colors input[type=color] { width: 40px; height: 32px; padding: 0; border: 1px solid var(--rule); border-radius: 6px; background: none; }
+.ogp-swatch { padding: 6px 14px; border-radius: 6px; border: 1px solid var(--rule); font-family: var(--font-body); }
+.ogp-set .btn { justify-self: start; }
+.ogp-side .link-btn { padding-inline: 0; }

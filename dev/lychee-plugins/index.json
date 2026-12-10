@@ -17,6 +17,8 @@
     { "id": "timeline", "name": "연표", "version": "1.0.0", "kind": "code", "author": "리치",
       "description": "구분마다 연도·월 순서의 연표를 만듭니다. 수식어(제국력 등), 제목·소제목·내용, 관련 멤버.", "path": "plugins/timeline" },
     { "id": "char-profile", "name": "간단 프로필", "version": "1.0.0", "kind": "code", "author": "리치",
-      "description": "구분마다 사람마다 이미지·소개 글·항목/내용 표로 된 소개(프로필의 '소개' 탭)와 NPC 같은 별도 페이지.", "path": "plugins/char-profile" }
+      "description": "구분마다 사람마다 이미지·소개 글·항목/내용 표로 된 소개(프로필의 '소개' 탭)와 NPC 같은 별도 페이지.", "path": "plugins/char-profile" },
+    { "id": "og-preview", "name": "공개 링크 미리보기", "version": "1.0.0", "kind": "code", "author": "리치",
+      "description": "공개 링크를 SNS·메신저에 올렸을 때 뜨는 미리보기. 이미지형(글의 첫 사진)과 발췌형(본문 앞부분·글쓴이 카드), 링크마다 바꾸기.", "path": "plugins/og-preview" }
   ]
 }

@@ -142,15 +142,41 @@ export async function apiTimeline(c, token, beforeId, au) {
   return out;
 }
 
-export async function apiUserPosts(c, token, userId, beforeId, au) {
+// 글 안의 주소(화면에서 링크가 되는 것과 같은 기준)
+const LINK_RE = /https?:\/\/[^\s<>"']/i;
+const LINK_SCAN = 120; // 링크 탭: 한 번에 풀어 보는 글 수(요청 하나가 가볍게)
+
+/** 프로필의 글. kind: ''(전체) · 'media'(이미지를 첨부한 글) · 'links'(본문에 링크가 있는 글) */
+export async function apiUserPosts(c, token, userId, beforeId, au, kind) {
   userId = Number(userId) || 0;
   const before = Math.min(Number(beforeId) || ARCHIVE_BASE, ARCHIVE_BASE);
   const lim = pageSize(c) + 1;
-  const stmt = isAuArg(au)
-    ? q(c.env, 'SELECT * FROM posts WHERE user_id = ? AND au = ? AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?', userId, Number(au) || 0, before, lim)
-    : q(c.env, 'SELECT * FROM posts WHERE user_id = ? AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?', userId, before, lim);
+  const auSql = isAuArg(au) ? ' AND au = ?' : '';
+  const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
+  if (kind === 'links') return userLinkPosts(c, token, userId, before, auSql, auArgs);
+  const mediaSql = kind === 'media' ? " AND media != ''" : '';
+  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?`, userId, ...auArgs, before, lim);
   await auth(c, token, [stmt]);
   return page(c, c.extra[0]);
+}
+/** 본문은 암호문이라 데이터베이스가 찾을 수 없어, 최근 글부터 조금씩 풀어 보며 고릅니다.
+ *  다 못 채우면 어디까지 봤는지(cursor)와 함께 돌려주고, 화면이 이어서 부릅니다 */
+async function userLinkPosts(c, token, userId, before, auSql, auArgs) {
+  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql} AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?`, userId, ...auArgs, before, LINK_SCAN + 1);
+  await auth(c, token, [stmt]);
+  const rows = c.extra[0];
+  const size = pageSize(c);
+  const scan = rows.slice(0, LINK_SCAN);
+  const all = await rowsToPosts(c.env, scan);
+  const hits = [];
+  let cursor = 0;
+  for (const p of all) {
+    if (hits.length === size) break;
+    cursor = p.id;
+    if (LINK_RE.test(p.content || '')) hits.push(p);
+  }
+  const more = hits.length === size ? all.some(p => p.id < cursor) || rows.length > LINK_SCAN : rows.length > LINK_SCAN;
+  return { posts: await decoratePosts(c, hits), hasMore: more, cursor: more ? cursor : 0 };
 }
 
 export async function apiNotifications(c, token, beforeId) {

@@ -31,6 +31,8 @@ let html = read('Index.html')
   .replace('<meta charset="utf-8">', [
     '<meta charset="utf-8">',
     '  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    // 밝은·어두운 화면을 사이트가 직접 지원한다고 알림. 삼성 인터넷(24 이상)이 다크 모드에서 색을 강제로 바꾸지 않고 사이트의 어두운 화면을 씁니다
+    '  <meta name="color-scheme" content="light dark">',
     `  <title>${TITLE}</title>`,
     // 로그인한 사람만 보는 사이트: 검색에 안 나오게, 메신저 미리보기에는 내용 없이 이름만
     '  <meta name="robots" content="noindex, nofollow">',
@@ -132,19 +134,40 @@ self.addEventListener('push', e => {
     icon: 'icons/icon-192.png', badge: 'icons/badge-72.png', data: { hash: d.hash || '' },
   }));
 });
-// 알림을 누르면: 열려 있는 창이 있으면 그 창에서 그 글로, 없으면 새로 엽니다
+// 서비스 워커가 쉬었다 깨어나도 남도록 작은 기록은 저장소에 둡니다(이름이 rp-로 시작하지 않아 새 판에서도 남음)
+const META = 'lychee-meta';
+const getMeta = k => caches.open(META).then(c => c.match(k)).then(r => (r ? r.json() : null)).catch(() => null);
+const putMeta = (k, v) => caches.open(META).then(c => c.put(k, new Response(JSON.stringify(v)))).catch(() => {});
+// 설치한 앱(홈 화면 앱)으로 연 창이 알려 오면 그 창을 기억합니다. 한 번이라도 알려 왔으면 '이 기기에 앱이 있음'
+self.addEventListener('message', e => {
+  const d = e.data || {};
+  if (d.type !== 'standalone' || !e.source) return;
+  const id = e.source.id;
+  e.waitUntil(getMeta('apps').then(a => {
+    const ids = ((a && a.ids) || []).filter(x => x !== id);
+    ids.push(id);
+    return putMeta('apps', { ids: ids.slice(-20) });
+  }));
+});
+// 알림을 누르면
+// 1) 열려 있는 앱 창이 있으면 그 창에서 그 글로
+// 2) 이 기기에 앱이 있으면 새로 열기: 안드로이드 크롬은 앱 범위 안의 주소를 설치한 앱으로 엽니다
+//    (열려 있는 크롬 탭을 앞으로 가져오면 브라우저로 열려 버려서 탭은 건너뜀)
+// 3) 앱이 없으면 열려 있는 브라우저 창, 그것도 없으면 새 창
+// 아이폰 홈 화면 앱은 새로 열 때 첫 화면으로만 열리는 일이 있어(WebKit 버그) 열 글을 잠깐 적어 두고, 화면이 시작할 때 이어서 엽니다
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   const hash = (e.notification.data && e.notification.data.hash) || '';
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    for (const c of list) {
-      if (c.url.indexOf(self.registration.scope) === 0 && 'focus' in c) {
-        c.postMessage({ type: 'open', hash });
-        return c.focus();
-      }
-    }
-    return self.clients.openWindow(new URL(hash || '', self.registration.scope).href);
-  }));
+  const scope = self.registration.scope;
+  e.waitUntil((async () => {
+    await putMeta('pending', { hash, at: Date.now() });
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const mine = list.filter(c => c.url.indexOf(scope) === 0 && 'focus' in c);
+    const ids = ((await getMeta('apps')) || {}).ids || [];
+    const target = mine.find(c => ids.indexOf(c.id) >= 0) || (ids.length ? null : mine[0]);
+    if (target) { target.postMessage({ type: 'open', hash }); return target.focus(); }
+    return self.clients.openWindow(new URL(hash || '', scope).href);
+  })());
 });
 `;
 

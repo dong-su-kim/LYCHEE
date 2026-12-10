@@ -132,7 +132,7 @@ git이 어렵다면 리치 lite를 쓸 수 있지만, 리치 lite는 마지막 �
 2. 사용자 저장소를 열고 [Add file] > [Create new file]을 누릅니다.
 3. 파일 이름 칸에 `.github/workflows/update.yml`을 입력합니다. `/`를 입력하면 폴더가 자동으로 만들어집니다.
 4. 내용 칸에 복사한 내용을 붙여 넣고 [Commit changes]를 누릅니다.
-5. 코드형 플러그인(7.3)을 사용하려면 `plugin-install.yml`과 `plugin-remove.yml`도 같은 방법으로 넣습니다.
+5. 코드형 플러그인(7.3)을 사용하려면 `plugin-install.yml`, `plugin-remove.yml`, `plugin-update.yml`도 같은 방법으로 넣습니다.
 
 - [Actions] 탭 왼쪽 목록에 넣은 작업이 표시되면 완료입니다.
 - 파일을 넣으면 Cloudflare가 사이트를 한 번 다시 배포합니다. 데이터는 바뀌지 않습니다.
@@ -298,6 +298,7 @@ bucket_name = "lychee-media"
 - 설치한 테마는 [꾸미기]와 [사이트 관리]의 프리셋 목록에 추가됩니다.
 - 설정형 플러그인은 정해진 형식의 값만 담습니다. 사이트의 글이나 계정에 접근하지 않습니다.
 - [켜기]를 해제하면 설치한 상태로 멈춥니다. [삭제]를 누르면 삭제합니다. [다시 받기]는 같은 주소에서 새 버전을 받습니다.
+- 카탈로그에 새 버전이 있으면 그 플러그인 칸에 [업데이트] 단추가 나타납니다(7.5).
 
 ### 7.3 코드형 플러그인 설치
 
@@ -325,7 +326,21 @@ bucket_name = "lychee-media"
 - 지우기: 사용자 저장소의 [Actions] > [플러그인 지우기]에서 플러그인 id를 입력하여 실행합니다. `plugins/<id>` 폴더를 삭제하고 사이트를 다시 배포합니다.
 - 지운 플러그인의 자료는 데이터베이스에 암호화된 상태로 남습니다. 같은 플러그인을 다시 설치하면 이어서 사용합니다.
 
-### 7.5 이전 판에서 업데이트한 경우
+### 7.5 플러그인 업데이트
+
+플러그인의 새 버전은 [업데이트 받기]로 바뀌지 않습니다. [업데이트 받기]는 리치 본체만 바꿉니다.
+
+- 사이트의 [더보기] > [플러그인]을 열면 카탈로그와 비교하여 새 버전이 있는 플러그인을 표시합니다(예: '새 버전 1.1.0 (지금 1.0.0)').
+- 설정형: 그 칸의 [업데이트]를 누르면 바로 바뀝니다.
+- 코드형: 사용자 저장소의 [Actions] > [플러그인 모두 업데이트]를 실행합니다. 설치한 코드형 플러그인을 모두 받은 곳에서 다시 받아 새 버전으로 바꾸고, 1\~3분 후 사이트를 다시 배포합니다. 실행 기록의 요약(Summary)에 바뀐 플러그인과 판이 표시됩니다.
+  - 하나만 바꾸려면 [플러그인 설치]에 그 id를 다시 입력해도 됩니다.
+  - 받지 못한 플러그인은 원래 버전 그대로 두고 나머지만 바꿉니다.
+  - 새 버전에 문법 오류가 있으면 저장소에 올리기 전에 멈춥니다. 사이트는 바뀌지 않습니다.
+- 써 둔 플러그인 자료는 그대로 남습니다.
+- 플러그인 새 버전이 리치 본체의 새 기능을 쓰는 경우가 있으므로 [업데이트 받기]를 먼저 실행한 뒤 플러그인을 업데이트하는 것이 안전합니다.
+- [플러그인 모두 업데이트]가 보이지 않으면 `plugin-update.yml`을 넣습니다(3.6, 7.6).
+
+### 7.6 이전 판에서 업데이트한 경우
 
 2026년 12월 이전 판을 설치한 사용자는 [업데이트 받기] 후 다음 작업을 한 번 수행해야 코드형 플러그인을 사용할 수 있습니다. [업데이트 받기]는 `wrangler.toml`과 `.github` 폴더를 변경하지 않기 때문입니다. 설정형 플러그인은 이 작업 없이 사용할 수 있습니다.
 
@@ -338,8 +353,8 @@ command = "node tools/build-plugins.mjs"
 watch_dir = "plugins"
 ```
 
-3. 새 버전 압축 파일에서 `.github/workflows/plugin-install.yml`과 `plugin-remove.yml`을 찾습니다.
-4. 사용자 저장소의 `.github/workflows` 폴더를 열고 [Add file] > [Upload files]로 두 파일을 올립니다.
+3. 새 버전 압축 파일에서 `.github/workflows/plugin-install.yml`, `plugin-remove.yml`, `plugin-update.yml`을 찾습니다.
+4. 사용자 저장소의 `.github/workflows` 폴더를 열고 [Add file] > [Upload files]로 세 파일을 올립니다. 이미 앞의 두 파일을 넣었다면 `plugin-update.yml`만 올립니다.
 
 카탈로그 id로 코드형 플러그인을 설치하려면 `wrangler.toml`의 `[vars]` 아래에 다음 줄도 추가합니다. 이 줄이 없으면 [플러그인 설치]에 플러그인 폴더 주소(예: `https://github.com/dong-su-kim/LYCHEE-PLUGIN/tree/main/plugins/dday`)를 입력합니다.
 
@@ -347,7 +362,7 @@ watch_dir = "plugins"
 PLUGIN_CATALOG = "https://raw.githubusercontent.com/dong-su-kim/LYCHEE-PLUGIN/main/index.json"
 ```
 
-### 7.6 플러그인 만들기
+### 7.7 플러그인 만들기
 
 플러그인 형식, 서버와 화면에서 쓸 수 있는 기능, 카탈로그 게시 방법은 리치 플러그인 모음 저장소(https://github.com/dong-su-kim/LYCHEE-PLUGIN)의 `README.md`에 있습니다.
 
@@ -462,7 +477,7 @@ git remote add origin https://github.com/<사용자 이름>/lychee.git
 git push -u origin main
 ```
 
-새 버전을 게시할 때는 원본 저장소의 `main` 브랜치에 올립니다. 설치한 사용자는 6장의 [업데이트 받기]로 새 버전을 받습니다. `wrangler.toml`이나 `.github` 폴더를 변경한 버전은 업데이트 받기에 반영되지 않으므로, 변경 내용을 별도로 안내해야 합니다(7.5).
+새 버전을 게시할 때는 원본 저장소의 `main` 브랜치에 올립니다. 설치한 사용자는 6장의 [업데이트 받기]로 새 버전을 받습니다. `wrangler.toml`이나 `.github` 폴더를 변경한 버전은 업데이트 받기에 반영되지 않으므로, 변경 내용을 별도로 안내해야 합니다(7.6).
 
 ## 13. 파일 구성
 
@@ -477,7 +492,7 @@ git push -u origin main
 | `wrangler.toml` | Cloudflare 설정(이름, 환경 변수 기본값, 연결 자원) |
 | `.dev.vars.example` | 설치 시 입력하는 비밀 값 목록(INVITE_CODE) |
 | `.github/workflows/update.yml` | 업데이트 받기 작업 |
-| `.github/workflows/plugin-install.yml`, `plugin-remove.yml` | 플러그인 설치·삭제 작업 |
+| `.github/workflows/plugin-install.yml`, `plugin-remove.yml`, `plugin-update.yml` | 플러그인 설치·삭제·모두 업데이트 작업 |
 | `dev/` | 개발용 원본(화면 원본, 빌드 도구, 시험, 리치 lite, 플러그인 모음). 설치에는 필요하지 않습니다 |
 | `UPSTREAM` | 업데이트 받기가 참조하는 원본 저장소 주소 |
 | `package.json` | 배포 명령과 배포 도구 버전 |

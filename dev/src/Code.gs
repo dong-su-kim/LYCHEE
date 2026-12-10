@@ -162,7 +162,7 @@ function apiTable_() {
     apiSaveSiteUrl: apiSaveSiteUrl, apiSetPublic: apiSetPublic, apiPublicPost: apiPublicPost,
     apiGetBot: apiGetBot, apiSaveBot: apiSaveBot, apiPlugins: apiPlugins, apiPluginInstall: apiPluginInstall,
     apiPluginRefresh: apiPluginRefresh, apiPluginSet: apiPluginSet, apiPluginRemove: apiPluginRemove,
-    apiPluginCatalog: apiPluginCatalog, apiPluginSetCatalog: apiPluginSetCatalog,
+    apiPluginCatalog: apiPluginCatalog, apiPluginSetCatalog: apiPluginSetCatalog, apiPluginUpdates: apiPluginUpdates,
   };
 }
 function doPost(e) {
@@ -3789,19 +3789,24 @@ function apiPluginInstall(token, form) {
     return Object.assign(pluginListOut_(list), { installed: m.id });
   });
 }
-function apiPluginRefresh(token, id) {
+function apiPluginRefresh(token, id, url) {
   const me = auth_(token);
   takeRate_('plugin_' + me.id, 30, 600);
   const cur = installedPlugins_().filter(function (p) { return p.m.id === id; })[0];
   if (!cur) throw new Error('설치되지 않은 플러그인입니다.');
-  if (!cur.src) throw new Error('파일로 업로드한 플러그인은 다시 받을 주소가 없습니다. 새 파일을 업로드하려면 삭제한 뒤 다시 설치해 주세요.');
-  const m = validatePlugin_(plFetch_(cur.src, PLUGIN_LIM.bytes, '플러그인 파일'));
+  // url: 카탈로그의 새 판 주소(파일로 올린 플러그인도 카탈로그에 있으면 그 주소로 업데이트)
+  url = String(url || '').trim();
+  if (url && !/^https:\/\/[^\s"'<>]{1,500}$/.test(url)) throw new Error('플러그인 파일 주소는 https://로 시작해야 합니다.');
+  const src = url || cur.src;
+  if (!src) throw new Error('파일로 업로드한 플러그인은 다시 받을 주소가 없습니다. 새 파일을 업로드하려면 삭제한 뒤 다시 설치해 주세요.');
+  const m = validatePlugin_(plFetch_(src, PLUGIN_LIM.bytes, '플러그인 파일'));
   if (m.id !== id) throw new Error('받은 파일의 id(' + m.id + ')가 설치된 플러그인(' + id + ')과 다릅니다.');
   return withLock_(function () {
     const list = installedPlugins_();
     const p = list.filter(function (x) { return x.m.id === id; })[0];
     if (!p) throw new Error('설치되지 않은 플러그인입니다.');
     p.m = m;
+    p.src = src;
     const ch = {};
     ch['plug:' + id] = JSON.stringify(p);
     writeExtras_(ch);
@@ -3840,6 +3845,33 @@ function apiPluginCatalog(token) {
   const catalog = pluginCatalogUrl_();
   if (!catalog) return { catalog: '', name: '', plugins: [] };
   takeRate_('plugin_' + me.id, 30, 600);
+  return readCatalog_(catalog);
+}
+/** 판 비교: '1.10.0' > '1.9.2'. 숫자가 아닌 판은 글자가 다르면 새 판으로 봅니다 */
+function newerVersion_(latest, have) {
+  const a = String(latest || '').trim(), b = String(have || '').trim();
+  if (!a || a === b) return false;
+  const num = function (v) { return /^v?\d+(\.\d+)*$/.test(v) ? v.replace(/^v/, '').split('.').map(Number) : null; };
+  const x = num(a), y = num(b);
+  if (!x || !y) return true;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+  return false;
+}
+/** 새 판 확인: 설치한 플러그인 중 카탈로그에 더 새 판이 있는 것 */
+function apiPluginUpdates(token) {
+  const me = auth_(token);
+  const catalog = pluginCatalogUrl_();
+  if (!catalog) return { catalog: '', updates: [] };
+  takeRate_('plugup_' + me.id, 60, 600);
+  let cat;
+  try { cat = readCatalog_(catalog); } catch (e) { return { catalog: catalog, updates: [], error: String(e.message || e) }; }
+  const updates = installedPlugins_().map(function (p) {
+    const e = cat.plugins.filter(function (y) { return y.id === p.m.id && y.kind === 'data'; })[0];
+    return e && newerVersion_(e.version, p.m.version) ? { id: p.m.id, kind: 'data', name: e.name, installed: p.m.version || '', latest: e.version, url: e.url } : null;
+  }).filter(Boolean);
+  return { catalog: catalog, updates: updates };
+}
+function readCatalog_(catalog) {
   let j;
   try { j = JSON.parse(plFetch_(catalog, 512 * 1024, '카탈로그')); } catch (e) {
     throw new Error(/[가-힣]/.test(e.message) ? e.message : '카탈로그가 올바른 JSON이 아닙니다.');
@@ -3855,7 +3887,14 @@ function apiPluginCatalog(token) {
       id: String(x.id), name: String(x.name || x.id).slice(0, 40), version: String(x.version || '').slice(0, 20),
       kind: x.kind === 'code' ? 'code' : 'data', description: String(x.description || '').slice(0, 200), author: String(x.author || '').slice(0, 40),
       url: base + String(x.path).replace(/^\/+|\/+$/g, '') + '/plugin.json', installed: !!have[String(x.id)],
+      requires: (Array.isArray(x.requires) ? x.requires : []).map(String).filter(function (r) { return PLUGIN_ID_RE.test(r); }).slice(0, 5),
     };
+  });
+  const ver = {};
+  installedPlugins_().forEach(function (p) { ver[p.m.id] = p.m.version; });
+  plugins.forEach(function (x) {
+    x.requires = x.requires.map(function (r) { const y = plugins.filter(function (z) { return z.id === r; })[0]; return { id: r, name: y ? y.name : r, installed: !!have[r] }; });
+    if (x.installed) { x.have = String(ver[x.id] || ''); x.newer = newerVersion_(x.version, x.have); }
   });
   return { catalog: catalog, name: String(j.name || '').slice(0, 60), plugins: plugins };
 }

@@ -962,6 +962,13 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
 
 /* 코드 플러그인이 더한 화면·탭·메뉴 */
 .rail-plugins { display: contents; }
+/* 플러그인 새 판 안내 */
+.pl-update { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--sunk); font-size: 0.9rem; }
+.pl-update span { color: var(--muted); }
+.pl-update .pl-update-how { flex-basis: 100%; }
+.pl-update .btn { padding: 4px 12px; min-height: 0; }
+.pl-update-sum { margin: 0 0 10px; font-weight: 600; color: var(--accent); }
+.pl-updates:empty { display: none; }
 /* 플러그인 창: 머리 아래 내용에 좌우 여백 */
 .pl-modal { padding-bottom: 20px; }
 .pl-modal > :not(.modal-head) { margin-inline: 20px; }

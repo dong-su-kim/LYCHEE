@@ -3,7 +3,7 @@
 //   저장: meta 'plug:<id>' = { m: 검사한 설명서, on: 켜짐, src: 받은 주소, at: 설치 시각 }
 // - 코드형: 저장소의 plugins/<id>/ 에 넣고 배포할 때 묶습니다(tools/build-plugins.mjs → plugins.gen.js).
 //   Cloudflare Workers는 실행 중에 문자열을 코드로 바꾸지 못하기 때문입니다. 끈 코드 플러그인은 meta 'plugins_off'.
-// - 카탈로그: index.json 하나(설정 PLUGIN_CATALOG, 화면에서 바꾼 값은 meta 'plugin_catalog')
+// - 카탈로그: index.json 목록(기본값은 설정 PLUGIN_CATALOG 하나, 화면에서 추가·삭제한 목록은 meta 'plugin_catalogs'. 예전 한 개짜리는 'plugin_catalog')
 import { q, first, all, batch, BUMP_REV, REV_NOW, setMetaStmt, delMetaStmt, takeRate } from './db.js';
 import { auth } from './accounts.js';
 import { enc, dec, b64enc, b64dec } from './crypto.js';
@@ -170,20 +170,54 @@ async function fetchText(env, url, max, what) {
   if (text.length > max) throw new Error(`${what}이(가) 너무 큽니다(${Math.round(max / 1024)}KB까지).`);
   return text;
 }
-function catalogUrl(c, rows) {
-  const m = (rows || []).find(r => r.k === 'plugin_catalog');
-  return m ? String(m.v || '') : String(c.conf.pluginCatalog || '');
+const CATALOG_MAX = 10;
+/**
+ * 카탈로그 목록: 화면에서 정한 목록(plugin_catalogs) → 예전의 한 개(plugin_catalog) → 설정의 기본값(PLUGIN_CATALOG).
+ * 돌려주는 것: { list: [주소…], custom: 화면에서 정한 목록인지, def: 기본값 }
+ */
+function catalogsOf(c, rows) {
+  const def = String(c.conf.pluginCatalog || '');
+  const many = (rows || []).find(r => r.k === 'plugin_catalogs');
+  if (many) {
+    let a = [];
+    try { a = JSON.parse(many.v); } catch (e) { a = []; }
+    return { list: (Array.isArray(a) ? a : []).map(String).filter(u => httpsOk(c.env, u)).slice(0, CATALOG_MAX), custom: true, def };
+  }
+  const one = (rows || []).find(r => r.k === 'plugin_catalog');
+  if (one) return { list: one.v ? [String(one.v)] : [], custom: true, def };
+  return { list: def ? [def] : [], custom: false, def };
+}
+/**
+ * 사람이 넣은 주소를 카탈로그(index.json) 주소로: GitHub 저장소·폴더·파일 주소도 받습니다.
+ *   https://github.com/계정/저장소            → https://raw.githubusercontent.com/계정/저장소/HEAD/index.json
+ *   https://github.com/계정/저장소/tree/가지/폴더 → …/가지/폴더/index.json
+ *   https://github.com/계정/저장소/blob/가지/…/index.json → raw 주소
+ *   …/ 로 끝나는 주소 → …/index.json
+ */
+export function normCatalog(u) {
+  u = String(u == null ? '' : u).trim();
+  let m = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?\/?$/.exec(u);
+  if (m) return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/HEAD/index.json`;
+  m = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/(tree|blob)\/([^/?#]+)(\/[^?#]*)?$/.exec(u);
+  if (m) {
+    let p = String(m[5] || '').replace(/\/+$/, '');
+    if (!/\.json$/.test(p)) p += '/index.json';
+    return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[4]}${p.startsWith('/') ? p : '/' + p}`;
+  }
+  if (/\/$/.test(u)) return u + 'index.json';
+  return u;
 }
 const baseOf = url => url.replace(/[^/]*$/, '');
 
 // ───── API ─────
 async function load(c, token) {
-  const me = await auth(c, token, [q(c.env, PLUGINS_SQL), q(c.env, "SELECT k, v FROM meta WHERE k = 'plugin_catalog'")]);
-  return { me, P: pluginsFromRows(c.extra[0]), catalog: catalogUrl(c, c.extra[1]) };
+  const me = await auth(c, token, [q(c.env, PLUGINS_SQL), q(c.env, "SELECT k, v FROM meta WHERE k IN ('plugin_catalog', 'plugin_catalogs')")]);
+  return { me, P: pluginsFromRows(c.extra[0]), catalog: catalogsOf(c, c.extra[1]) };
 }
-function listOut(P, catalog) {
+function listOut(P, cats) {
   return {
-    catalog,
+    catalog: cats.list[0] || '', // 예전 화면용(첫 카탈로그)
+    catalogs: cats.list, catalogCustom: cats.custom, catalogDefault: cats.def,
     live: publicCode(P), // 화면에서 실제로 쓰는 켜짐 상태(함께 필요한 플러그인이 꺼졌으면 꺼짐)
     data: P.data.map(p => ({
       id: p.m.id, name: p.m.name, version: p.m.version, author: p.m.author, description: p.m.description, homepage: p.m.homepage,
@@ -276,10 +310,24 @@ export async function apiPluginRemove(c, token, id) {
 
 /** 카탈로그 목록 받기 */
 export async function apiPluginCatalog(c, token) {
-  const { me, P, catalog } = await load(c, token);
-  if (!catalog) return { catalog: '', name: '', plugins: [] };
+  const { me, P, catalog: cats } = await load(c, token);
+  if (!cats.list.length) return { catalog: '', name: '', plugins: [], catalogs: [] };
   await takeRate(c.env, 'plugin_' + me.id, 30, 600);
-  return readCatalog(c, P, catalog);
+  const catalogs = await readCatalogs(c, P, cats);
+  const first = catalogs[0];
+  // 예전 화면용: catalog·name은 첫 카탈로그, plugins는 모두 이어 붙인 것
+  return { catalog: first.url, name: first.name, plugins: catalogs.flatMap(x => x.plugins), catalogs };
+}
+/** 카탈로그 여럿을 한꺼번에 받기. 받지 못한 카탈로그는 error만 */
+async function readCatalogs(c, P, cats) {
+  return Promise.all(cats.list.map(async url => {
+    try {
+      const r = await readCatalog(c, P, url);
+      const byId = !!cats.def && url === cats.def; // [플러그인 설치]에 id만 넣어도 되는 카탈로그(wrangler.toml의 PLUGIN_CATALOG)
+      r.plugins.forEach(x => { x.from = url; x.byId = byId; });
+      return { url, name: r.name, plugins: r.plugins, byId };
+    } catch (e) { return { url, name: '', plugins: [], error: String((e && e.message) || e) }; }
+  }));
 }
 /** 판 비교: '1.10.0' > '1.9.2'. 숫자가 아닌 판은 글자가 다르면 새 판으로 봅니다 */
 export function newerVersion(latest, have) {
@@ -296,18 +344,21 @@ export function newerVersion(latest, have) {
  * 돌려주는 것: { catalog, updates: [{ id, kind, name, installed, latest, url }], error }
  */
 export async function apiPluginUpdates(c, token) {
-  const { me, P, catalog } = await load(c, token);
-  if (!catalog) return { catalog: '', updates: [] };
+  const { me, P, catalog: cats } = await load(c, token);
+  if (!cats.list.length) return { catalog: '', updates: [] };
   await takeRate(c.env, 'plugup_' + me.id, 60, 600);
-  let cat;
-  try { cat = await readCatalog(c, P, catalog); } catch (e) { return { catalog, updates: [], error: String(e.message || e) }; }
-  const have = P.data.map(p => ({ id: p.m.id, kind: 'data', version: p.m.version }))
-    .concat(CODE_PLUGINS.map(p => ({ id: p.manifest.id, kind: 'code', version: p.manifest.version })));
+  const catalogs = await readCatalogs(c, P, cats);
+  const all = catalogs.flatMap(x => x.plugins);
+  const errors = catalogs.filter(x => x.error).map(x => x.url + ': ' + x.error);
+  const have = P.data.map(p => ({ id: p.m.id, kind: 'data', version: p.m.version, src: p.src || '' }))
+    .concat(CODE_PLUGINS.map(p => ({ id: p.manifest.id, kind: 'code', version: p.manifest.version, src: '' })));
   const updates = have.map(x => {
-    const e = cat.plugins.find(y => y.id === x.id && y.kind === x.kind);
+    // 같은 id가 여러 카탈로그에 있으면 설치한 주소와 같은 것, 없으면 목록에서 먼저 오는 카탈로그
+    const same = all.filter(y => y.id === x.id && y.kind === x.kind);
+    const e = same.find(y => x.src && y.url === x.src) || same[0];
     return e && newerVersion(e.version, x.version) ? { id: x.id, kind: x.kind, name: e.name, installed: x.version || '', latest: e.version, url: e.url } : null;
   }).filter(Boolean);
-  return { catalog, updates };
+  return { catalog: cats.list[0], updates, error: errors.join(' / ') };
 }
 async function readCatalog(c, P, catalog) {
   let j;
@@ -328,15 +379,36 @@ async function readCatalog(c, P, catalog) {
   // 설치한 판(카탈로그 판과 다르면 화면에 '새 버전' 표시)
   const ver = new Map(P.data.map(p => [p.m.id, p.m.version]).concat(CODE_PLUGINS.map(p => [p.manifest.id, p.manifest.version])));
   plugins.forEach(x => { if (x.installed) { x.have = String(ver.get(x.id) || ''); x.newer = newerVersion(x.version, x.have); } });
+  // 코드형: [플러그인 설치]에 넣을 폴더 주소
+  plugins.forEach(x => { x.folder = x.url.replace(/plugin\.json$/, ''); });
   return { catalog, name: String(j.name || '').slice(0, 60), plugins };
 }
 
-/** 카탈로그 주소 바꾸기('' = 설치 설정의 기본값으로) */
+/** 카탈로그 주소 하나로 바꾸기(예전 화면용, '' = 설치 설정의 기본값으로) */
 export async function apiPluginSetCatalog(c, token, url) {
   url = String(url || '').trim();
-  if (url && !httpsOk(c.env, url)) throw new Error('카탈로그 주소는 https://로 시작해야 합니다.');
+  return apiPluginSetCatalogs(c, token, url ? [url] : null);
+}
+/**
+ * 카탈로그 목록 바꾸기(추가·삭제·순서). urls가 null이면 설정의 기본값(PLUGIN_CATALOG)으로 되돌림.
+ * GitHub 저장소 주소는 index.json 주소로 바꿔 저장합니다. 같은 주소는 한 번만, 10개까지.
+ */
+export async function apiPluginSetCatalogs(c, token, urls) {
   await load(c, token);
-  await save(c, [url ? setMetaStmt(c.env, 'plugin_catalog', url) : delMetaStmt(c.env, 'plugin_catalog')]);
+  if (urls == null) {
+    await save(c, [delMetaStmt(c.env, 'plugin_catalogs'), delMetaStmt(c.env, 'plugin_catalog')]);
+  } else {
+    if (!Array.isArray(urls)) throw new Error('카탈로그 목록을 읽지 못했습니다.');
+    const list = [];
+    for (const raw of urls.slice(0, 50)) {
+      const u = normCatalog(raw);
+      if (!u) continue;
+      if (u.length > 500 || !httpsOk(c.env, u)) throw new Error('카탈로그 주소는 https://로 시작해야 합니다.');
+      if (!list.includes(u)) list.push(u);
+    }
+    if (list.length > CATALOG_MAX) throw new Error(`카탈로그는 ${CATALOG_MAX}개까지 추가할 수 있습니다.`);
+    await save(c, [setMetaStmt(c.env, 'plugin_catalogs', JSON.stringify(list)), delMetaStmt(c.env, 'plugin_catalog')]);
+  }
   const { P, catalog } = await load(c, token);
   return listOut(P, catalog);
 }

@@ -2686,13 +2686,14 @@ function renderPlugins(el) {
     <div class="row"><span class="btn file-btn">파일로 설치<input type="file" accept=".json,application/json" id="pl-file"></span></div>
     <p class="form-err" role="alert" id="pl-err"></p>
     <h3>카탈로그</h3>
-    <div id="pl-cat"></div>
+    <p class="hint-line">카탈로그는 플러그인 목록(index.json)을 올려 둔 곳입니다. GitHub 저장소 주소(https://github.com/계정/저장소)를 그대로 넣어도 됩니다. 10개까지 추가할 수 있습니다.</p>
+    <div class="pl-cats" id="pl-cats"></div>
     <form id="pl-cat-form" class="pl-install" novalidate>
-      <input name="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="카탈로그 주소 (…/index.json)" aria-label="카탈로그 주소">
-      <button class="btn" type="submit">주소 저장</button>
+      <input name="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="카탈로그 추가 (GitHub 저장소 또는 …/index.json 주소)" aria-label="추가할 카탈로그 주소">
+      <button class="btn" type="submit">추가</button>
     </form>
-    <p class="hint-line">카탈로그는 플러그인 목록(index.json)입니다. 비워 두고 저장하면 설치 시 지정한 기본 주소로 돌아갑니다.</p>
     <p class="form-err" role="alert" id="pl-cat-err"></p>
+    <div id="pl-cat"></div>
   </div>`;
   const err = $('#pl-err', el);
   let state = null;
@@ -2706,15 +2707,48 @@ function renderPlugins(el) {
     $('#pl-updates', el).innerHTML = n ? `<p class="pl-update-sum">새 버전이 있는 플러그인 ${n}개</p>` : '';
     $('#pl-list', el).innerHTML = all.length ? all.join('') : emptyHTML('아직 설치한 플러그인이 없습니다.', '카탈로그에서 선택하거나 plugin.json 주소·파일로 설치하세요.');
     $$('[data-plugin-settings]', el).forEach(box => renderPluginSettings(box));
-    $('#pl-cat-form', el).elements.url.value = r.catalog || '';
+    showCats();
     showCatalog();
+  };
+  // 카탈로그 목록(주소마다 삭제·순서 바꾸기). 이름은 목록을 한 번 받으면 표시
+  let catNames = {};
+  const catList = () => (state && (state.catalogs || (state.catalog ? [state.catalog] : []))) || [];
+  const showCats = () => {
+    const list = catList();
+    const def = state && state.catalogDefault;
+    $('#pl-cats', el).innerHTML = (list.length ? `<ol class="pl-cat-list">${list.map((u, i) => `<li data-cat-i="${i}">
+        <span class="pl-cat-text">${catNames[u] ? `<b>${esc(catNames[u])}</b>` : ''}<span class="pl-cat-url">${esc(u)}</span>${u === def ? '<span class="pl-kind">기본</span>' : ''}</span>
+        <span class="pl-cat-acts">${i ? `<button type="button" class="icon-btn" data-cat-up="${i}" aria-label="위로">↑</button>` : ''}<button type="button" class="link-btn" data-cat-del="${i}">삭제</button></span></li>`).join('')}</ol>` : '')
+      + (state && state.catalogCustom && def && !(list.length === 1 && list[0] === def) ? '<button type="button" class="link-btn" data-cat-reset>기본 카탈로그로 되돌리기</button>' : '');
+  };
+  const saveCats = async (list, msg, btn) => {
+    const ce = $('#pl-cat-err', el);
+    ce.textContent = '';
+    if (btn) btn.disabled = true;
+    try { after(await call('apiPluginSetCatalogs', S.token, list), msg); return true; } catch (x) {
+      if (isAuthErr(x)) { expired(); return false; }
+      ce.textContent = errMsg(x);
+      return false;
+    } finally { if (btn) btn.disabled = false; }
   };
   const showCatalog = () => {
     const box = $('#pl-cat', el);
-    box.innerHTML = state && state.catalog
+    box.innerHTML = catList().length
       ? '<button type="button" class="btn" data-pl-cat-load>카탈로그 목록 보기</button>'
-      : '<p class="hint-line">카탈로그 주소가 없습니다. 아래에 입력하면 목록에서 선택해 설치할 수 있습니다.</p>';
+      : '<p class="hint-line">카탈로그 주소가 없습니다. 위에 추가하면 목록에서 선택해 설치할 수 있습니다.</p>';
   };
+  const catItemHTML = x => `<div class="pl-card" data-pl-cat="${esc(x.id)}">
+        <div class="pl-head"><strong>${esc(x.name)}</strong><span class="pl-ver">${esc(x.version)}</span><span class="pl-kind">${x.kind === 'code' ? '코드형' : '설정형'}</span></div>
+        ${x.description ? `<p class="pl-desc">${esc(x.description)}</p>` : ''}
+        ${x.requires && x.requires.length ? `<p class="pl-meta">함께 필요: ${x.requires.map(r => esc(r.name) + (r.installed ? '(설치됨)' : '')).join(', ')}${x.installed || x.requires.every(r => r.installed) ? '' : ' · 먼저 설치해 주세요'}</p>` : ''}
+        <div class="pl-acts">${x.installed && x.newer ? `<span class="pl-meta">설치됨(지금 ${esc(x.have)}) · 새 버전 있음${x.kind === 'code' ? ' · Actions의 [플러그인 모두 업데이트]로 바꿉니다' : ''}</span>${x.kind === 'code' ? '' : ` <button type="button" class="btn" data-pl-update="${esc(x.id)}" data-url="${esc(x.url)}">업데이트</button>`}`
+          : x.installed ? '<span class="pl-meta">설치됨</span>'
+          : x.kind === 'code' ? (CF
+            ? (x.byId ? `<span class="pl-meta">GitHub 저장소의 Actions → [플러그인 설치]에 <code>${esc(x.id)}</code>를 입력해 설치합니다</span>`
+              : `<span class="pl-meta">GitHub 저장소의 Actions → [플러그인 설치]에 아래 주소를 입력해 설치합니다</span><span class="pl-folder"><code>${esc(x.folder || x.url)}</code><button type="button" class="link-btn" data-copy="${esc(x.folder || x.url)}">복사</button></span>`)
+            : '<span class="pl-meta">리치(GitHub판) 전용입니다</span>')
+          : `<button type="button" class="btn" data-pl-cat-install="${esc(x.url)}">설치</button>`}</div>
+      </div>`;
   const after = (r, msg) => { show(r); if (msg) toast(msg); schedulePoll(0); };
   const run = async (btn, fn) => {
     err.textContent = '';
@@ -2786,15 +2820,27 @@ function renderPlugins(el) {
       const b = e.target.closest('button');
       const cat = await run(b, () => call('apiPluginCatalog', S.token));
       if (!cat || S.view !== myView) return;
-      $('#pl-cat', el).innerHTML = (cat.name ? `<p class="pl-meta">${esc(cat.name)}</p>` : '') + (cat.plugins.length ? `<div class="pl-list">${cat.plugins.map(x => `<div class="pl-card" data-pl-cat="${esc(x.id)}">
-        <div class="pl-head"><strong>${esc(x.name)}</strong><span class="pl-ver">${esc(x.version)}</span><span class="pl-kind">${x.kind === 'code' ? '코드형' : '설정형'}</span></div>
-        ${x.description ? `<p class="pl-desc">${esc(x.description)}</p>` : ''}
-        ${x.requires && x.requires.length ? `<p class="pl-meta">함께 필요: ${x.requires.map(r => esc(r.name) + (r.installed ? '(설치됨)' : '')).join(', ')}${x.installed || x.requires.every(r => r.installed) ? '' : ' · 먼저 설치해 주세요'}</p>` : ''}
-        <div class="pl-acts">${x.installed && x.newer ? `<span class="pl-meta">설치됨(지금 ${esc(x.have)}) · 새 버전 있음${x.kind === 'code' ? ' · Actions의 [플러그인 모두 업데이트]로 바꿉니다' : ''}</span>${x.kind === 'code' ? '' : ` <button type="button" class="btn" data-pl-update="${esc(x.id)}" data-url="${esc(x.url)}">업데이트</button>`}`
-          : x.installed ? '<span class="pl-meta">설치됨</span>'
-          : x.kind === 'code' ? `<span class="pl-meta">${CF ? 'GitHub 저장소의 Actions → [플러그인 설치]에 <code>' + esc(x.id) + '</code>를 입력해 설치합니다' : '리치(GitHub판) 전용입니다'}</span>`
-          : `<button type="button" class="btn" data-pl-cat-install="${esc(x.url)}">설치</button>`}</div>
-      </div>`).join('')}</div>` : '<p class="hint-line">카탈로그가 비어 있습니다.</p>');
+      const groups = cat.catalogs || [{ url: cat.catalog, name: cat.name, plugins: cat.plugins }];
+      groups.forEach(g => { if (g.name) catNames[g.url] = g.name; });
+      showCats();
+      $('#pl-cat', el).innerHTML = groups.map(g => `<section class="pl-cat-group"><h4>${esc(g.name || '이름 없는 카탈로그')}<small>${esc(g.url)}</small></h4>
+        ${g.error ? `<p class="form-err">${esc(g.error)}</p>` : g.plugins.length ? `<div class="pl-list">${g.plugins.map(catItemHTML).join('')}</div>` : '<p class="hint-line">카탈로그가 비어 있습니다.</p>'}</section>`).join('');
+    } else if (e.target.closest('[data-cat-del]')) {
+      const i = Number(e.target.closest('[data-cat-del]').dataset.catDel);
+      const list = catList().slice();
+      if (!(await confirmBox(`이 카탈로그를 목록에서 삭제하시겠습니까? 이미 설치한 플러그인은 그대로 남습니다. (${list[i]})`, '삭제'))) return;
+      list.splice(i, 1);
+      await saveCats(list, '카탈로그를 삭제했습니다.');
+    } else if (e.target.closest('[data-cat-up]')) {
+      const i = Number(e.target.closest('[data-cat-up]').dataset.catUp);
+      const list = catList().slice();
+      [list[i - 1], list[i]] = [list[i], list[i - 1]];
+      await saveCats(list, '');
+    } else if (e.target.closest('[data-cat-reset]')) {
+      await saveCats(null, '기본 카탈로그로 되돌렸습니다.', e.target.closest('button'));
+    } else if (e.target.closest('[data-copy]')) {
+      const v = e.target.closest('[data-copy]').dataset.copy;
+      try { await navigator.clipboard.writeText(v); toast('주소를 복사했습니다. GitHub의 [플러그인 설치] 칸에 붙여 넣으세요.'); } catch (x) { toast(v); }
     } else if (e.target.closest('[data-pl-cat-install]')) {
       const b = e.target.closest('button');
       const r = await run(b, () => call('apiPluginInstall', S.token, { url: b.dataset.plCatInstall }));
@@ -2808,14 +2854,9 @@ function renderPlugins(el) {
     const ce = $('#pl-cat-err', el);
     ce.textContent = '';
     const b = $('[type=submit]', e.target);
-    b.disabled = true;
-    try {
-      const r = await call('apiPluginSetCatalog', S.token, e.target.elements.url.value.trim());
-      after(r, r.catalog ? '카탈로그 주소를 저장했습니다.' : '기본 카탈로그 주소로 되돌렸습니다.');
-    } catch (x) {
-      if (isAuthErr(x)) return expired();
-      ce.textContent = errMsg(x);
-    } finally { b.disabled = false; }
+    const url = e.target.elements.url.value.trim();
+    if (!url) { ce.textContent = '추가할 카탈로그 주소를 입력해 주세요.'; return; }
+    if (await saveCats(catList().concat([url]), '카탈로그를 추가했습니다.', b)) e.target.reset();
   });
 }
 

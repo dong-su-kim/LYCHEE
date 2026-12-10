@@ -970,6 +970,20 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
 .pl-update .btn { padding: 4px 12px; min-height: 0; }
 .pl-update-sum { margin: 0 0 10px; font-weight: 600; color: var(--accent); }
 .pl-updates:empty { display: none; }
+/* 카탈로그 목록 */
+.pl-cats:empty { display: none; }
+.pl-cat-list { list-style: none; margin: 0 0 10px; padding: 0; border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+.pl-cat-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+.pl-cat-list li:last-child { border-bottom: 0; }
+.pl-cat-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.pl-cat-url { color: var(--muted); font-size: 0.8667rem; overflow-wrap: anywhere; }
+.pl-cat-text .pl-kind { justify-self: start; }
+.pl-cat-acts { display: flex; align-items: center; gap: 4px; flex: none; }
+.pl-cat-group { margin-top: 16px; }
+.pl-cat-group h4 { display: grid; gap: 2px; margin: 0 0 8px; font-size: 1rem; }
+.pl-cat-group h4 small { color: var(--muted); font-weight: 400; font-size: 0.8rem; overflow-wrap: anywhere; }
+.pl-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
+.pl-folder code { font-size: 0.8rem; overflow-wrap: anywhere; background: var(--sunk); padding: 2px 6px; border-radius: 4px; }
 /* 플러그인 창: 머리 아래 내용에 좌우 여백 */
 .pl-modal { padding-bottom: 20px; }
 .pl-modal > :not(.modal-head) { margin-inline: 20px; }

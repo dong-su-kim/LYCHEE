@@ -162,7 +162,7 @@ function apiTable_() {
     apiSaveSiteUrl: apiSaveSiteUrl, apiSetPublic: apiSetPublic, apiPublicPost: apiPublicPost,
     apiGetBot: apiGetBot, apiSaveBot: apiSaveBot, apiPlugins: apiPlugins, apiPluginInstall: apiPluginInstall,
     apiPluginRefresh: apiPluginRefresh, apiPluginSet: apiPluginSet, apiPluginRemove: apiPluginRemove,
-    apiPluginCatalog: apiPluginCatalog, apiPluginSetCatalog: apiPluginSetCatalog, apiPluginUpdates: apiPluginUpdates,
+    apiPluginCatalog: apiPluginCatalog, apiPluginSetCatalog: apiPluginSetCatalog, apiPluginSetCatalogs: apiPluginSetCatalogs, apiPluginUpdates: apiPluginUpdates,
   };
 }
 function doPost(e) {
@@ -3736,9 +3736,33 @@ function publicPlugins_(list) {
     return { id: p.m.id, name: p.m.name, themes: p.m.themes, cmds: p.m.bot.macros.map(function (m) { return m.name; }).concat(p.m.bot.lists.map(function (l) { return l.name; })) };
   });
 }
-function pluginCatalogUrl_() {
-  const v = readExtras_().plugin_catalog;
-  return v != null ? v : (/^https:\/\//.test(String(CONFIG.PLUGIN_CATALOG || '')) ? String(CONFIG.PLUGIN_CATALOG) : '');
+const PLUGIN_CATALOG_MAX = 10;
+/** 카탈로그 목록: 화면에서 정한 목록(plugin_catalogs) → 예전의 한 개(plugin_catalog) → CONFIG.PLUGIN_CATALOG */
+function pluginCatalogs_() {
+  const ex = readExtras_();
+  const def = /^https:\/\//.test(String(CONFIG.PLUGIN_CATALOG || '')) ? String(CONFIG.PLUGIN_CATALOG) : '';
+  if (ex.plugin_catalogs != null) {
+    let a = [];
+    try { a = JSON.parse(ex.plugin_catalogs); } catch (e) { a = []; }
+    return { list: (Array.isArray(a) ? a : []).map(String).filter(function (u) { return /^https:\/\/[^\s"'<>]{1,500}$/.test(u); }).slice(0, PLUGIN_CATALOG_MAX), custom: true, def: def };
+  }
+  if (ex.plugin_catalog != null) return { list: ex.plugin_catalog ? [String(ex.plugin_catalog)] : [], custom: true, def: def };
+  return { list: def ? [def] : [], custom: false, def: def };
+}
+function pluginCatalogUrl_() { return pluginCatalogs_().list[0] || ''; }
+/** GitHub 저장소·폴더·파일 주소도 카탈로그(index.json) 주소로 */
+function normCatalog_(u) {
+  u = String(u == null ? '' : u).trim();
+  let m = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?\/?$/.exec(u);
+  if (m) return 'https://raw.githubusercontent.com/' + m[1] + '/' + m[2] + '/HEAD/index.json';
+  m = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/(tree|blob)\/([^/?#]+)(\/[^?#]*)?$/.exec(u);
+  if (m) {
+    let p = String(m[5] || '').replace(/\/+$/, '');
+    if (!/\.json$/.test(p)) p += '/index.json';
+    return 'https://raw.githubusercontent.com/' + m[1] + '/' + m[2] + '/' + m[4] + (p.charAt(0) === '/' ? p : '/' + p);
+  }
+  if (/\/$/.test(u)) return u + 'index.json';
+  return u;
 }
 function plFetch_(url, max, what) {
   if (!/^https:\/\/[^\s"'<>]{1,500}$/.test(String(url || ''))) throw new Error(what + ' 주소는 https://로 시작해야 합니다.');
@@ -3754,6 +3778,7 @@ function plFetch_(url, max, what) {
 function pluginListOut_(list) {
   return {
     catalog: pluginCatalogUrl_(), lite: true, code: [],
+    catalogs: pluginCatalogs_().list, catalogCustom: pluginCatalogs_().custom, catalogDefault: pluginCatalogs_().def,
     data: list.map(function (p) {
       return {
         id: p.m.id, name: p.m.name, version: p.m.version, author: p.m.author, description: p.m.description, homepage: p.m.homepage,
@@ -3842,10 +3867,20 @@ function apiPluginRemove(token, id) {
 }
 function apiPluginCatalog(token) {
   const me = auth_(token);
-  const catalog = pluginCatalogUrl_();
-  if (!catalog) return { catalog: '', name: '', plugins: [] };
+  const cats = pluginCatalogs_();
+  if (!cats.list.length) return { catalog: '', name: '', plugins: [], catalogs: [] };
   takeRate_('plugin_' + me.id, 30, 600);
-  return readCatalog_(catalog);
+  const catalogs = readCatalogs_(cats);
+  return { catalog: catalogs[0].url, name: catalogs[0].name, plugins: [].concat.apply([], catalogs.map(function (x) { return x.plugins; })), catalogs: catalogs };
+}
+function readCatalogs_(cats) {
+  return cats.list.map(function (url) {
+    try {
+      const r = readCatalog_(url);
+      r.plugins.forEach(function (x) { x.from = url; x.byId = false; });
+      return { url: url, name: r.name, plugins: r.plugins, byId: false };
+    } catch (e) { return { url: url, name: '', plugins: [], error: String((e && e.message) || e) }; }
+  });
 }
 /** 판 비교: '1.10.0' > '1.9.2'. 숫자가 아닌 판은 글자가 다르면 새 판으로 봅니다 */
 function newerVersion_(latest, have) {
@@ -3860,16 +3895,17 @@ function newerVersion_(latest, have) {
 /** 새 판 확인: 설치한 플러그인 중 카탈로그에 더 새 판이 있는 것 */
 function apiPluginUpdates(token) {
   const me = auth_(token);
-  const catalog = pluginCatalogUrl_();
-  if (!catalog) return { catalog: '', updates: [] };
+  const cats = pluginCatalogs_();
+  if (!cats.list.length) return { catalog: '', updates: [] };
   takeRate_('plugup_' + me.id, 60, 600);
-  let cat;
-  try { cat = readCatalog_(catalog); } catch (e) { return { catalog: catalog, updates: [], error: String(e.message || e) }; }
+  const catalogs = readCatalogs_(cats);
+  const all = [].concat.apply([], catalogs.map(function (x) { return x.plugins; }));
   const updates = installedPlugins_().map(function (p) {
-    const e = cat.plugins.filter(function (y) { return y.id === p.m.id && y.kind === 'data'; })[0];
+    const same = all.filter(function (y) { return y.id === p.m.id && y.kind === 'data'; });
+    const e = same.filter(function (y) { return p.src && y.url === p.src; })[0] || same[0];
     return e && newerVersion_(e.version, p.m.version) ? { id: p.m.id, kind: 'data', name: e.name, installed: p.m.version || '', latest: e.version, url: e.url } : null;
   }).filter(Boolean);
-  return { catalog: catalog, updates: updates };
+  return { catalog: cats.list[0], updates: updates, error: catalogs.filter(function (x) { return x.error; }).map(function (x) { return x.url + ': ' + x.error; }).join(' / ') };
 }
 function readCatalog_(catalog) {
   let j;
@@ -3895,15 +3931,31 @@ function readCatalog_(catalog) {
   plugins.forEach(function (x) {
     x.requires = x.requires.map(function (r) { const y = plugins.filter(function (z) { return z.id === r; })[0]; return { id: r, name: y ? y.name : r, installed: !!have[r] }; });
     if (x.installed) { x.have = String(ver[x.id] || ''); x.newer = newerVersion_(x.version, x.have); }
+    x.folder = x.url.replace(/plugin\.json$/, '');
   });
   return { catalog: catalog, name: String(j.name || '').slice(0, 60), plugins: plugins };
 }
 function apiPluginSetCatalog(token, url) {
-  auth_(token);
   url = String(url || '').trim();
-  if (url && !/^https:\/\/[^\s"'<>]{1,500}$/.test(url)) throw new Error('카탈로그 주소는 https://로 시작해야 합니다.');
+  return apiPluginSetCatalogs(token, url ? [url] : null);
+}
+/** 카탈로그 목록 바꾸기(추가·삭제). urls가 null이면 CONFIG.PLUGIN_CATALOG로 되돌림 */
+function apiPluginSetCatalogs(token, urls) {
+  auth_(token);
+  let list = null;
+  if (urls != null) {
+    if (!Array.isArray(urls)) throw new Error('카탈로그 목록을 읽지 못했습니다.');
+    list = [];
+    urls.slice(0, 50).forEach(function (raw) {
+      const u = normCatalog_(raw);
+      if (!u) return;
+      if (!/^https:\/\/[^\s"'<>]{1,500}$/.test(u)) throw new Error('카탈로그 주소는 https://로 시작해야 합니다.');
+      if (list.indexOf(u) < 0) list.push(u);
+    });
+    if (list.length > PLUGIN_CATALOG_MAX) throw new Error('카탈로그는 ' + PLUGIN_CATALOG_MAX + '개까지 추가할 수 있습니다.');
+  }
   return withLock_(function () {
-    writeExtras_({ plugin_catalog: url || null });
+    writeExtras_({ plugin_catalogs: list ? JSON.stringify(list) : null, plugin_catalog: null });
     bumpRev_([]);
     return pluginListOut_(installedPlugins_());
   });

@@ -67,6 +67,12 @@ function rememberSiteStmt(c, client, stored) {
   return !cur || (pagesDev(cur) && !pagesDev(origin)) ? setMetaStmt(c.env, 'site_url', origin) : null;
 }
 
+/** 코드 플러그인 자료의 변경 번호 { <플러그인 id>: n } (counters의 pl:<id>) */
+function plugRevs(rows) {
+  const o = {};
+  rows.forEach(r => { if (String(r.k).indexOf('pl:') === 0) o[String(r.k).slice(3)] = Number(r.n) || 0; });
+  return o;
+}
 function counterMap(rows) {
   const m = {};
   rows.forEach(r => { m[r.k] = Number(r.n) || 0; });
@@ -110,7 +116,7 @@ async function page(c, rows) {
 export async function apiBootstrap(c, token, client) {
   const env = c.env;
   await auth(c, token, th => [
-    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v')"),
+    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v') OR k LIKE 'pl:%'"),
     q(env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url', 'media_store')"),
     liveAusStmt(env),
     timelineStmt(c, 0),
@@ -132,6 +138,7 @@ export async function apiBootstrap(c, token, client) {
     posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
     now: Date.now(), cfg: publicConfig(c, M.site_url), theme, themeV: C.theme_v || 0,
     myTheme: parseLook(myRows[0] && myRows[0].v, theme.fonts),
+    plugRev: plugRevs(cnt),
     bookmarks: bmRows.map(r => Number(r.post_id)),
   };
 }
@@ -272,14 +279,14 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
   sinceId = Number(sinceId) || 0;
   const valid = Number.isFinite(sinceRev) && sinceRev >= 0;
   await auth(c, token, [
-    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v')"),
+    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v') OR k LIKE 'pl:%'"),
     q(env, 'SELECT * FROM posts WHERE rev > ? ORDER BY rev, id LIMIT ?', valid ? sinceRev : Number.MAX_SAFE_INTEGER, POLL_MAX_ROWS + 1),
     q(env, BOT_META_SQL),
     q(env, PLUGINS_SQL),
   ]);
   const [cnt, rows, botRows, plugRows] = c.extra;
   const C = counterMap(cnt);
-  const out = { rev: C.rev || 0, now: Date.now(), themeV: C.theme_v || 0 };
+  const out = { rev: C.rev || 0, now: Date.now(), themeV: C.theme_v || 0, plugRev: plugRevs(cnt) };
   if (Number(themeV) !== out.themeV) {
     const [site, mine] = await batch(env, [q(env, "SELECT v FROM meta WHERE k = 'theme'"), q(env, "SELECT v FROM settings WHERE user_id = ? AND k = 'theme'", c.me.id)]);
     out.theme = parseTheme(site[0] && site[0].v);
@@ -482,11 +489,15 @@ export async function apiSetPublic(c, token, postId, on) {
   return rowToPost(c.env, Object.assign({}, r, { pub: nv }));
 }
 
-/** 로그인 없이: 공개 링크로 글 하나 */
-export async function apiPublicPost(c, ref) {
-  const nope = () => new Error('존재하지 않는 글이거나 공개가 꺼진 글입니다.');
-  const m = String(ref || '').match(/^(\d{1,9})-([A-Za-z0-9_-]{16,40})$/);
-  if (!m) throw nope();
+/** 공개 링크 '번호-열쇠' 모양 */
+export const PUB_REF_RE = /^(\d{1,9})-([A-Za-z0-9_-]{16,40})$/;
+/**
+ * 공개 링크로 글 하나 읽기(apiPublicPost와 /p/ 주소가 함께 씀). 없거나 공개가 꺼졌으면 null.
+ * 돌려주는 것: { p(글), author(그 구분의 이름·사진·색), auName, M(theme·site_url), themeV }
+ */
+export async function loadPublic(c, ref) {
+  const m = String(ref || '').match(PUB_REF_RE);
+  if (!m) return null;
   const env = c.env;
   const id = Number(m[1]);
   const [rows, cnt, meta] = await batch(env, [
@@ -496,11 +507,11 @@ export async function apiPublicPost(c, ref) {
   ]);
   const r = rows[0];
   const v = r ? Number(r.pub) || 0 : 0;
-  if (!r || !(v > 0) || Number(r.deleted)) throw nope();
+  if (!r || !(v > 0) || Number(r.deleted)) return null;
   const want = await pubKey(env, id, v);
   let diff = want.length ^ m[2].length;
   for (let i = 0; i < Math.min(want.length, m[2].length); i++) diff |= want.charCodeAt(i) ^ m[2].charCodeAt(i);
-  if (diff) throw nope();
+  if (diff) return null;
   const p = await rowToPost(env, r);
   const [urow, arow] = await batch(env, [
     q(env, 'SELECT * FROM users WHERE id = ?', p.userId),
@@ -519,11 +530,18 @@ export async function apiPublicPost(c, ref) {
       if (pr.color) author.color = pr.color;
     }
   }
-  const M = metaMap(meta);
+  return { p, author, auName, M: metaMap(meta), themeV: counterMap(cnt).theme_v || 0 };
+}
+
+/** 로그인 없이: 공개 링크로 글 하나 */
+export async function apiPublicPost(c, ref) {
+  const r = await loadPublic(c, ref);
+  if (!r) throw new Error('존재하지 않는 글이거나 공개가 꺼진 글입니다.');
+  const { p, author, auName, M } = r;
   return {
     post: { id: p.id, content: p.content, cw: p.cw, createdAt: p.createdAt, editedAt: p.editedAt, imported: !!p.imported, media: p.media || [] },
     author, auName,
-    cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: counterMap(cnt).theme_v || 0,
+    cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: r.themeV,
   };
 }
 

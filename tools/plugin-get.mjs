@@ -77,7 +77,8 @@ for (const k of ['server', 'client', 'style']) {
   files[m[k]] = await get(base + m[k], `${k} 파일(${m[k]})`);
 }
 // 받은 곳을 적어 둡니다([플러그인 모두 업데이트]가 같은 곳에서 새 판을 받음)
-files['source.json'] = JSON.stringify({ from: src, base }, null, 2) + '\n';
+// (주소 뒤의 ?…·#…는 적지 않습니다. 저장소에 올라가므로 혹시 붙은 열쇠 값이 남지 않게)
+files['source.json'] = JSON.stringify({ from: String(src).replace(/[?#].*$/, ''), base: String(base).replace(/[?#].*$/, '') }, null, 2) + '\n';
 const dir = path.join(ROOT, 'plugins', m.id);
 const had = fs.existsSync(dir);
 fs.rmSync(dir, { recursive: true, force: true });

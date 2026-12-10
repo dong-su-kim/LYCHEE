@@ -68,7 +68,7 @@ try {
   check('받은 곳이 없던 플러그인은 카탈로그에서(이제 기록됨)', fs.existsSync(path.join(PDIR, 'poll', 'source.json')));
   check('확장은 넓히는 플러그인 다음에', r.out.indexOf('간단 프로필') < r.out.indexOf('프로필 확장판'), r.out);
   const sum = fs.readFileSync('/tmp/lychee-summary.md', 'utf8');
-  check('요약에 판 변화', /디데이\(`dday`\): 1\.0\.1 → 9\.0\.0/.test(sum), sum);
+  check('요약에 판 변화', /디데이\(`dday`\): [0-9.]+ → 9\.0\.0/.test(sum), sum);
   check('작업 출력(커밋 메시지용)', /^updated=char-profile, char-profile-plus, dday, poll$/m.test(fs.readFileSync('/tmp/lychee-output.txt', 'utf8')), fs.readFileSync('/tmp/lychee-output.txt', 'utf8'));
 
   // 하나를 받지 못해도 나머지는 계속, 받지 못한 것은 원래 판

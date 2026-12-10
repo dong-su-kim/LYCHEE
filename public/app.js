@@ -1333,10 +1333,15 @@ const VIEWS = {
   siteadmin: { title: () => '사이트 관리', nav: 'siteadmin', render: renderSiteAdmin },
   aus: { title: () => '구분', nav: 'aus', render: renderAus },
   plugins: { title: () => '플러그인', nav: 'more', render: renderPlugins },
+  // 코드 플러그인이 더한 메뉴 모음(설정 목록처럼)
+  extras: { title: () => '기타 기능', nav: 'extras', render: renderExtras },
   // 코드 플러그인이 더한 화면(#/x/<플러그인>/<화면>/<구분>/<번호>)
-  plugin: { title: p => pluginPageTitle(p), nav: p => 'x:' + p.pl + ':' + (((pluginPage(p) || {}).pg || {}).nav || p.page), render: renderPluginPage },
+  // 프로필에 딸린 화면(profile: true, 예: 소개)은 그 사람의 프로필 메뉴에, 나머지는 기타 기능에 불을 켭니다
+  plugin: { title: p => pluginPageTitle(p), nav: p => { const f = pluginPage(p); return f && f.pg.profile ? (S.me && String(p.id) === String(S.me.id) ? 'profile' : '') : 'extras'; }, render: renderPluginPage },
 };
 const viewKey = v => v.name + ':' + JSON.stringify(v.params || {});
+/** 지금 화면에서 불을 켤 메뉴 */
+function navKeyOf(view) { const d = view && VIEWS[view.name]; return !d ? '' : typeof d.nav === 'function' ? d.nav(view.params || {}) : d.nav; }
 
 function go(name, params, opts) {
   params = params || {};
@@ -1372,7 +1377,7 @@ function go(name, params, opts) {
   const navKey = typeof v.nav === 'function' ? v.nav(params) : v.nav;
   $$('[data-nav]').forEach(b => {
     const k = b.dataset.nav;
-    const on = k === navKey || (k === 'more' && (['backup', 'settings', 'archive', 'theme', 'siteadmin', 'aus', 'bookmarks'].indexOf(navKey) >= 0 || String(navKey).indexOf('x:') === 0));
+    const on = k === navKey || (k === 'more' && (['backup', 'settings', 'archive', 'theme', 'siteadmin', 'aus', 'bookmarks', 'extras'].indexOf(navKey) >= 0));
     if (b.classList.contains('nav')) { if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
   });
   const el = $('#view');
@@ -1400,7 +1405,7 @@ function routeHash(name, params) {
 function parseHash(h) {
   const x = String(h || '').match(/^#\/x\/([a-z0-9][a-z0-9-]{1,38}[a-z0-9])\/([a-z0-9][a-z0-9-]{0,29})(?:\/(\d{1,9}))?(?:\/([A-Za-z0-9_-]{1,40}))?\/?$/);
   if (x) { const prm = { pl: x[1], page: x[2] }; if (x[3] != null) prm.au = +x[3]; if (x[4]) prm.id = x[4]; return ['plugin', prm]; }
-  const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|siteadmin|more|aus|plugins)(?:\/(\d+|[a-z]+))?\/?$/);
+  const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|siteadmin|more|aus|plugins|extras)(?:\/(\d+|[a-z]+))?\/?$/);
   if (!m) return null;
   if (m[1] === 'post') return m[2] ? ['thread', { id: +m[2] }] : null;
   if (m[1] === 'user') return m[2] && S.users.has(+m[2]) ? ['profile', { uid: +m[2] }] : null;
@@ -1419,14 +1424,15 @@ function openHash(h, opts) {
   go(r[0], r[1], opts);
   return true;
 }
-function navTo(key, au) {
+function navTo(key, au, id) {
   if (!S.me) return;
-  // 플러그인 화면(x:<플러그인>:<화면>). 구분 칸의 단추로 열면 뒤로 가기가 구분 화면으로
+  // 플러그인 화면(x:<플러그인>:<화면>). 기타 기능 목록·구분 칸·프로필의 단추로 열면 뒤로 가기가 그 화면으로
   if (String(key).indexOf('x:') === 0) {
     const [, pl, page] = String(key).split(':');
     const prm = { pl, page };
     if (au != null && au !== '') prm.au = Number(au) || 0;
-    return go('plugin', prm, { root: au == null || au === '' });
+    if (id) prm.id = String(id);
+    return go('plugin', prm);
   }
   if (key === 'profile') return go('profile', { uid: S.me.id }, { root: true });
   if (S.view && S.view.name === key && !S.stack.length) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
@@ -1920,8 +1926,9 @@ function renderProfile(el, params) {
         <div class="p-meta">${!au && u.createdAt ? joined(u.createdAt) : ''}</div>
         ${chips}
       </div>
-      <div class="p-tabs" role="tablist" aria-label="${au ? esc(auName(au)) + '의 글' : au === 0 ? '기본 구분의 글' : '글'}">${profTabs().map(t =>
-        `<button type="button" role="tab" data-act="profile-tab" data-tab="${t.id}" aria-selected="${t.id === tab.id}">${esc(t.label)}</button>`).join('')}</div>
+      <div class="p-tabs"><div class="p-tablist" role="tablist" aria-label="${au ? esc(auName(au)) + '의 글' : au === 0 ? '기본 구분의 글' : '글'}">${profTabs().map(t =>
+        `<button type="button" role="tab" data-act="profile-tab" data-tab="${t.id}" aria-selected="${t.id === tab.id}">${esc(t.label)}</button>`).join('')}</div>${pluginProfButtons().map(b =>
+        `<button type="button" class="p-tab-go" data-nav="x:${esc(b.pl)}:${esc(b.page)}" data-au="${au || 0}" data-id="${u.id}">${esc(b.label)}<svg><use href="#i-back"/></svg></button>`).join('')}</div>
     </div>
     <div class="feed" id="plist"><div class="loading">불러오는 중…</div></div>
     <div class="feed-more" id="pmore"></div>`;
@@ -2389,6 +2396,11 @@ function pluginApi(id) {
       if (data instanceof Blob) downloadBlob(safeName(String(name || 'file')), data);
       else download(safeName(String(name || 'file.txt')), String(data == null ? '' : data), mime || 'text/plain');
     },
+    // ── 확장 칸: 다른 플러그인(plugin.json의 requires에 이 플러그인을 적은 것)이 이 플러그인 화면에 더하는 칸 ──
+    /** 이 플러그인의 name 칸을 채우는 켜진 확장 [{ id, hook }] */
+    extensions: name => pluginExtensions(id, name),
+    /** name 칸의 확장들을 box 안에 하나씩 그립니다. 돌려주는 것: [{ id, result }](각 render가 돌려준 값) */
+    renderExtensions: (name, box, ctx) => renderPluginExtensions(id, name, box, ctx),
     /** 이 기기에만 두는 값(보기 방식 같은 것) */
     local: {
       get: k => { try { return JSON.parse(store.get('rp.pl.' + id + '.' + k)); } catch (e) { return null; } },
@@ -2412,7 +2424,7 @@ function pluginPageTitle(p) {
 }
 function pluginFail(box, id, e) {
   // 다른 기기에서 막 끈 플러그인: 오류가 아니라 안내만
-  if (/플러그인은 꺼져 있습니다|설치되지 않은 플러그인/.test(errMsg(e))) {
+  if (/플러그인은 꺼져 있습니다|플러그인이 꺼져 있어|설치되지 않은 플러그인/.test(errMsg(e))) {
     if (box) box.innerHTML = emptyHTML('이 플러그인 화면을 열 수 없습니다.', errMsg(e));
     return;
   }
@@ -2438,24 +2450,59 @@ function renderPluginPage(el, params) {
 function pluginMenus() {
   return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.menu) ? pl.hooks.menu : [])
     .filter(m => m && m.label && pluginPage({ pl: pl.id, page: String(m.page) }))
-    .map(m => ({ pl: pl.id, page: String(m.page), label: String(m.label).slice(0, 12), icon: PLUG_ICONS[m.icon] || 'i-puzzle' })));
+    .map(m => ({ pl: pl.id, page: String(m.page), label: String(m.label).slice(0, 12), desc: String(m.desc || '').slice(0, 60), icon: PLUG_ICONS[m.icon] || 'i-puzzle' })));
 }
 function pluginAuLinks() {
   return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.auLinks) ? pl.hooks.auLinks : [])
     .filter(l => l && l.label && pluginPage({ pl: pl.id, page: String(l.page) }))
     .map(l => ({ pl: pl.id, page: String(l.page), label: String(l.label).slice(0, 12) })));
 }
+/** base 플러그인의 name 칸을 채우는 켜진 확장 플러그인 */
+function pluginExtensions(base, name) {
+  return livePlugins().filter(pl => pl.id !== base).map(pl => {
+    const ex = pl.hooks.extends && pl.hooks.extends[base];
+    const hook = ex && Object.prototype.hasOwnProperty.call(ex, name) ? ex[name] : null;
+    return hook ? { id: pl.id, hook } : null;
+  }).filter(Boolean);
+}
+async function renderPluginExtensions(base, name, box, ctx) {
+  const out = [];
+  for (const ex of pluginExtensions(base, name)) {
+    if (typeof ex.hook.render !== 'function') continue;
+    const d = document.createElement('div');
+    d.className = 'pl-ext';
+    d.dataset.plugin = ex.id;
+    box.appendChild(d);
+    try { out.push({ id: ex.id, result: await ex.hook.render(d, ctx) }); } catch (e) { console.error('플러그인 확장 칸 오류: ' + ex.id, e); d.remove(); }
+  }
+  return out;
+}
+/** 프로필 탭 줄의 단추: 누르면 그 사람·그 구분으로 플러그인 화면을 엽니다(params: { au, id: 사람 번호 }) */
+function pluginProfButtons() {
+  return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.profileButtons) ? pl.hooks.profileButtons : [])
+    .filter(b => b && b.label && pluginPage({ pl: pl.id, page: String(b.page) }))
+    .map(b => ({ pl: pl.id, page: String(b.page), label: String(b.label).slice(0, 10) })));
+}
 function pluginProfTabs() {
-  return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.profileTabs) ? pl.hooks.profileTabs : [])
+  // 단추(profileButtons)를 쓰는 플러그인은 탭을 넣지 않습니다(예전 리치와 함께 쓰려고 둘 다 적은 플러그인)
+  return livePlugins().filter(pl => !Array.isArray(pl.hooks.profileButtons) || !pl.hooks.profileButtons.length).flatMap(pl => (Array.isArray(pl.hooks.profileTabs) ? pl.hooks.profileTabs : [])
     .filter(t => t && t.label && /^[a-z0-9-]{1,30}$/.test(String(t.id || '')) && typeof t.render === 'function')
     .map(t => ({ id: 'x:' + pl.id + ':' + t.id, label: String(t.label).slice(0, 10), plugin: pl, def: t, empty: '' })));
 }
-/** 왼쪽 메뉴의 플러그인 칸 */
+/** 왼쪽 메뉴의 '기타 기능'(플러그인이 더한 메뉴가 있을 때만) */
 function renderPluginNav() {
   const box = $('#rail-plugins');
   if (!box) return;
-  const html = pluginMenus().map(m => `<button class="nav" data-nav="x:${esc(m.pl)}:${esc(m.page)}"><svg><use href="#${m.icon}"/></svg><span>${esc(m.label)}</span></button>`).join('');
+  const html = pluginMenus().length ? `<button class="nav" data-nav="extras"${navKeyOf(S.view) === 'extras' ? ' aria-current="page"' : ''}><svg><use href="#i-grid"/></svg><span>기타 기능</span></button>` : '';
   if (box.innerHTML !== html) box.innerHTML = html;
+}
+/** 기타 기능: 플러그인이 더한 메뉴를 설정 목록처럼 */
+function renderExtras(el) {
+  const list = pluginMenus();
+  el.innerHTML = list.length
+    ? `<div class="page extras-page"><div class="set-list">${list.map(m => `<button type="button" data-nav="x:${esc(m.pl)}:${esc(m.page)}"><svg><use href="#${m.icon}"/></svg>
+        <span class="set-text"><b>${esc(m.label)}</b>${m.desc ? `<small>${esc(m.desc)}</small>` : ''}</span><svg class="set-go"><use href="#i-back"/></svg></button>`).join('')}</div></div>`
+    : emptyHTML('기타 기능이 없습니다.', CF ? '디데이·연표 같은 코드 플러그인을 설치하면 여기에 표시됩니다.' : '');
 }
 function renderPluginProfTab() {
   const st = S.prof;
@@ -2477,7 +2524,13 @@ function notePlugRev(map) {
 }
 function pluginRemoteChange(id) {
   if (!$('#modal').hidden) return; // 창에서 고치는 중이면 건드리지 않음(저장하면 다시 그림)
+  // 플러그인이 '방해하지 말 것'으로 표시한 것(재생 중인 플레이어 등)이 있으면 다시 그리지 않음
+  if (document.querySelector('#view [data-pl-busy]')) return;
   const v = S.view;
+  // 확장 플러그인의 자료가 바뀌면 그 확장이 붙은 플러그인의 화면도 다시 그림
+  const src = PLUG.list.find(p => p.id === id);
+  const ids = [id].concat(src && src.hooks.extends ? Object.keys(src.hooks.extends) : []);
+  if (ids.length > 1) { ids.slice(1).forEach(b => { if (b !== id) pluginRemoteChange(b); }); }
   if (v && v.name === 'plugin' && v.params.pl === id) {
     const f = pluginPage(v.params);
     const box = $('.pl-page');
@@ -2595,6 +2648,7 @@ function pluginCardHTML(p, code) {
   if (p.lists && p.lists.length) parts.push('봇 문구 목록: ' + p.lists.map(n => '[' + n + ']').join(' '));
   if (p.themes && p.themes.length) parts.push('테마: ' + p.themes.join(', '));
   if (code && p.permissions && p.permissions.length) parts.push('권한: ' + p.permissions.join(', '));
+  if (code && p.requires && p.requires.length) parts.push('함께 필요: ' + p.requires.join(', ') + '(꺼 두면 이 플러그인도 멈춥니다)');
   return `<div class="pl-card${p.on ? '' : ' is-off'}" data-pl="${esc(p.id)}">
     <div class="pl-head"><strong>${esc(p.name)}</strong><span class="pl-ver">${esc(p.version || '')}</span><span class="pl-kind">${code ? '코드형' : '설정형'}</span></div>
     ${p.description ? `<p class="pl-desc">${esc(p.description)}</p>` : ''}
@@ -2635,7 +2689,7 @@ function renderPlugins(el) {
   let state = null;
   const show = r => {
     state = r;
-    if (r.code) setCodeState(r.code);
+    if (r.code) setCodeState(r.live || r.code);
     const all = (r.data || []).map(p => pluginCardHTML(p, false)).concat((r.code || []).map(p => pluginCardHTML(p, true)));
     $('#pl-list', el).innerHTML = all.length ? all.join('') : emptyHTML('아직 설치한 플러그인이 없습니다.', '카탈로그에서 선택하거나 plugin.json 주소·파일로 설치하세요.');
     $$('[data-plugin-settings]', el).forEach(box => renderPluginSettings(box));
@@ -2707,6 +2761,7 @@ function renderPlugins(el) {
       $('#pl-cat', el).innerHTML = (cat.name ? `<p class="pl-meta">${esc(cat.name)}</p>` : '') + (cat.plugins.length ? `<div class="pl-list">${cat.plugins.map(x => `<div class="pl-card" data-pl-cat="${esc(x.id)}">
         <div class="pl-head"><strong>${esc(x.name)}</strong><span class="pl-ver">${esc(x.version)}</span><span class="pl-kind">${x.kind === 'code' ? '코드형' : '설정형'}</span></div>
         ${x.description ? `<p class="pl-desc">${esc(x.description)}</p>` : ''}
+        ${x.requires && x.requires.length ? `<p class="pl-meta">함께 필요: ${x.requires.map(r => esc(r.name) + (r.installed ? '(설치됨)' : '')).join(', ')}${x.installed || x.requires.every(r => r.installed) ? '' : ' · 먼저 설치해 주세요'}</p>` : ''}
         <div class="pl-acts">${x.installed ? '<span class="pl-meta">설치됨</span>'
           : x.kind === 'code' ? `<span class="pl-meta">${CF ? 'GitHub 저장소의 Actions → [플러그인 설치]에 <code>' + esc(x.id) + '</code>를 입력해 설치합니다' : '리치(GitHub판) 전용입니다'}</span>`
           : `<button type="button" class="btn" data-pl-cat-install="${esc(x.url)}">설치</button>`}</div>
@@ -3009,7 +3064,7 @@ function renderMore(el) {
   el.innerHTML = `<div class="menu-list">
     <button type="button" data-nav="bookmarks"><svg><use href="#i-bookmark"/></svg>북마크</button>
     <button type="button" data-nav="aus"><svg><use href="#i-globe"/></svg>구분</button>
-    ${pluginMenus().map(m => `<button type="button" data-nav="x:${esc(m.pl)}:${esc(m.page)}"><svg><use href="#${m.icon}"/></svg>${esc(m.label)}</button>`).join('')}
+    ${pluginMenus().length ? '<button type="button" data-nav="extras"><svg><use href="#i-grid"/></svg>기타 기능</button>' : ''}
     <button type="button" data-nav="archive"><svg><use href="#i-books"/></svg>보관함</button>
     <button type="button" data-nav="backup"><svg><use href="#i-box"/></svg>백업</button>
     <button type="button" data-nav="theme"><svg><use href="#i-palette"/></svg>꾸미기</button>
@@ -6222,7 +6277,7 @@ function bindGlobal() {
     const pact = t.closest('[data-plugin-act]');
     if (pact && pact.closest('[data-plugin]')) { runPluginAct(pact); return; }
     const nav = t.closest('[data-nav]');
-    if (nav) { closeModal(); navTo(nav.dataset.nav, nav.dataset.au); return; }
+    if (nav) { closeModal(); navTo(nav.dataset.nav, nav.dataset.au, nav.dataset.id); return; }
     // 설정 분류: 뒤로 가기가 분류 목록으로 오도록 쌓아서 엽니다
     const set = t.closest('[data-set]');
     if (set) {

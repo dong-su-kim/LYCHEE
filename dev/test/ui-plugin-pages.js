@@ -76,10 +76,24 @@ const IDS = ['dday', 'timeline', 'char-profile'];
   await B.goto(BASE); await B.waitForSelector('#feed');
 
   const rail = await A.$$eval('#rail-plugins .nav', els => els.map(e => e.textContent.trim()));
-  check('왼쪽 메뉴에 플러그인 화면', ['디데이', '연표', '프로필 모음'].every(x => rail.includes(x)), rail);
+  check('왼쪽 메뉴에는 [기타 기능] 하나', JSON.stringify(rail) === '["기타 기능"]', rail);
+  await A.click('#rail-plugins [data-nav="extras"]');
+  await A.waitForSelector('.extras-page');
+  const extras = await A.$$eval('.extras-page [data-nav^="x:"] b', els => els.map(e => e.textContent.trim()));
+  check('기타 기능: 설정처럼 목록(설명 포함)', ['디데이', '연표', '프로필 모음'].every(x => extras.includes(x)) && (await A.$$('.extras-page .set-text small')).length === 3 && (await A.textContent('#view-title')) === '기타 기능', extras);
+  check('기타 기능에 메뉴 불', !!(await A.$('#rail-plugins [data-nav="extras"][aria-current="page"]')));
+  await A.click('.extras-page [data-nav="x:timeline:list"]');
+  await A.waitForSelector('.tl-add');
+  check('목록에서 연 화면: 기타 기능에 불, 뒤로 가기 단추', !!(await A.$('#rail-plugins [data-nav="extras"][aria-current="page"]')) && !(await A.$eval('.topbar .back', b => b.hidden)));
+  await A.click('.topbar .back');
+  await A.waitForSelector('.extras-page');
+  check('뒤로 가면 기타 기능 목록', /#\/extras$/.test(A.url()));
   await B.click('.tabbar [data-nav="more"]');
-  const more = await B.$$eval('.menu-list [data-nav^="x:"]', els => els.map(e => e.textContent.trim()));
-  check('휴대폰 더보기에도 플러그인 화면', more.length === 3, more);
+  await B.waitForSelector('.menu-list');
+  check('휴대폰 더보기에는 [기타 기능] 하나', (await B.$$('.menu-list [data-nav^="x:"]')).length === 0 && !!(await B.$('.menu-list [data-nav="extras"]')));
+  await B.click('.menu-list [data-nav="extras"]');
+  await B.waitForSelector('.extras-page');
+  check('휴대폰: 더보기 → 기타 기능 목록', (await B.$$('.extras-page [data-nav^="x:"]')).length === 3);
 
   // 디데이: 구분 칸 단추로 열면 그 구분, 뒤로 가기는 구분 화면
   await A.click('.rail [data-nav="aus"]');
@@ -141,38 +155,46 @@ const IDS = ['dday', 'timeline', 'char-profile'];
   check('연표: 엘레나로 거르면 공통 사건만', JSON.stringify(await A.$$eval('.tl-ev .tl-title', els => els.map(e => e.textContent))) === JSON.stringify(['제국 건국']));
   await A.screenshot({ path: SHOTS + '/pl-timeline.png', fullPage: true });
 
-  // 간단 프로필: 프로필 화면의 '소개' 탭
+  // 간단 프로필: 프로필 탭 줄의 [소개] 단추 → 소개 페이지
   await A.goto(BASE + '#/user/1'); await A.reload();
   await A.waitForSelector('.p-tabs');
-  check('프로필에 소개 탭', (await A.$$eval('.p-tabs button', els => els.map(e => e.textContent))).includes('소개'));
+  check('프로필 탭은 그대로, 탭 줄에 [소개] 단추', !(await A.$$eval('.p-tablist button', els => els.map(e => e.textContent))).includes('소개') && /소개/.test(await A.textContent('.p-tabs .p-tab-go')));
   await A.click('.au-chip[data-au=""]').catch(() => {});
-  await A.click('.p-tabs [data-tab="x:char-profile:card"]');
-  await A.waitForSelector('.pl-tab [data-x="edit"]');
-  check('모든 글에서는 기본 구분 소개(비어 있음, 작성 단추)', /기본 구분의 소개/.test(await A.textContent('.pl-tab')) && /소개 작성/.test(await A.textContent('.pl-tab [data-x="edit"]')));
-  // 프로필 모음 → 멤버 칸 → 그 구분의 소개 탭
-  await A.click('#rail-plugins [data-nav="x:char-profile:list"]');
+  await A.click('.p-tabs .p-tab-go');
+  await A.waitForSelector('.cp-page [data-x="edit"]');
+  check('소개 페이지: 주소·제목, 모든 글이면 기본 구분(비어 있음, 작성 단추)', /#\/x\/char-profile\/card\/0\/1$/.test(A.url()) && (await A.textContent('#view-title')) === '로타르 소개' && /아직 소개가 없습니다/.test(await A.textContent('.cp-page')) && /소개 작성/.test(await A.textContent('.cp-page [data-x="edit"]')), A.url());
+  check('내 소개 페이지는 내 프로필에 불', !!(await A.$('.rail [data-nav="profile"][aria-current="page"]')));
+  await A.click('.topbar .back');
+  await A.waitForSelector('.p-tabs .p-tab-go');
+  check('뒤로 가면 프로필', /#\/user\/1$/.test(A.url()));
+  // 프로필 모음 → 멤버 칸 → 그 구분의 소개 페이지
+  await A.goto(BASE + '#/x/char-profile/list'); await A.reload();
   await A.waitForSelector('.cp-page');
   await A.selectOption('.cp-au select', String(AU));
   await A.waitForFunction(au => location.hash === '#/x/char-profile/list/' + au && document.querySelector('.cp-tile[data-page]'), AU);
   check('프로필 모음: 멤버와 별도 페이지', (await A.$$eval('.cp-tile b', els => els.map(e => e.textContent))).join() === '로타르,엘레나,대장장이 한스');
   await A.click('.cp-tile[data-uid="1"]');
-  await A.waitForSelector('.pl-tab .cp-table');
-  check('멤버 칸 → 그 구분의 소개 탭', /#\/user\/1/.test(A.url()) && /나이/.test(await A.textContent('.pl-tab .cp-table')) && /북부의 기사/.test(await A.textContent('.pl-tab')));
-  await A.click('.pl-tab [data-x="edit"]');
+  await A.waitForSelector('.cp-page .cp-table');
+  check('멤버 칸 → 그 구분의 소개 페이지', A.url().endsWith('#/x/char-profile/card/' + AU + '/1') && /나이/.test(await A.textContent('.cp-page .cp-table')) && /북부의 기사/.test(await A.textContent('.cp-page')) && (await A.$eval('.cp-au select', s => s.value)) === String(AU), A.url());
+  await A.click('.cp-page [data-x="edit"]');
   await A.waitForSelector('.cp-form');
   await A.click('[data-x="addrow"]');
   await A.fill('.cp-row:last-child [name=k]', '직업');
   await A.fill('.cp-row:last-child [name=v]', '기사');
   await A.click('.cp-form [type=submit]');
-  await A.waitForFunction(() => /직업/.test(document.querySelector('.pl-tab').textContent));
-  check('내 소개 고치기(표 줄 추가)', (await A.$$('.pl-tab .cp-table tr')).length === 2);
-  await A.screenshot({ path: SHOTS + '/pl-profile-tab.png' });
+  await A.waitForFunction(() => /직업/.test(document.querySelector('.cp-page').textContent));
+  check('내 소개 고치기(표 줄 추가)', (await A.$$('.cp-page .cp-table tr')).length === 2);
+  await A.screenshot({ path: SHOTS + '/pl-profile-card.png' });
+  // 소개 페이지 안에서 구분 바꾸기
+  await A.selectOption('.cp-au select', '0');
+  await A.waitForFunction(() => /\/card\/0\/1$/.test(location.hash) && /아직 소개가 없습니다/.test((document.querySelector('.cp-page') || {}).textContent || ''));
+  check('소개 페이지에서 구분 바꾸기', true);
   // 상대 화면: 수정 단추 없음
   await B.goto(BASE + '#/user/1'); await B.reload();
-  await B.waitForSelector('.p-tabs');
-  await B.click('.p-tabs [data-tab="x:char-profile:card"]');
-  await B.waitForSelector('.pl-tab .cp-card, .pl-tab .empty');
-  check('남의 소개에는 수정 단추 없음', !(await B.$('.pl-tab [data-x="edit"]')));
+  await B.waitForSelector('.p-tabs .p-tab-go');
+  await B.click('.p-tabs .p-tab-go');
+  await B.waitForSelector('.cp-page');
+  check('남의 소개에는 수정 단추 없음, 메뉴 불 없음', !(await B.$('.cp-page [data-x="edit"]')) && !(await B.$('.tabbar [data-nav="profile"][aria-current="page"]')));
   // 별도 페이지 추가 → 그 페이지로
   await A.goto(BASE + '#/x/char-profile/list/' + AU); await A.reload();
   await A.waitForSelector('.cp-page');
@@ -192,8 +214,10 @@ const IDS = ['dday', 'timeline', 'char-profile'];
   await A.goto(BASE + '#/plugins'); await A.reload();
   await A.waitForSelector('[data-pl="dday"] [data-pl-on]');
   await A.uncheck('[data-pl="dday"] [data-pl-on]');
-  await A.waitForFunction(() => !document.querySelector('#rail-plugins [data-nav="x:dday:list"]'), null, { timeout: 8000 }).catch(() => {});
-  check('끄면 왼쪽 메뉴에서 사라짐', !(await A.$('#rail-plugins [data-nav="x:dday:list"]')));
+  await A.waitForTimeout(800);
+  await A.goto(BASE + '#/extras'); await A.reload();
+  await A.waitForSelector('.extras-page');
+  check('끄면 기타 기능 목록에서 사라짐', !(await A.$('.extras-page [data-nav="x:dday:list"]')) && !!(await A.$('.extras-page [data-nav="x:timeline:list"]')));
   await A.goto(BASE + '#/x/dday/list/0'); await A.reload();
   await A.waitForFunction(() => /열 수 없습니다/.test((document.querySelector('#view .empty') || {}).textContent || ''), null, { timeout: 10000 }).catch(() => {});
   check('끈 플러그인 주소는 안내만', /열 수 없습니다/.test(await A.textContent('#view .empty')));

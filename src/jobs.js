@@ -364,6 +364,11 @@ function stamp() {
   return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + p(d.getUTCMinutes());
 }
 
+function withoutIcons(v) {
+  try { const t = JSON.parse(v); if (t && typeof t === 'object' && t.icons) { delete t.icons; return JSON.stringify(t); } } catch (e) { /* 그대로 */ }
+  return v;
+}
+
 // 한 파일에 담는 JSON 크기(압축 전). 넘으면 다음 파일로 이어 씁니다(도우미가 한 번에 받을 수 있는 크기 안으로)
 const PART_RAW = 16 * 1024 * 1024;
 const READ_ROWS = 1000;
@@ -434,6 +439,9 @@ export async function dbBackup(c, label) {
       for (const r of rows) {
         after = r._r;
         delete r._r;
+        // 로고로 만든 아이콘은 빼고(복원한 뒤 화면이 로고로 다시 만듭니다)
+        if (t === 'meta' && String(r.k).indexOf('brand_icon:') === 0) continue;
+        if (t === 'meta' && r.k === 'theme') r.v = withoutIcons(r.v);
         if (part.raw >= partRaw) {
           await finish(part, false);
           part = open(part.n + 1);

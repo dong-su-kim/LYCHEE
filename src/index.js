@@ -10,7 +10,7 @@ import { ensureSchema, isMissingTable } from './schema.js';
 import * as accounts from './accounts.js';
 import * as posts from './posts.js';
 import { apiSaveTheme, apiSaveMyTheme } from './theme.js';
-import { appManifest } from './brand.js';
+import { appManifest, brandIconGet, apiLogoImage, apiSetBrandIcons } from './brand.js';
 import * as aus from './aus.js';
 import * as notify from './notify.js';
 import * as jobs from './jobs.js';
@@ -46,6 +46,8 @@ const API = {
   apiBookmarks: posts.apiBookmarks,
   apiSaveTheme,
   apiSaveMyTheme,
+  apiLogoImage,
+  apiSetBrandIcons,
   apiGetBot,
   apiSaveBot,
   apiPlugins,
@@ -157,6 +159,8 @@ export default {
     if (url.pathname.startsWith('/media/m/') && (req.method === 'GET' || req.method === 'HEAD')) return mediaGet(req, env, url.pathname.slice('/media/'.length));
     // 설치한 앱의 이름·아이콘(꾸미기의 사이트 이름·로고)
     if (url.pathname === '/app.webmanifest' && (req.method === 'GET' || req.method === 'HEAD')) return appManifest(env, ctx);
+    const bi = url.pathname.match(/^\/brand-icon\/(any-192|any-512|maskable-512|apple-180)\.png$/);
+    if (bi && (req.method === 'GET' || req.method === 'HEAD')) return brandIconGet(req, env, bi[1]);
     if (req.method === 'GET' || req.method === 'HEAD') {
       // 공개 링크(SNS 미리보기를 위해 서버가 답하는 주소). 사람은 바로 사이트의 #/p/… 화면으로 넘어갑니다
       const sm = url.pathname.match(SHARE_PATH_RE);

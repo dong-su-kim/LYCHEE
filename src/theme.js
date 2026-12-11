@@ -3,17 +3,20 @@
 // - 내 꾸미기(settings 'theme'): 색·배경·글꼴 고르기·글자 크기와 간격만. 사람마다 따로이며 없으면 사이트 기본 꾸미기를 씁니다.
 // 저장 전에 모든 값을 검사하고, 글꼴은 이름·주소만 받아 CSS는 브라우저에서 다시 만듭니다(CSS 주입 차단).
 import { cleanLine } from './util.js';
-import { q, first, batch, setMetaStmt, getMeta, BUMP_REV } from './db.js';
+import { q, first, batch, setMetaStmt, getMeta, delMetaStmt, BUMP_REV } from './db.js';
 
 const THEME_PRESETS = ['auto', 'custom', 'lilac', 'night', 'parchment', 'forest', 'deepsea', 'rose', 'ink', 'dusk'];
 const THEME_FONTS = ['gowun-batang', 'gowun-dodum', 'nanum-myeongjo', 'nanum-gothic', 'noto-serif', 'noto-sans',
   'hahmlet', 'ibm-plex', 'song-myung', 'nanum-pen', 'system'];
 const THEME_COLOR_KEYS = ['bg', 'surface', 'ink', 'muted', 'accent', 'rule'];
+/** 로고로 만든 아이콘의 종류와 크기(px). 그림은 화면이 그려 apiSetBrandIcons로 보내고 meta 'brand_icon:<종류>'에 둡니다 */
+export const ICON_KINDS = { 'any-192': 192, 'any-512': 512, 'maskable-512': 512, 'apple-180': 180 };
+export const iconMetaKey = kind => 'brand_icon:' + kind;
 
 export function themeDefault() {
   return {
     v: 1, preset: 'auto', colors: null,
-    siteTitle: '', showTitle: true, logoUrl: '',
+    siteTitle: '', showTitle: true, logoUrl: '', icons: null,
     bg: { url: '', fit: 'cover', fixed: true, dim: 0, panel: 100 },
     fonts: [],
     type: {
@@ -84,6 +87,10 @@ export function sanitizeTheme(t) {
   out.siteTitle = cleanLine(t.siteTitle, 30, '사이트 이름');
   out.showTitle = t.showTitle !== false;
   out.logoUrl = cssUrl(t.logoUrl, '로고 주소');
+  // 로고로 만든 아이콘: 지금 로고로 만든 것만 남깁니다(값은 서버가 apiSetBrandIcons에서만 정함)
+  const ic = t.icons;
+  out.icons = ic && typeof ic === 'object' && out.logoUrl && ic.for === out.logoUrl && /^[0-9a-f]{12}$/.test(String(ic.v || '')) && hex(ic.bg)
+    ? { for: out.logoUrl, v: String(ic.v), bg: hex(ic.bg) } : null;
   const bg = t.bg || {};
   out.bg = {
     url: cssUrl(bg.url, '배경 이미지 주소'),
@@ -159,13 +166,18 @@ export async function readTheme(env) { return parseTheme(await getMeta(env, 'the
 export async function apiSaveTheme(c, token, theme) {
   await c.auth(token);
   const clean = sanitizeTheme(theme);
+  // 로고로 만든 아이콘은 화면이 보낸 값이 아니라 저장된 값을 씁니다. 로고가 바뀌면 지우고, 화면이 새로 만들어 보냅니다
+  const stored = await readTheme(c.env);
+  clean.icons = stored.icons && stored.icons.for === clean.logoUrl ? stored.icons : null;
   const json = JSON.stringify(clean);
   if (json.length > 8500) throw new Error('꾸미기 설정이 너무 깁니다. 추가한 글꼴 수나 주소 길이를 줄여 주세요.');
+  const drop = stored.icons && !clean.icons ? Object.keys(ICON_KINDS).map(k => delMetaStmt(c.env, iconMetaKey(k))) : [];
   // 변경 번호도 올려 상대 화면이 바로 받아 가게 합니다(실시간 신호)
   const [, v, rev] = await batch(c.env, [
     setMetaStmt(c.env, 'theme', json),
     q(c.env, "UPDATE counters SET n = n + 1 WHERE k = 'theme_v' RETURNING n"),
     q(c.env, BUMP_REV),
+    ...drop,
   ]);
   c.changed(Number(rev[0].n));
   return { theme: clean, themeV: Number(v[0].n) };

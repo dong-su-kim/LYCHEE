@@ -116,6 +116,13 @@ const server = http.createServer((req, res) => {
     ctx.__MOCK.cache.delete(decodeURIComponent(req.url.split('=')[1]));
     res.writeHead(200); res.end('ok'); return;
   }
+  if (req.url.startsWith('/__file?id=')) { // 테스트용: 흉내 드라이브 파일 내용
+    const f = ctx.__MOCK.files[decodeURIComponent(req.url.split('=')[1])];
+    if (!f) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream' });
+    res.end(Array.isArray(f.content) ? Buffer.from(f.content.map(x => x & 255)) : Buffer.from(String(f.content || '')));
+    return;
+  }
   if (req.url === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   if (req.url === '/gsr.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(GSR); return; }
   if (req.url.startsWith('/fonts')) {

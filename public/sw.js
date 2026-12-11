@@ -1,6 +1,6 @@
 // 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
-const CACHE = 'rp-9ee426e4de';
-const SHELL = ['./', 'index.html', 'app.js?v=9ee426e4de', 'style.css?v=9ee426e4de', 'config.js?v=9ee426e4de', 'app.webmanifest', 'icons/icon-192.png'];
+const CACHE = 'rp-6397793d76';
+const SHELL = ['./', 'index.html', 'app.js?v=6397793d76', 'style.css?v=6397793d76', 'config.js?v=6397793d76', 'app.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
@@ -20,7 +20,8 @@ self.addEventListener('fetch', e => {
   if (url.pathname.indexOf('/media/') === 0) return; // 글에 첨부한 이미지는 저장해 두지 않습니다(지운 이미지가 기기에 남지 않게, 캐시는 브라우저에 맡김)
   if (url.pathname.indexOf('/p/') === 0 || url.pathname.indexOf('/x/') === 0) return; // 공개 링크 주소와 플러그인 공개 파일도(끈 링크가 기기에 남지 않게)
   const save = res => {
-    if (res.ok && res.type === 'basic') { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+    // 다른 주소로 넘겨받은 답(아직 없는 아이콘 대신 기본 아이콘 등)은 저장하지 않습니다
+    if (res.ok && res.type === 'basic' && !res.redirected) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
     return res;
   };
   // config.js는 사이트 주인이 직접 고치는 파일이라(판 번호는 그대로) 언제나 새로 받습니다
@@ -32,7 +33,7 @@ self.addEventListener('fetch', e => {
     .then(hit => hit || Response.error())));
 });
 
-// 알림 아이콘: 꾸미기에 로고를 넣었으면 그 로고(화면이 열릴 때 적어 둠), 아니면 기본 아이콘
+// 알림 아이콘: 사이트 관리에 로고를 넣었으면 로고로 만든 아이콘(아직 없으면 로고. 화면이 열릴 때 적어 둠), 아니면 기본 아이콘
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = { body: e.data ? e.data.text() : '' }; }

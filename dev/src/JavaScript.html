@@ -4557,7 +4557,7 @@ function presetColors(key) {
 }
 const COLOR_FIELDS = [['bg', '배경'], ['surface', '글 영역'], ['ink', '글자'], ['muted', '흐린 글자'], ['accent', '강조(버튼·링크)'], ['rule', '구분선']];
 const THEME_DEFAULT = {
-  v: 1, preset: 'auto', colors: null, siteTitle: '', showTitle: true, logoUrl: '',
+  v: 1, preset: 'auto', colors: null, siteTitle: '', showTitle: true, logoUrl: '', icons: null,
   bg: { url: '', fit: 'cover', fixed: true, dim: 0, panel: 100 },
   fonts: [],
   type: { body: { font: 'gowun-batang', size: 16.5, line: 1.75, track: 0 }, ui: { font: 'ibm-plex', size: 15, track: 0 }, display: { font: 'gowun-batang' } },
@@ -4688,8 +4688,13 @@ function applyTheme(t) {
   const title = t.siteTitle || CFG.title;
   if (STATIC) {
     document.title = title;
+    // 로고로 만든 아이콘이 있으면 그것(정사각형, 홈 화면용은 배경색을 깔아 둠), 아직 없으면 로고 그대로
     const icon = t.logoUrl && SAFE_URL.test(t.logoUrl) ? t.logoUrl : '';
-    $$('link[data-default-href]').forEach(l => { l.href = icon || l.dataset.defaultHref; });
+    const ic = themeIcons(t);
+    $$('link[data-default-href]').forEach(l => {
+      const kind = l.rel === 'apple-touch-icon' ? 'apple-180' : 'any-192';
+      l.href = (ic && iconUrl(ic, kind)) || icon || l.dataset.defaultHref;
+    });
   }
   $$('.brand-title').forEach(e => { e.textContent = title; });
   const at = $('.auth-title');
@@ -4705,7 +4710,11 @@ function applyTheme(t) {
     slot.innerHTML = logoInner(slot.dataset.logo, logo, title);
   });
   // 알림 아이콘에는 저장된 사이트 로고만(사이트 관리에서 고치는 중인 미리 보기는 빼고)
-  if (S.theme) rememberBrand(S.theme.logoUrl && SAFE_URL.test(S.theme.logoUrl) ? S.theme.logoUrl : '', S.theme.siteTitle || CFG.title);
+  if (S.theme) {
+    const ic = themeIcons(S.theme);
+    const saved = S.theme.logoUrl && SAFE_URL.test(S.theme.logoUrl) ? S.theme.logoUrl : '';
+    rememberBrand((ic && absUrl(iconUrl(ic, 'any-192'))) || saved, S.theme.siteTitle || CFG.title);
+  }
 }
 
 // ───────────── 로고: 기본 리치 그림이 보이는 곳마다 꾸미기의 로고로 ─────────────
@@ -4721,6 +4730,86 @@ function logoInner(kind, logo, title) {
 function logoSlot(kind) {
   const b = S.brand || { logo: '', title: CFG.title };
   return `<span class="logo-slot" data-logo="${kind}" data-cur="${b.logo ? 'img:' + esc(b.logo) : 'mark'}">${logoInner(kind, b.logo, b.title)}</span>`;
+}
+// ───────────── 로고로 만든 아이콘: 브라우저 탭·홈 화면(설치한 앱)·앱 알림 ─────────────
+// 로고를 정사각형에 맞춰 그려 서버에 맡깁니다(로고를 올려 저장할 때, 아직 없으면 접속할 때 한 번).
+// 탭·알림·컴퓨터에 설치한 앱 아이콘은 투명한 그대로 둡니다.
+// 홈 화면 아이콘은 투명하게 둘 수 없어(아이폰은 검게 칠함) 사이트 배경색을 깔고, 안드로이드 둥근 틀에 잘리지 않게 가운데에 작게 넣습니다.
+// 배경이 있는 정사각형 로고는 홈 화면 아이콘도 꽉 채웁니다. lite는 앱 정보 파일을 바꿀 수 없어 탭·알림·아이폰용 두 장만 만듭니다.
+const ICON_SET = CF ? { 'any-192': 192, 'any-512': 512, 'maskable-512': 512, 'apple-180': 180 } : { 'any-192': 192, 'apple-180': 180 };
+/** 지금 로고로 만든 아이콘 정보. 로고가 바뀌었으면(저장 전 미리 보기 포함) null */
+function themeIcons(t) { return t && t.icons && t.logoUrl && t.icons.for === t.logoUrl ? t.icons : null; }
+function iconUrl(ic, kind) {
+  if (CF) return ic.v ? API_BASE + '/brand-icon/' + kind + '.png?v=' + encodeURIComponent(ic.v) : '';
+  const u = kind === 'apple-180' ? ic.apple : ic.fav;
+  return u && SAFE_URL.test(u) ? u : '';
+}
+function absUrl(u) { try { return u ? new URL(u, location.href).href : ''; } catch (e) { return ''; } }
+/** 홈 화면 아이콘 배경: 사이트 기본 꾸미기의 배경색(자동이면 밝은 바탕) */
+function iconBg(t) {
+  const c = t && t.preset !== 'auto' && t.colors ? normHex(t.colors.bg) : '';
+  return /^#[0-9a-f]{6}$/.test(c) ? c : '#f7f1f0';
+}
+function loadImageSrc(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('이미지를 읽지 못했습니다.'));
+    img.src = src;
+  });
+}
+/** 로고 그림 → 종류별 정사각형 PNG(data URL) */
+function drawIcons(img, bg, kinds) {
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  if (!W || !H) throw new Error('로고 크기를 읽지 못했습니다.');
+  const probe = document.createElement('canvas');
+  probe.width = Math.min(W, 256);
+  probe.height = Math.min(H, 256);
+  probe.getContext('2d').drawImage(img, 0, 0, probe.width, probe.height);
+  const full = !hasAlpha(probe) && Math.abs(W - H) <= Math.max(W, H) * 0.02; // 배경이 있는 정사각형 로고
+  const out = {};
+  Object.keys(kinds).forEach(kind => {
+    const n = kinds[kind];
+    const c = document.createElement('canvas');
+    c.width = c.height = n;
+    const x = c.getContext('2d');
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = 'high';
+    let box = 1;
+    if (kind === 'apple-180' || kind === 'maskable-512') {
+      x.fillStyle = bg;
+      x.fillRect(0, 0, n, n);
+      if (!full) box = kind === 'apple-180' ? 0.8 : 0.62;
+    }
+    const k = Math.min(n * box / W, n * box / H);
+    const w = W * k, h = H * k;
+    x.drawImage(img, (n - w) / 2, (n - h) / 2, w, h);
+    out[kind] = c.toDataURL('image/png');
+  });
+  return out;
+}
+/** 지금 로고로 만든 아이콘이 없으면 만들어 서버에 맡깁니다. force: 사이트 관리를 저장한 직후(실패했던 것도 다시) */
+async function ensureBrandIcons(force) {
+  const t = S.theme;
+  if (!STATIC || !S.token || !t || !t.logoUrl || !SAFE_URL.test(t.logoUrl) || themeIcons(t)) return;
+  if (!force && S.iconTry === t.logoUrl) return; // 접속마다 한 번만 시도
+  S.iconTry = t.logoUrl;
+  try {
+    const f = S.logoFile && S.logoFile.url === t.logoUrl ? S.logoFile.file : null;
+    const img = f ? await loadImageEl(f) : await loadImageSrc(await call('apiLogoImage', S.token));
+    if (S.theme.logoUrl !== t.logoUrl) return;
+    const bg = iconBg(S.theme);
+    gotBrandIcons(await call('apiSetBrandIcons', S.token, { logo: t.logoUrl, bg, icons: drawIcons(img, bg, ICON_SET) }));
+  } catch (e) {
+    console.warn('로고로 아이콘을 만들지 못했습니다(로고를 그대로 씁니다).', e);
+  }
+}
+function gotBrandIcons(r) {
+  if (!r || !r.theme) return;
+  S.theme = r.theme;
+  if (r.themeV != null) S.themeV = Number(r.themeV);
+  if (S.themeDraft) S.themeDraft.icons = clone(r.theme.icons || null);
+  applyTheme(S.view && isThemeEditor(S.view.name) && S.themeDraft ? S.themeDraft : shownTheme());
 }
 /** 앱 알림 아이콘에 쓰도록 서비스 워커 저장소에 로고를 적어 둡니다(바뀌었을 때만) */
 function rememberBrand(logo, title) {
@@ -5129,8 +5218,10 @@ async function uploadThemeImage(inp, form) {
   const label = holder.firstChild.textContent;
   holder.firstChild.textContent = '업로드 중…';
   try {
-    const dataUrl = await readImage(inp.files[0], kind === 'logo' ? 512 : 2400);
+    const file = inp.files[0];
+    const dataUrl = await readImage(file, kind === 'logo' ? 512 : 2400);
     const url = await call('apiUploadImage', S.token, dataUrl, kind);
+    if (kind === 'logo') S.logoFile = { url, file }; // 저장하면 이 원본으로 아이콘을 만듭니다
     const target = form.elements[inp.dataset.target];
     target.value = url;
     target.dispatchEvent(new Event('input', { bubbles: true }));
@@ -5168,6 +5259,7 @@ async function saveTheme(btn) {
       applyTheme(S.themeDraft);
       renderThemeForm();
       toast('사이트 관리를 저장했습니다. 상대 화면에도 곧 적용됩니다.');
+      ensureBrandIcons(true);
       return;
     }
     const r = await call('apiSaveMyTheme', S.token, S.followSite ? null : lookOf(S.themeDraft));
@@ -6194,7 +6286,7 @@ async function boot(isNew, refresh) {
     else if (peopleChanged) repaintUsers();
     schedulePoll(300);
     liveStart();
-    if (STATIC) setTimeout(syncPush, 2500);
+    if (STATIC) { setTimeout(syncPush, 2500); setTimeout(ensureBrandIcons, 4000); }
     saveSnap();
     return;
   }
@@ -6218,7 +6310,7 @@ async function boot(isNew, refresh) {
   }
   schedulePoll(500);
   liveStart();
-  if (STATIC) setTimeout(syncPush, 2500);
+  if (STATIC) { setTimeout(syncPush, 2500); setTimeout(ensureBrandIcons, 4000); }
   saveSnap();
 }
 

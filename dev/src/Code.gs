@@ -163,6 +163,7 @@ function apiTable_() {
     apiGetBot: apiGetBot, apiSaveBot: apiSaveBot, apiPlugins: apiPlugins, apiPluginInstall: apiPluginInstall,
     apiPluginRefresh: apiPluginRefresh, apiPluginSet: apiPluginSet, apiPluginRemove: apiPluginRemove,
     apiPluginCatalog: apiPluginCatalog, apiPluginSetCatalog: apiPluginSetCatalog, apiPluginSetCatalogs: apiPluginSetCatalogs, apiPluginUpdates: apiPluginUpdates,
+    apiLogoImage: apiLogoImage, apiSetBrandIcons: apiSetBrandIcons,
   };
 }
 function doPost(e) {
@@ -2543,7 +2544,7 @@ const THEME_COLOR_KEYS = ['bg', 'surface', 'ink', 'muted', 'accent', 'rule'];
 function themeDefault_() {
   return {
     v: 1, preset: 'auto', colors: null,
-    siteTitle: '', showTitle: true, logoUrl: '',
+    siteTitle: '', showTitle: true, logoUrl: '', icons: null,
     bg: { url: '', fit: 'cover', fixed: true, dim: 0, panel: 100 },
     fonts: [],
     type: {
@@ -2613,6 +2614,7 @@ function sanitizeTheme_(t) {
   out.siteTitle = cleanLine_(t.siteTitle, 30, '사이트 이름');
   out.showTitle = t.showTitle !== false;
   out.logoUrl = cssUrl_(t.logoUrl, '로고 주소');
+  out.icons = cleanIcons_(t.icons, out.logoUrl);
   const bg = t.bg || {};
   out.bg = {
     url: cssUrl_(bg.url, '배경 이미지 주소'),
@@ -2700,15 +2702,143 @@ function apiSaveMyTheme(token, look) {
 function apiSaveTheme(token, theme) {
   auth_(token);
   const clean = sanitizeTheme_(theme);
-  const json = JSON.stringify(clean);
-  if (json.length > 8500) throw new Error('꾸미기 설정이 너무 깁니다. 추가한 글꼴 수나 주소 길이를 줄여 주세요.');
-  return withLock_(function () {
+  let dropped = null;
+  const out = withLock_(function () {
+    // 로고로 만든 아이콘은 화면이 보낸 값이 아니라 저장된 값을 씁니다. 로고가 바뀌면 지우고, 화면이 새로 만들어 보냅니다
+    const stored = readTheme_();
+    clean.icons = stored.icons && stored.icons.for === clean.logoUrl ? stored.icons : null;
+    if (stored.icons && !clean.icons) dropped = stored.icons;
+    const json = JSON.stringify(clean);
+    if (json.length > 8500) throw new Error('꾸미기 설정이 너무 깁니다. 추가한 글꼴 수나 주소 길이를 줄여 주세요.');
     const props = props_();
     const v = Number(props.getProperty('THEME_V') || 0) + 1;
     props.setProperties({ THEME: json, THEME_V: String(v) });
     cache_().put('themeV', String(v), 21600);
     return { theme: clean, themeV: v };
   });
+  if (dropped) dropIconFiles_(dropped);
+  return out;
+}
+
+// ───── 로고로 만든 아이콘 ─────
+// 화면이 로고를 정사각형에 맞춰 그려 보냅니다: 탭·알림 아이콘(any-192, 투명 유지)과 아이폰 홈 화면 아이콘(apple-180, 사이트 배경색을 깔아 줌).
+// 이미지 폴더에 icon_로 시작하는 파일로 저장하고, 새로 만들거나 로고가 바뀌면 예전 아이콘 파일은 영구 삭제합니다.
+const ICON_KINDS = { 'any-192': 192, 'apple-180': 180 };
+
+function cleanIcons_(ic, logoUrl) {
+  if (!ic || typeof ic !== 'object' || !logoUrl || ic.for !== logoUrl || !/^#[0-9a-f]{6}$/.test(String(ic.bg || ''))) return null;
+  try {
+    const fav = cssUrl_(ic.fav, '아이콘 주소'), apple = cssUrl_(ic.apple, '아이콘 주소');
+    return fav && apple ? { for: logoUrl, bg: String(ic.bg), fav: fav, apple: apple } : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 바이트 → 'image/png' 등(PNG·JPEG·GIF·WebP만). 모르면 '' */
+function imageType_(b) {
+  const u = function (i) { return b[i] & 0xff; };
+  if (b.length >= 24 && u(0) === 0x89 && u(1) === 0x50 && u(2) === 0x4e && u(3) === 0x47) return 'image/png';
+  if (b.length >= 4 && u(0) === 0xff && u(1) === 0xd8) return 'image/jpeg';
+  if (b.length >= 10 && u(0) === 0x47 && u(1) === 0x49 && u(2) === 0x46) return 'image/gif';
+  if (b.length >= 16 && u(0) === 0x52 && u(1) === 0x49 && u(2) === 0x46 && u(3) === 0x46 && u(8) === 0x57 && u(9) === 0x45 && u(10) === 0x42 && u(11) === 0x50) return 'image/webp';
+  return '';
+}
+function pngSize_(b) {
+  if (imageType_(b) !== 'image/png') return null;
+  const u32 = function (i) { return (((b[i] & 0xff) << 24) >>> 0) + ((b[i + 1] & 0xff) << 16) + ((b[i + 2] & 0xff) << 8) + (b[i + 3] & 0xff); };
+  return { w: u32(16), h: u32(20) };
+}
+
+/** 이 사이트가 이미지 폴더에 만든 파일(이름이 prefix로 시작)만. 아니면 null */
+function ownImageFile_(url, prefix) {
+  const m = /^https:\/\/lh3\.googleusercontent\.com\/d\/([A-Za-z0-9_-]+)$/.exec(String(url || ''));
+  if (!m) return null;
+  try {
+    const f = DriveApp.getFileById(m[1]);
+    if (prefix && String(f.getName()).indexOf(prefix) !== 0) return null;
+    const folderId = props_().getProperty('IMAGE_FOLDER_ID');
+    const ps = f.getParents();
+    while (ps.hasNext()) if (ps.next().getId() === folderId) return f;
+  } catch (e) { /* 없거나 볼 수 없는 파일 */ }
+  return null;
+}
+
+function dropIconFiles_(ic) {
+  [ic && ic.fav, ic && ic.apple].forEach(function (u) {
+    const f = ownImageFile_(u, 'icon_');
+    if (f) { try { deleteForever_(f); } catch (e) { /* 그대로 둠 */ } }
+  });
+}
+
+/** 아이콘을 그릴 로고 원본(화면은 다른 주소의 그림을 그림판에서 읽을 수 없어서 서버가 받아 줌). 지금 사이트 로고만 */
+function apiLogoImage(token) {
+  const me = auth_(token);
+  takeRate_('logo_' + me.id, 20, 3600);
+  const url = readTheme_().logoUrl;
+  if (!url) throw new Error('사이트 로고가 없습니다.');
+  let bytes = null;
+  const own = ownImageFile_(url, ''); // 이 사이트에서 올린 로고는 드라이브에서 바로
+  if (own) bytes = own.getBlob().getBytes();
+  if (!bytes) {
+    try {
+      const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+      if (r.getResponseCode() === 200) bytes = r.getBlob().getBytes();
+    } catch (e) { bytes = null; }
+  }
+  const type = bytes && bytes.length <= 4 * 1024 * 1024 ? imageType_(bytes) : '';
+  if (!type) throw new Error('로고 이미지를 받지 못했습니다. 로고 주소를 확인하거나 사이트 관리에서 로고를 다시 올려 주세요.');
+  return 'data:' + type + ';base64,' + Utilities.base64Encode(bytes);
+}
+
+/** 로고로 만든 아이콘 저장. p: { logo: 로고 주소, bg: '#rrggbb', icons: { 'any-192': 'data:image/png;base64,…', 'apple-180': … } } */
+function apiSetBrandIcons(token, p) {
+  const me = auth_(token);
+  takeRate_('brand_' + me.id, 20, 3600);
+  p = p && typeof p === 'object' ? p : {};
+  const theme = readTheme_();
+  if (!theme.logoUrl || String(p.logo || '') !== theme.logoUrl) throw new Error('그사이 로고가 바뀌어 아이콘을 저장하지 않았습니다.');
+  const bg = String(p.bg || '').toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(bg)) throw new Error('아이콘 배경색이 올바르지 않습니다.');
+  const src = p.icons && typeof p.icons === 'object' ? p.icons : {};
+  const bytes = {};
+  Object.keys(ICON_KINDS).forEach(function (kind) {
+    const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(src[kind] || ''));
+    const b = m && m[1].length < 1300000 ? Utilities.base64Decode(m[1]) : null;
+    const size = b && b.length <= 900 * 1024 ? pngSize_(b) : null;
+    if (!size || size.w !== ICON_KINDS[kind] || size.h !== ICON_KINDS[kind]) throw new Error('아이콘 이미지가 올바르지 않습니다.');
+    bytes[kind] = b;
+  });
+  const folder = folder_('IMAGE_FOLDER_ID', CONFIG.IMAGE_FOLDER_NAME);
+  const made = [];
+  const urls = {};
+  try {
+    Object.keys(bytes).forEach(function (kind) {
+      const f = folder.createFile(Utilities.newBlob(bytes[kind], 'image/png', 'icon_' + kind + '_' + Date.now() + '.png'));
+      made.push(f);
+      f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      urls[kind] = 'https://lh3.googleusercontent.com/d/' + f.getId();
+    });
+  } catch (e) {
+    made.forEach(function (f) { try { deleteForever_(f); } catch (x) { /* 그대로 */ } });
+    throw new Error('아이콘을 드라이브에 저장하지 못했습니다. 이 구글 계정은 링크 공개 공유가 막혀 있을 수 있습니다.');
+  }
+  const icons = { for: theme.logoUrl, bg: bg, fav: urls['any-192'], apple: urls['apple-180'] };
+  let old = null, stale = false;
+  const out = withLock_(function () {
+    const props = props_();
+    const cur = readTheme_();
+    if (cur.logoUrl !== icons.for) { stale = true; return { theme: cur, themeV: Number(props.getProperty('THEME_V') || 0) }; }
+    old = cur.icons;
+    cur.icons = icons;
+    const v = Number(props.getProperty('THEME_V') || 0) + 1;
+    props.setProperties({ THEME: JSON.stringify(cur), THEME_V: String(v) });
+    cache_().put('themeV', String(v), 21600);
+    return { theme: cur, themeV: v };
+  });
+  if (stale) dropIconFiles_(icons);
+  else if (old) dropIconFiles_(old);
+  return out;
 }
 
 // 8. 알림 ────────────────────────────────────────────────

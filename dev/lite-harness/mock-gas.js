@@ -211,6 +211,7 @@
     computeDigest: (alg, s) => signed(sha256(utf8(String(s)))),
     getUuid: () => G.crypto.randomUUID(),
     base64Decode: s => signed(Array.from(Buffer.from(s, 'base64'))),
+    base64Encode: b => (typeof b === 'string' ? Buffer.from(b, 'utf8') : Buffer.from(b.map(x => x & 255))).toString('base64'),
     newBlob: (data, mime, name) => ({ data, mime, name, getName: () => name }),
     formatDate: (d, tz, fmt) => {
       const p = n => String(n).padStart(2, '0');
@@ -238,6 +239,8 @@
       getId: () => id, getName: () => f.name, getUrl: () => 'https://drive.google.com/file/d/' + id + '/view',
       getDateCreated: () => f.created, setTrashed: t => { f.trashed = t; }, isTrashed: () => f.trashed,
       setSharing: (a, p) => { f.sharing = [a, p]; },
+      // 파일 내용(올린 이미지는 base64Decode가 만든 바이트 배열 그대로)
+      getBlob: () => ({ getBytes: () => (Array.isArray(f.content) ? f.content.slice() : signed(Array.from(Buffer.from(String(f.content || ''))))), getContentType: () => f.mime }),
       getParents: () => { const list = f.folderId && folders[f.folderId] ? [folders[f.folderId]] : []; let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; },
       moveTo: folder => { f.folderId = folder.getId(); return f; },
       makeCopy: (n, folder) => mkFile(n, f.mime, JSON.stringify(active.sheets.map(s => [s.name, s.data])), folder.getId()),

@@ -7,6 +7,15 @@ import http from 'http';
 import path from 'path';
 import zlib from 'zlib';
 import nodeCrypto, { webcrypto as wc } from 'crypto';
+/** n×n 투명 PNG(시험용) */
+function pngBlank(n) {
+  const crcT = []; for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcT[i] = c >>> 0; }
+  const crc = b => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const cr = Buffer.alloc(4); cr.writeUInt32BE(crc(td)); return Buffer.concat([len, td, cr]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(n, 0); ihdr.writeUInt32BE(n, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const raw = Buffer.alloc((n * 4 + 1) * n);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
 
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 const H = '/home/claude/rp-sns/harness';
@@ -130,6 +139,11 @@ check('서명을 흉내 내면 거절', !forged.ok && /서명/.test(forged.error
 const t2 = await call('apiHelperTicket', gA, 'file', {});
 const fsave = await fetch(t2.url, { method: 'POST', body: JSON.stringify({ kind: t2.kind, ts: t2.ts, data: t2.data, sig: t2.sig, name: '타래 기록.txt', content: '기록', mime: 'text/plain' }) }).then(r => r.json());
 check('백업 파일을 드라이브에', fsave.ok && fsave.value.name === '타래 기록.txt');
+// 로고로 만든 아이콘은 백업에서 뺌(복원 뒤 화면이 다시 만듦)
+await call('apiSaveTheme', gA, { logoUrl: 'https://logo.test/bk.png' });
+const pngOf = n => 'data:image/png;base64,' + pngBlank(n).toString('base64');
+await call('apiSetBrandIcons', gA, { logo: 'https://logo.test/bk.png', bg: '#f7f1f0', icons: { 'any-192': pngOf(192), 'any-512': pngOf(512), 'maskable-512': pngOf(512), 'apple-180': pngOf(180) } });
+check('백업 전: 아이콘을 맡겨 둠', !!(await call('apiPublic')).theme.icons);
 const bk = await call('apiDriveBackup', gA);
 // 백업 묶음 읽기: '… 수동 1.json.gz', '… 수동 2.json.gz' … 를 풀어 표별 목록을 이어 붙입니다
 const readSet = name => {
@@ -146,6 +160,9 @@ check('통째 백업(암호문 그대로, 키·로그인 기록 없음)', bkJson
   !JSON.stringify(bkJson).includes(key.key) && bkJson.tables.posts.some(p => /^enc1:/.test(p.content)), Object.keys(bkJson.tables || {}));
 check('gzip으로 압축해 .json.gz, 크면 여러 파일(파일마다 그대로 읽을 수 있는 JSON)', /수동 1\.json\.gz$/.test(bk.name) && bk.parts > 1 && bkSet.parts.length === bk.parts &&
   bkSet.parts.every((p, i) => p.v === 2 && p.part === i + 1 && p.last === (i === bk.parts - 1)), { name: bk.name, parts: bk.parts, got: bkSet.parts.map(p => [p.part, p.last]) });
+const bkMeta = bkJson.tables.meta || [];
+const bkTheme = JSON.parse((bkMeta.find(r => r.k === 'theme') || {}).v || '{}');
+check('로고로 만든 아이콘은 백업에서 뺌(그림·아이콘 정보)', bkMeta.length > 0 && !bkMeta.some(r => /^brand_icon:/.test(r.k)) && bkTheme.logoUrl === 'https://logo.test/bk.png' && !('icons' in bkTheme), bkMeta.map(r => r.k));
 const ids = bkJson.tables.posts.map(p => p.id);
 check('나눠 읽어도 빠지거나 겹친 행 없음(rowid 순서)', new Set(ids).size === ids.length && ids.join() === ids.slice().sort((a, b) => a - b).join() && !bkJson.tables.posts.some(p => '_r' in p), ids);
 check('1분 안에 또 백업은 막힘', /너무 많습니다/.test(await fails('apiDriveBackup', gA)));

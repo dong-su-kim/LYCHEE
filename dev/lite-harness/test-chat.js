@@ -48,9 +48,12 @@ const v = r => { if (!r.ok) throw new Error(r.message); return r.value; };
   v(await run('apiSaveAuProfile', [tB, au.id, { name: '엘레나', avatarUrl: '', color: '#2b7fc0' }]));
   // 글쓰기 세계관 목록에 (채팅) 표시
   await A.click('.rail [data-nav="home"]');
-  await A.waitForSelector('.composer[data-key="home"] .au-pick select');
-  const optText = await A.$eval(`.composer[data-key="home"] .au-pick option[value="${au.id}"]`, o => o.textContent);
-  check('글쓰기 세계관 목록에 "(채팅)"', optText === '메신저 AU (채팅)', optText);
+  await A.waitForSelector('.composer[data-key="home"] [data-au-chip]');
+  await A.click('.composer[data-key="home"] [data-au-chip]');
+  await A.waitForSelector(`.au-menu [data-au-opt="${au.id}"]`);
+  const optText = await A.$eval(`.au-menu [data-au-opt="${au.id}"] .ao-main > span`, o => o.textContent);
+  await A.keyboard.press('Escape');
+  check('글쓰기 구분 목록에 "채팅 형식"', /^메신저 AU · .*채팅 형식$/.test(optText), optText);
 
   // ── 2. 대화 만들기(시각을 조절할 수 없으니 서버로 바로) ──
   const root = v(await run('apiCreatePost', [tA, '도착했어. 어디야?', 0, au.id, '']));

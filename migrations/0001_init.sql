@@ -53,14 +53,15 @@ CREATE TABLE IF NOT EXISTS posts (
   media TEXT NOT NULL DEFAULT ''           -- 붙인 사진 목록(암호문 JSON). 사진 파일 자체는 암호화하지 않음
 );
 CREATE INDEX IF NOT EXISTS posts_root ON posts (root_id, created_at);
-CREATE INDEX IF NOT EXISTS posts_user ON posts (user_id, id);
-CREATE INDEX IF NOT EXISTS posts_au ON posts (au, id);
 CREATE INDEX IF NOT EXISTS posts_rev ON posts (rev);
 CREATE INDEX IF NOT EXISTS posts_source ON posts (source_uri);
 -- 홈·구분·프로필 목록은 쓴 시각 순(가져온 글이 원래 쓴 날짜 자리에 들어감)
 CREATE INDEX IF NOT EXISTS posts_time ON posts (created_at, id);
 CREATE INDEX IF NOT EXISTS posts_user_time ON posts (user_id, created_at, id);
 CREATE INDEX IF NOT EXISTS posts_au_time ON posts (au, created_at, id);
+-- 번호 순 색인은 쓴 시각 순 색인으로 바뀌었습니다(색인마다 글을 쓸 때 D1 쓰기 행이 하나씩 늘어서 지움)
+DROP INDEX IF EXISTS posts_user;
+DROP INDEX IF EXISTS posts_au;
 
 CREATE TABLE IF NOT EXISTS mentions (
   user_id INTEGER NOT NULL,

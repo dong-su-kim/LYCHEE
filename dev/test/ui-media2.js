@@ -45,7 +45,7 @@ const zipRead = (f, n) => execSync(`python3 -c "import zipfile,sys; sys.stdout.w
     await p.waitForSelector('#imp-form', { timeout: 15000 });
     const box = await p.$eval('#imp-form [name=images]', el => ({ checked: el.checked, disabled: el.disabled, text: el.parentElement.textContent.replace(/\s+/g, ' ') })).catch(() => null);
     await p.click('#imp-go');
-    await p.waitForFunction(() => /보관함에는 이제|가져오지 못|그 전까지/.test(document.querySelector('#imp-result').textContent), null, { timeout: 60000 }).catch(() => {});
+    await p.waitForFunction(() => /보관함에는 이제|날짜 자리로 들어갔습니다|가져오지 못|그 전까지/.test(document.querySelector('#imp-result').textContent), null, { timeout: 60000 }).catch(() => {});
     return { box, result: await p.textContent('#imp-result') };
   };
 

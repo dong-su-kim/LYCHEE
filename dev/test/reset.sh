@@ -24,9 +24,12 @@ s=s.replace("source_enc TEXT,                         -- 가져온 글: 원래 �
 s=re.sub(r"-- (사진|이미지)를 R2에 둘 때[\s\S]*?CREATE INDEX IF NOT EXISTS media_files_post ON media_files \(post_id, created_at\);\n\n","",s)
 # 알림 삭제·북마크 표도 없던 때
 s=re.sub(r"-- 알림창에서 삭제한 알림[\s\S]*?CREATE INDEX IF NOT EXISTS bookmarks_time ON bookmarks \(user_id, created_at\);\n","",s)
+# 쓴 시각 순 색인·타래 보관 표도 없던 때
+s=re.sub(r"-- 홈·구분·프로필 목록은 쓴 시각 순[\s\S]*?CREATE INDEX IF NOT EXISTS posts_au_time ON posts \(au, created_at, id\);\n","",s)
+s=re.sub(r"\n-- 보관함: 사람마다 고른 타래[\s\S]*?CREATE INDEX IF NOT EXISTS thread_saves_time ON thread_saves \(user_id, created_at\);\n","",s)
 # 프로필 항목 칸도 없던 때
 s=s.replace("  fields TEXT NOT NULL DEFAULT '',         -- 프로필 항목(라벨·내용, 3개까지) 암호문 JSON\n","")
-assert 'media' not in s and 'bookmarks' not in s and 'notif_hidden' not in s and 'fields TEXT' not in s
+assert 'media' not in s and 'bookmarks' not in s and 'notif_hidden' not in s and 'fields TEXT' not in s and 'thread_saves' not in s and 'posts_time' not in s
 open('/tmp/olddb-mig/0001_init.sql','w',encoding='utf-8').write(s)
 PY
   sed -e 's#^migrations_dir = "migrations"#migrations_dir = "/tmp/olddb-mig"#' $CONF > .wrangler-old.toml

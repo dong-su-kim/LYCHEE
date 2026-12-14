@@ -3,7 +3,7 @@
 // 동기화 방식: 글이 바뀔 때마다 counters.rev를 1 올리고 그 글의 rev 칸에 적습니다(만든 때는 crev에도).
 // 브라우저는 마지막으로 받은 rev만 보내고, 서버는 그보다 큰 rev의 글만 돌려줍니다(색인으로 바로 찾음).
 import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_MAX, CW_IMPORT_MAX, DEFAULT_COLORS, cleanText, cleanLine, mentionIds, mentionStr, parseMentions, normSite } from './util.js';
-import { q, first, batch, BUMP_REV, REV_NOW, nextSeq, setMetaStmt, takeRate } from './db.js';
+import { q, first, all, batch, BUMP_REV, REV_NOW, nextSeq, setMetaStmt, takeRate } from './db.js';
 import { enc, dec, pubKey } from './crypto.js';
 import { auth, publicUser, publicUsers, rowToUser } from './accounts.js';
 import { liveAusStmt, publicAus, publicAu, rowToAu, auId } from './aus.js';
@@ -16,6 +16,17 @@ const POLL_MAX_ROWS = 150; // 한 번에 받을 바뀐 글 수. 넘으면 처음
 /** 응답을 보낸 뒤 할 일(드라이브 사진 정리처럼 오래 걸리는 것) */
 const later = c => (c.ctx && typeof c.ctx.waitUntil === 'function' ? p => c.ctx.waitUntil(p) : null);
 const MAX_SITE_ID = "SELECT IFNULL(MAX(id), 0) AS n FROM posts WHERE id < " + ARCHIVE_BASE;
+/**
+ * 홈·구분·프로필 목록에 보이는 글: 사이트에서 쓴 글, 그리고 마스토돈에서 가져온 글 중
+ * '멘션한 사람만'(DM)이 아닌 글과 상대와 주고받은 멘션(mentions에 사이트 계정이 있음. 공개 범위와 상관없이)
+ */
+const FEED_SQL = `(id < ${ARCHIVE_BASE} OR (imported = 1 AND (IFNULL(visibility, '') != 'direct' OR mentions != '')))`;
+/** 목록 순서는 쓴 시각(같으면 번호). 이어 받을 때는 마지막으로 받은 글 번호를 받아 그 글 다음부터 */
+function afterCursor(beforeId) {
+  const b = Number(beforeId) || 0;
+  // 없는 번호(예전 화면이 보내는 '마지막 번호 + 1')면 처음부터
+  return b > 0 ? { sql: ' AND (created_at, id) < (IFNULL((SELECT created_at FROM posts WHERE id = ?), 9007199254740991), ?)', args: [b, b] } : { sql: '', args: [] };
+}
 
 // ───── 글 행 → 화면용 ─────
 export async function rowToPost(env, r) {
@@ -36,6 +47,7 @@ export async function rowToPost(env, r) {
     const legacy = String(r.source_uri || '');
     p.sourceUri = (await dec(env, r.source_enc, 'post:' + id + ':uri')) || (/^https?:\/\//.test(legacy) ? legacy : '');
     if (!p.replyToId && r.source_reply) p.orphan = true;
+    p.inFeed = String(r.visibility || '') !== 'direct' || p.mentions.length > 0; // 홈·프로필에 보이는 글(FEED_SQL과 같은 기준)
   }
   return p;
 }
@@ -50,6 +62,7 @@ export function publicConfig(c, storedSite) {
     pollMs: 2000, pollHiddenMs: 0, livePollMs: 30000,
     needInvite: true, // 가입 코드는 늘 필요(없거나 약하면 가입이 막힘) maxAccounts: C.maxAccounts, colors: DEFAULT_COLORS,
     importMax: IMPORT_MAX_LENGTH, archiveBase: ARCHIVE_BASE,
+    importFeed: true, threadSaves: true, // 가져온 글을 홈·프로필에 보여 주고, 보관함은 고른 타래를 보관(lite는 예전대로)
     appUrl: site, siteUrl: site, gasUrl: '', siteFixed: !!C.siteUrl, maxAus: C.maxAus,
     bot: true, plugins: true, edition: 'github', // 자동봇·플러그인(설정형+코드형)
     backend: 'cf', live: true, pwIt: C.pwIterations,
@@ -99,12 +112,11 @@ export async function apiPublic(c) {
 function pageSize(c) { return c.conf.pageSize; }
 
 function timelineStmt(c, beforeId, au) {
-  const before = Math.min(Number(beforeId) || ARCHIVE_BASE, ARCHIVE_BASE);
+  const cur = afterCursor(beforeId);
   const lim = pageSize(c) + 1;
-  if (au === undefined || au === null || au === '' || au === 'all') {
-    return q(c.env, 'SELECT * FROM posts WHERE id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?', before, lim);
-  }
-  return q(c.env, 'SELECT * FROM posts WHERE au = ? AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?', Number(au) || 0, before, lim);
+  const auSql = isAuArg(au) ? 'au = ? AND ' : '';
+  const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
+  return q(c.env, `SELECT * FROM posts WHERE ${auSql}deleted = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...auArgs, ...cur.args, lim);
 }
 function isAuArg(au) { return !(au === undefined || au === null || au === '' || au === 'all'); }
 
@@ -127,8 +139,9 @@ export async function apiBootstrap(c, token, client) {
     q(env, PLUGINS_SQL),
     q(env, 'SELECT b.post_id FROM sessions s JOIN bookmarks b ON b.user_id = s.user_id WHERE s.token_hash = ?', th),
     q(env, MY_THEME_SQL, th),
+    q(env, SAVED_ROOTS_SQL, th),
   ]);
-  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows] = c.extra;
+  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows, savedRows] = c.extra;
   const C = counterMap(cnt);
   const M = metaMap(meta);
   const remember = rememberSiteStmt(c, client, M.site_url);
@@ -142,6 +155,7 @@ export async function apiBootstrap(c, token, client) {
     myTheme: parseLook(myRows[0] && myRows[0].v, theme.fonts),
     plugRev: plugRevs(cnt),
     bookmarks: bmRows.map(r => Number(r.post_id)),
+    savedThreads: savedRows.map(r => Number(r.r)),
   };
 }
 
@@ -161,33 +175,35 @@ const LINK_SCAN = 120; // 링크 탭: 한 번에 풀어 보는 글 수(요청 �
 /** 프로필의 글. kind: ''(전체) · 'media'(이미지를 첨부한 글) · 'links'(본문에 링크가 있는 글) */
 export async function apiUserPosts(c, token, userId, beforeId, au, kind) {
   userId = Number(userId) || 0;
-  const before = Math.min(Number(beforeId) || ARCHIVE_BASE, ARCHIVE_BASE);
+  const cur = afterCursor(beforeId);
   const lim = pageSize(c) + 1;
   const auSql = isAuArg(au) ? ' AND au = ?' : '';
   const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
-  if (kind === 'links') return userLinkPosts(c, token, userId, before, auSql, auArgs);
+  if (kind === 'links') return userLinkPosts(c, token, userId, cur, auSql, auArgs);
   const mediaSql = kind === 'media' ? " AND media != ''" : '';
-  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?`, userId, ...auArgs, before, lim);
+  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND deleted = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, ...cur.args, lim);
   await auth(c, token, [stmt]);
   return page(c, c.extra[0]);
 }
 /** 본문은 암호문이라 데이터베이스가 찾을 수 없어, 최근 글부터 조금씩 풀어 보며 고릅니다.
  *  다 못 채우면 어디까지 봤는지(cursor)와 함께 돌려주고, 화면이 이어서 부릅니다 */
-async function userLinkPosts(c, token, userId, before, auSql, auArgs) {
-  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql} AND id < ? AND deleted = 0 ORDER BY id DESC LIMIT ?`, userId, ...auArgs, before, LINK_SCAN + 1);
+async function userLinkPosts(c, token, userId, cur, auSql, auArgs) {
+  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql} AND deleted = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, ...cur.args, LINK_SCAN + 1);
   await auth(c, token, [stmt]);
   const rows = c.extra[0];
   const size = pageSize(c);
   const scan = rows.slice(0, LINK_SCAN);
-  const all = await rowsToPosts(c.env, scan);
+  const scanned = await rowsToPosts(c.env, scan);
   const hits = [];
   let cursor = 0;
-  for (const p of all) {
+  let seen = 0; // 훑어본 글 수(목록 순서대로)
+  for (const p of scanned) {
     if (hits.length === size) break;
     cursor = p.id;
+    seen++;
     if (LINK_RE.test(p.content || '')) hits.push(p);
   }
-  const more = hits.length === size ? all.some(p => p.id < cursor) || rows.length > LINK_SCAN : rows.length > LINK_SCAN;
+  const more = seen < scanned.length || rows.length > LINK_SCAN;
   return { posts: await decoratePosts(c, hits), hasMore: more, cursor: more ? cursor : 0 };
 }
 
@@ -252,6 +268,105 @@ export async function apiBookmarks(c, token, before) {
   const posts = await decoratePosts(c, await rowsToPosts(c.env, keep));
   const last = keep[keep.length - 1];
   return { posts, hasMore, cursor: last ? Number(last.bm_at) + ':' + Number(last.id) : '' };
+}
+
+// ───── 보관함: 타래 통째로 보관(사람마다) ─────
+const SAVE_MAX = 2000;
+const SAVE_PAGE = 30;
+/** 내가 보관한 타래의 지금 첫 글 번호(가져온 기록이 이어져 첫 글이 바뀌었어도 지금 것으로) */
+const SAVED_ROOTS_SQL = 'SELECT DISTINCT p.root_id AS r FROM sessions s JOIN thread_saves t ON t.user_id = s.user_id JOIN posts p ON p.id = t.root_id WHERE s.token_hash = ?';
+
+/** 글이 속한 타래를 보관(on) 또는 보관 해제 */
+export async function apiSaveThread(c, token, postId, on) {
+  postId = Number(postId) || 0;
+  const env = c.env;
+  const me = await auth(c, token, th => [
+    q(env, 'SELECT id, root_id, deleted FROM posts WHERE id = ?', postId),
+    q(env, 'SELECT COUNT(*) AS n FROM sessions s JOIN thread_saves t ON t.user_id = s.user_id WHERE s.token_hash = ?', th),
+  ]);
+  const r = c.extra[0][0];
+  if (!r) throw new Error('타래를 찾을 수 없습니다.');
+  const root = Number(r.root_id) || Number(r.id);
+  // 예전 첫 글 번호로 보관해 둔 것도 함께 지웁니다
+  await q(env, 'DELETE FROM thread_saves WHERE user_id = ? AND (root_id = ? OR root_id IN (SELECT id FROM posts WHERE root_id = ?))', me.id, root, root).run();
+  if (!on) return { rootId: root, on: false };
+  if (Number(c.extra[1][0].n) >= SAVE_MAX) throw new Error(`타래는 ${SAVE_MAX.toLocaleString('ko-KR')}개까지 보관할 수 있습니다. 보관함에서 오래된 타래를 정리해 주세요.`);
+  await q(env, 'INSERT OR REPLACE INTO thread_saves (user_id, root_id, created_at) VALUES (?, ?, ?)', me.id, root, Date.now()).run();
+  return { rootId: root, on: true };
+}
+
+/**
+ * 보관함 목록. order: 'saved'(최근 보관한 순) | 'desc'(최근에 글이 달린 순) | 'asc'(오래된 타래부터). au: 구분(타래 첫 글 기준)
+ * 타래마다 첫 글(지워졌으면 남은 글 중 가장 먼저 쓴 글)과 글 수·기간·쓴 사람
+ */
+export async function apiSavedThreads(c, token, offset, order, au) {
+  const env = c.env;
+  const me = await auth(c, token, th => [q(env, `SELECT t.root_id AS saved, t.created_at AS at, p.root_id AS root FROM sessions s
+    JOIN thread_saves t ON t.user_id = s.user_id LEFT JOIN posts p ON p.id = t.root_id WHERE s.token_hash = ?`, th)]);
+  const savedAt = new Map();
+  const fix = [];
+  c.extra[0].forEach(r => {
+    const root = Number(r.root) || 0;
+    const at = Number(r.at) || 0;
+    if (!root) { fix.push(q(env, 'DELETE FROM thread_saves WHERE user_id = ? AND root_id = ?', me.id, Number(r.saved))); return; } // 글이 없어짐
+    if ((savedAt.get(root) || 0) < at) savedAt.set(root, at);
+    if (root !== Number(r.saved)) {
+      fix.push(q(env, 'DELETE FROM thread_saves WHERE user_id = ? AND root_id = ?', me.id, Number(r.saved)));
+      fix.push(q(env, 'INSERT OR IGNORE INTO thread_saves (user_id, root_id, created_at) VALUES (?, ?, ?)', me.id, root, at));
+    }
+  });
+  if (fix.length) await batch(env, fix);
+  const roots = Array.from(savedAt.keys());
+  const info = new Map();
+  for (let i = 0; i < roots.length; i += 90) {
+    const g = roots.slice(i, i + 90);
+    const marks = g.map(() => '?').join(',');
+    const [st, heads] = await batch(env, [
+      q(env, `SELECT root_id, COUNT(*) AS n, MIN(created_at) AS a, MAX(created_at) AS b, GROUP_CONCAT(DISTINCT user_id) AS u
+        FROM posts WHERE root_id IN (${marks}) AND deleted = 0 GROUP BY root_id`, ...g),
+      q(env, `SELECT id, au FROM posts WHERE id IN (${marks})`, ...g),
+    ]);
+    const auOf = new Map(heads.map(h => [Number(h.id), Number(h.au) || 0]));
+    st.forEach(x => {
+      const root = Number(x.root_id);
+      info.set(root, {
+        rootId: root, count: Number(x.n) || 0, firstAt: Number(x.a) || 0, lastAt: Number(x.b) || 0,
+        userIds: String(x.u || '').split(',').filter(Boolean).map(Number).sort((a, b) => a - b),
+        au: auOf.get(root) || 0, savedAt: savedAt.get(root) || 0,
+      });
+    });
+  }
+  let list = Array.from(info.values()); // 남은 글이 하나도 없는 타래는 빼고
+  const res = { threads: [], total: 0, saved: list.length, nextOffset: 0 };
+  if (isAuArg(au)) { const want = Number(au) || 0; list = list.filter(t => t.au === want); }
+  if (order === 'asc') list.sort((a, b) => a.firstAt - b.firstAt || a.rootId - b.rootId);
+  else if (order === 'desc') list.sort((a, b) => b.lastAt - a.lastAt || b.rootId - a.rootId);
+  else list.sort((a, b) => b.savedAt - a.savedAt || b.rootId - a.rootId);
+  offset = Math.max(0, Number(offset) || 0);
+  res.total = list.length;
+  const pageList = list.slice(offset, offset + SAVE_PAGE);
+  res.nextOffset = offset + SAVE_PAGE < list.length ? offset + SAVE_PAGE : 0;
+  if (!pageList.length) return res;
+  // 첫 글(지워졌으면 남은 글 중 가장 먼저 쓴 글)
+  const ids = pageList.map(t => t.rootId);
+  const rows = await all(env, `SELECT * FROM posts WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  const byId = new Map(rows.map(r => [Number(r.id), r]));
+  for (const t of pageList) {
+    const r = byId.get(t.rootId);
+    if (!r || Number(r.deleted)) byId.set(t.rootId, await first(env, 'SELECT * FROM posts WHERE root_id = ? AND deleted = 0 ORDER BY created_at, id LIMIT 1', t.rootId));
+  }
+  const heads = await decoratePosts(c, await rowsToPosts(env, pageList.map(t => byId.get(t.rootId)).filter(Boolean)));
+  const headOf = new Map(heads.map(p => [p.rootId, p]));
+  res.threads = pageList.filter(t => headOf.has(t.rootId)).map(t => Object.assign({ post: headOf.get(t.rootId) }, t));
+  return res;
+}
+
+/** 가져온 글 수(전체·내 것). 가져오기 화면에 보여 줌 */
+export async function apiImportCount(c, token) {
+  await auth(c, token, th => [q(c.env, `SELECT COUNT(*) AS n, SUM(CASE WHEN user_id = (SELECT user_id FROM sessions WHERE token_hash = ?) THEN 1 ELSE 0 END) AS mine
+    FROM posts WHERE id > ? AND deleted = 0`, th, ARCHIVE_BASE)]);
+  const r = c.extra[0][0] || {};
+  return { posts: Number(r.n) || 0, mine: Number(r.mine) || 0 };
 }
 
 export async function apiThread(c, token, postId) {

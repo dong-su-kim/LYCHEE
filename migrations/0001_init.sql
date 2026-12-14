@@ -57,6 +57,10 @@ CREATE INDEX IF NOT EXISTS posts_user ON posts (user_id, id);
 CREATE INDEX IF NOT EXISTS posts_au ON posts (au, id);
 CREATE INDEX IF NOT EXISTS posts_rev ON posts (rev);
 CREATE INDEX IF NOT EXISTS posts_source ON posts (source_uri);
+-- 홈·구분·프로필 목록은 쓴 시각 순(가져온 글이 원래 쓴 날짜 자리에 들어감)
+CREATE INDEX IF NOT EXISTS posts_time ON posts (created_at, id);
+CREATE INDEX IF NOT EXISTS posts_user_time ON posts (user_id, created_at, id);
+CREATE INDEX IF NOT EXISTS posts_au_time ON posts (au, created_at, id);
 
 CREATE TABLE IF NOT EXISTS mentions (
   user_id INTEGER NOT NULL,
@@ -79,6 +83,15 @@ CREATE TABLE IF NOT EXISTS bookmarks (
   PRIMARY KEY (user_id, post_id)
 );
 CREATE INDEX IF NOT EXISTS bookmarks_time ON bookmarks (user_id, created_at);
+
+-- 보관함: 사람마다 고른 타래(타래 첫 글 번호). 가져온 기록이 이어져 첫 글이 바뀌면 목록을 볼 때 고칩니다
+CREATE TABLE IF NOT EXISTS thread_saves (
+  user_id INTEGER NOT NULL,
+  root_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, root_id)
+);
+CREATE INDEX IF NOT EXISTS thread_saves_time ON thread_saves (user_id, created_at);
 
 CREATE TABLE IF NOT EXISTS aus (
   id INTEGER PRIMARY KEY,

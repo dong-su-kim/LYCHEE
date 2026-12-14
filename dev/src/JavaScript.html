@@ -283,9 +283,22 @@ function fileStamp() {
 }
 function safeName(s) { return String(s || 'backup').replace(/[^\p{L}\p{N} ._-]+/gu, '_').trim() || 'backup'; }
 
+/**
+ * 목록에서 a가 b보다 최근(위)인가. GitHub판은 가져온 글이 원래 쓴 날짜 자리에 끼므로 쓴 시각 순(같으면 번호, 서버와 같은 순서),
+ * lite는 번호 순. 보내는 중인 글은 늘 맨 위
+ */
+function newerId(a, b) {
+  if (!CFG.importFeed || a >= TEMP_BASE || b >= TEMP_BASE) return a > b;
+  const pa = S.posts.get(a), pb = S.posts.get(b);
+  const ta = pa ? Number(pa.createdAt) || 0 : 0, tb = pb ? Number(pb.createdAt) || 0 : 0;
+  return !pa || !pb || ta === tb ? a > b : ta > tb;
+}
+function byNewest(a, b) { return newerId(a, b) ? -1 : newerId(b, a) ? 1 : 0; }
+/** 홈·구분·프로필 목록에 보이는 글: 사이트 글, 그리고(GitHub판) 가져온 글 중 서버가 inFeed로 표시한 글 */
+function feedable(p) { return !!p && (p.id < ARCH_BASE() || p.id >= TEMP_BASE || (!!CFG.importFeed && !!p.inFeed)); }
 function addSorted(arr, id, asc) {
   if (arr.indexOf(id) >= 0) return false;
-  const i = arr.findIndex(x => (asc ? x > id : x < id));
+  const i = arr.findIndex(x => (asc ? newerId(x, id) : newerId(id, x)));
   if (i < 0) arr.push(id); else arr.splice(i, 0, id);
   return true;
 }
@@ -753,7 +766,8 @@ function postHTML(p, ctx) {
         ${threaded ? `<button type="button" class="link-btn" data-act="thread" data-id="${p.id}">타래 보기${kids ? ' ' + (ctx.threadCount || kids) : ''}</button>` : ''}
         ${p.editedAt ? `<span class="edited" title="${fullTime(p.editedAt)}">수정됨</span>` : ''}
         ${p.pub ? '<span class="pub-badge" title="로그인 없이 열람 가능한 게시물입니다.">공개</span>' : ''}
-        ${p.imported ? `<span class="edited" title="${esc(p.sourceUri || '')}">마스토돈에서 가져옴</span>` : ''}
+        ${p.imported && !CFG.importFeed ? `<span class="edited" title="${esc(p.sourceUri || '')}">마스토돈에서 가져옴</span>` : ''}
+        ${ctx.unsave ? `<button type="button" class="link-btn" data-act="unsave-thread" data-id="${ctx.unsave}">보관 해제</button>` : ''}
         <span class="spacer"></span>
         ${bookmarkBtnHTML(p)}
         ${p.id ? `<button type="button" class="link-btn" data-act="share" data-id="${p.id}">공유</button>` : ''}
@@ -805,9 +819,9 @@ function jumpTo(id) {
  *  타래끼리는 그 타래의 가장 최근 글 순서로 놓습니다. [이전 글 더 보기]로 받은 묶음은 따로 모읍니다(cuts: 묶음 경계 번호) */
 function feedOrder(ids, cuts) {
   const groups = new Map();
-  ids.slice().sort((a, b) => b - a).forEach(id => {
+  ids.slice().sort(byNewest).forEach(id => {
     const p = S.posts.get(id);
-    const page = (cuts || []).filter(b => id < b).length;
+    const page = (cuts || []).filter(b => newerId(b, id)).length;
     const key = page + ':' + (p ? (p.rootId || p.id) : id);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(id);
@@ -852,7 +866,7 @@ function placePost(list, p, order, allowInsert, ctx) {
   const empty = list.querySelector(':scope > .empty');
   if (empty) empty.remove();
   const kids = $$(':scope > .post', list);
-  const before = kids.find(el => (order === 'asc' ? +el.dataset.id > p.id : +el.dataset.id < p.id));
+  const before = kids.find(el => (order === 'asc' ? newerId(+el.dataset.id, p.id) : newerId(p.id, +el.dataset.id)));
   if (before) before.insertAdjacentHTML('beforebegin', html);
   else list.insertAdjacentHTML('beforeend', html);
   return 'inserted';
@@ -862,7 +876,7 @@ function placePost(list, p, order, allowInsert, ctx) {
 function cachedIds(test) {
   const ids = [];
   S.posts.forEach(p => { if (!p.deleted && !p.pending && test(p)) ids.push(p.id); });
-  return ids.sort((a, b) => b - a).slice(0, CFG.pageSize || 40);
+  return ids.sort(byNewest).slice(0, CFG.pageSize || 40);
 }
 /** 목록 위의 '최신 글을 불러오는 중…' 한 줄 */
 function listLoading(listSel, on) {
@@ -1501,7 +1515,7 @@ function renderHome(el) {
   if (!L.loaded) {
     // 받아 둔 글 중 이 세계관 글부터 보여 주고, 서버에서 받으면 바꿉니다
     const key = S.homeAu;
-    const prov = key === 'all' ? [] : cachedIds(p => p.id < ARCH_BASE() && (p.au || 0) === Number(key));
+    const prov = key === 'all' ? [] : cachedIds(p => feedable(p) && (p.au || 0) === Number(key));
     if (prov.length) { renderIdList('#feed', prov); listLoading('#feed', true); }
     else $('#feed').innerHTML = '<div class="loading">불러오는 중…</div>';
     loadHomeFilter();
@@ -1665,10 +1679,39 @@ function renderThread(el, params) {
 function renderThreadAu() {
   const box = $('#thread-au');
   if (!box || !S.thread) return;
-  if (!S.aus.size && !S.thread.au) { box.innerHTML = ''; return; }
+  const save = threadSaveBtnHTML();
+  if (!S.aus.size && !S.thread.au) { box.innerHTML = save ? `<div class="thread-au">${save}</div>` : ''; return; }
   const name = auName(S.thread.au) || '기본';
   box.innerHTML = `<div class="thread-au"><span>구분</span><b>${esc(name)}</b>${isChatAu(S.thread.au) ? '<span class="au-mode">채팅 형식</span>' : ''}
-    <button type="button" class="link-btn" data-act="thread-au">변경</button></div>`;
+    <button type="button" class="link-btn" data-act="thread-au">변경</button>${save}</div>`;
+}
+// ───────────── 타래 보관(GitHub판 보관함): 사람마다, 고른 타래를 통째로 ─────────────
+function threadSaveBtnHTML() {
+  if (!CFG.threadSaves || !S.thread || isTemp(S.thread.rootId)) return '';
+  const on = !!(S.saved && S.saved.has(S.thread.rootId));
+  return `<button type="button" class="link-btn thread-save" data-act="thread-save" aria-pressed="${on}">${on ? '보관 해제' : '타래 보관'}</button>`;
+}
+async function setThreadSaved(rootId, on) {
+  if (!S.saved) S.saved = new Set();
+  const was = S.saved.has(rootId);
+  if (on) S.saved.add(rootId); else S.saved.delete(rootId);
+  renderThreadAu();
+  try {
+    const r = await call('apiSaveThread', S.token, rootId, on);
+    if (r.rootId !== rootId) { S.saved.delete(rootId); if (r.on) S.saved.add(r.rootId); }
+    forgetArchive();
+    toast(on ? '타래를 보관함에 보관했습니다.' : '타래를 보관함에서 뺐습니다.');
+    return true;
+  } catch (e) {
+    if (was) S.saved.add(rootId); else S.saved.delete(rootId);
+    renderThreadAu();
+    handleErr(e);
+    return false;
+  }
+}
+function toggleThreadSave() {
+  if (!S.thread) return;
+  setThreadSaved(S.thread.rootId, !(S.saved && S.saved.has(S.thread.rootId)));
 }
 function openThreadAu() {
   if (!S.thread) return;
@@ -1800,7 +1843,7 @@ function msgHTML(p, prevId, last, mine) {
   const meta = [];
   if (p.editedAt) meta.push(`<span class="edited" title="${fullTime(p.editedAt)}">수정됨</span>`);
   if (p.pub) meta.push('<span class="pub-badge" title="로그인 없이 열람 가능한 게시물입니다.">공개</span>');
-  if (p.imported) meta.push(`<span class="edited" title="${esc(p.sourceUri || '')}">마스토돈에서 가져옴</span>`);
+  if (p.imported && !CFG.importFeed) meta.push(`<span class="edited" title="${esc(p.sourceUri || '')}">마스토돈에서 가져옴</span>`);
   if (last) meta.push(time);
   return `<div class="${cls.join(' ')}" data-id="${p.id}">
     ${quote}
@@ -1968,7 +2011,7 @@ function renderProfile(el, params) {
     return;
   }
   S.prof = { uid: u.id, au, tab: tab.id, ids: [], hasMore: false, cursor: 0, loaded: false };
-  const prov = cachedIds(p => p.userId === u.id && p.id < ARCH_BASE() && (au == null || (p.au || 0) === au) && profMatch(p, tab.id));
+  const prov = cachedIds(p => p.userId === u.id && feedable(p) && (au == null || (p.au || 0) === au) && profMatch(p, tab.id));
   if (prov.length) { S.prof.ids = prov; renderProfList(); listLoading('#plist', true); }
   fetchProf(true).then(() => {
     if (S.view !== myView) return;
@@ -2088,7 +2131,7 @@ function renderNotifList() {
 
 // ───────────── 북마크 ─────────────
 function bookmarkBtnHTML(p) {
-  if (!S.me || !p.id || p.pending || p.deleted || p.id >= ARCH_BASE()) return '';
+  if (!S.me || !p.id || p.pending || p.deleted || (p.id >= ARCH_BASE() && !CFG.importFeed)) return '';
   const on = !!(S.bookmarks && S.bookmarks.has(p.id));
   return `<button type="button" class="link-btn bm-btn" data-act="bookmark" data-id="${p.id}" aria-pressed="${on}">${on ? '북마크 해제' : '북마크'}</button>`;
 }
@@ -3453,7 +3496,7 @@ function renderBackupCf(el) {
       <button type="button" class="btn" data-act="key-copy">복사</button>
       <p class="hint-line">이 키를 아는 사람은 백업 파일을 읽을 수 있습니다. 비밀번호 관리 앱처럼 안전한 곳에 보관하세요.</p></div>
     <h3>마스토돈 기록 가져오기</h3>
-    <p class="lead">마스토돈에서 받은 아카이브 파일로 각자의 지난 역극을 보관함으로 가져올 수 있습니다.</p>
+    <p class="lead">마스토돈에서 받은 아카이브 파일로 각자의 지난 역극을 가져와 홈과 프로필에 원래 쓴 날짜 순서대로 넣을 수 있습니다.</p>
     <button type="button" class="btn" data-act="open-import">가져오기 화면 열기</button>
   </div>`;
   const myView = S.view;
@@ -3788,6 +3831,7 @@ function dateRange(a, b) {
 const nf = n => Number(n || 0).toLocaleString('ko-KR');
 
 function renderArchive(el) {
+  if (CFG.threadSaves) return renderSaved(el);
   S.arch = {
     order: (S.arch && S.arch.order) || 'desc', filter: S.archChoice || 'auto', au: S.archAu || 'all',
     threads: [], nextOffset: 0, total: 0, totalAll: 0, posts: 0, mine: 0, loaded: false,
@@ -3807,6 +3851,8 @@ function renderArchive(el) {
     </div>
     <div class="feed" id="alist"></div>
     <div class="feed-more" id="amore"></div>`;
+  const auSel = $('#arch-au', el);
+  if (auSel) auSel.addEventListener('change', () => { S.archAu = auSel.value; if (S.arch) { S.arch.au = auSel.value; loadArchive(true); } });
   const hit = S.archCache && S.archCache.get(archKey());
   if (hit) {
     // 이번에 한 번 열어 본 목록이면 바로 보여 주고, 뒤에서 최신으로 바꿉니다
@@ -3874,15 +3920,112 @@ function renderArchiveList() {
 }
 
 async function clearMyImport() {
-  const n = (S.arch && S.arch.mine) || 0;
-  const ok = await confirmBox(`내가 마스토돈에서 가져온 글 ${nf(n)}개를 보관함에서 삭제하시겠습니까? 상대가 가져온 글은 그대로 남으며, 같은 파일로 다시 가져올 수 있습니다.`, '삭제');
+  const n = CFG.importFeed ? ((S.impCount && S.impCount.mine) || 0) : ((S.arch && S.arch.mine) || 0);
+  const ok = await confirmBox(CFG.importFeed
+    ? `내가 마스토돈에서 가져온 글 ${nf(n)}개를 삭제하시겠습니까? 홈과 프로필에서도 사라집니다. 상대가 가져온 글은 그대로 남으며, 같은 파일로 다시 가져올 수 있습니다.`
+    : `내가 마스토돈에서 가져온 글 ${nf(n)}개를 보관함에서 삭제하시겠습니까? 상대가 가져온 글은 그대로 남으며, 같은 파일로 다시 가져올 수 있습니다.`, '삭제');
   if (!ok) return;
   try {
     const r = await call('apiClearMyImport', S.token);
     forgetArchive();
     toast(`${nf(r.cleared)}개를 삭제했습니다.`);
-    if (S.view && S.view.name === 'archive') loadArchive(true);
+    if (S.view && S.view.name === 'archive' && !CFG.threadSaves) loadArchive(true);
+    if (S.view && S.view.name === 'import') loadImportCount();
   } catch (e) { handleErr(e); }
+}
+
+function renderSaved(el) {
+  const prev = S.sv || {};
+  S.sv = { order: prev.order || 'saved', au: prev.au || 'all', threads: [], nextOffset: 0, total: 0, saved: 0, loaded: false };
+  el.innerHTML = `<div class="arch-tools">
+      <p class="arch-sum" id="arch-sum">불러오는 중…</p>
+      <div class="seg seg-sm seg-3" role="group" aria-label="정렬">
+        <button type="button" data-act="saved-order" data-order="saved" title="최근에 보관한 타래부터">보관한 순</button>
+        <button type="button" data-act="saved-order" data-order="desc" title="최근에 글이 달린 타래부터">최신순</button>
+        <button type="button" data-act="saved-order" data-order="asc" title="먼저 시작한 타래부터">오래된 순</button>
+      </div>
+      ${S.aus.size ? `<select id="saved-au" class="sel-sm" aria-label="구분">${auOptions(S.sv.au, true)}</select>` : ''}
+    </div>
+    <div class="feed" id="alist"></div>
+    <div class="feed-more" id="amore"></div>`;
+  const auSel = $('#saved-au', el);
+  if (auSel) auSel.addEventListener('change', () => { S.sv.au = auSel.value; loadSaved(true); });
+  renderSavedList();
+  loadSaved(true);
+}
+async function loadSaved(reset, btn) {
+  const st = S.sv;
+  if (!st || st.loading) return;
+  st.loading = true;
+  if (btn) { btn.disabled = true; btn.textContent = '불러오는 중…'; }
+  const myView = S.view;
+  try {
+    const r = await call('apiSavedThreads', S.token, reset ? 0 : st.nextOffset, st.order, st.au === 'all' ? null : Number(st.au));
+    if (S.view !== myView) return;
+    r.threads.forEach(t => ingest([t.post]));
+    st.threads = reset ? r.threads : st.threads.concat(r.threads);
+    Object.assign(st, { nextOffset: r.nextOffset, total: r.total, saved: r.saved, loaded: true });
+    renderSavedList();
+    if (reset) window.scrollTo(0, 0);
+  } catch (e) {
+    handleErr(e);
+  } finally {
+    st.loading = false;
+  }
+}
+function renderSavedList() {
+  const st = S.sv;
+  if (!st) return;
+  $$('[data-act="saved-order"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.order === st.order)));
+  const sum = $('#arch-sum');
+  if (sum) sum.textContent = !st.loaded ? '불러오는 중…' : st.saved ? `보관한 타래 ${nf(st.saved)}개` : '';
+  const list = $('#alist');
+  if (!list) return;
+  if (!st.loaded) { list.innerHTML = '<div class="loading">불러오는 중…</div>'; return; }
+  list.innerHTML = st.threads.length
+    ? st.threads.map(t => postHTML(S.posts.get(t.post.id) || t.post, {
+      threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`, unsave: t.rootId,
+    })).join('')
+    : st.saved && st.au !== 'all'
+    ? emptyHTML(`‘${st.au === '0' ? '기본' : auName(+st.au)}’에 보관한 타래가 없습니다.`)
+    : emptyHTML('보관한 타래가 없습니다.', '타래를 열고 위쪽의 ‘타래 보관’을 누르면 타래 전체를 이곳에 모아 둘 수 있습니다. 보관함은 나에게만 보입니다.');
+  const m = $('#amore');
+  if (m) m.innerHTML = st.nextOffset ? '<button type="button" class="btn" data-act="more-saved">타래 더 보기</button>' : '';
+}
+async function unsaveFromList(rootId, btn) {
+  if (btn) btn.disabled = true;
+  const ok = await setThreadSaved(rootId, false);
+  if (btn) btn.disabled = false;
+  if (!ok || !S.sv) return;
+  S.sv.threads = S.sv.threads.filter(t => t.rootId !== rootId);
+  S.sv.saved = Math.max(0, S.sv.saved - 1);
+  renderSavedList();
+}
+
+/** 가져오기를 마치면(GitHub판) 홈 첫 쪽을 다시 받고 구분별 목록은 다음에 열 때 다시 받습니다(가져온 글이 날짜 자리에 들어가게) */
+async function resetFeedLists() {
+  Object.keys(S.lists).forEach(k => { S.lists[k].loaded = false; });
+  if (S.prof) S.prof.loaded = false;
+  try {
+    const r = await call('apiTimeline', S.token, 0);
+    ingest(r.posts);
+    S.home = { ids: r.posts.map(p => p.id), hasMore: r.hasMore, loading: false, loaded: true, cuts: [] };
+  } catch (e) { /* 다음 동기화 때 맞춰짐 */ }
+}
+
+/** 가져오기 화면(GitHub판): 지금까지 가져온 글 수와 '내가 가져온 글 삭제' */
+async function loadImportCount() {
+  const box = $('#imp-count');
+  if (!box) return;
+  try {
+    const r = await call('apiImportCount', S.token);
+    S.impCount = r;
+    if (!$('#imp-count')) return;
+    box.innerHTML = r.posts
+      ? `<p class="hint-line">지금까지 가져온 글 ${nf(r.posts)}개(내 글 ${nf(r.mine)}개)</p>` +
+        (r.mine ? `<p class="arch-clear"><button type="button" class="link-btn" data-act="clear-import">내가 가져온 글 ${nf(r.mine)}개 삭제</button></p>` : '')
+      : '';
+  } catch (e) { handleErr(e, true); }
 }
 
 // ───────────── 마스토돈 아카이브 가져오기 ─────────────
@@ -3896,7 +4039,9 @@ function isoDay(ts) { const d = new Date(ts); return `${d.getFullYear()}-${pad(d
 
 function renderImport(el) {
   el.innerHTML = `<div class="page">
-    <p class="lead">마스토돈 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 보관함으로 가져옵니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>
+    ${CFG.importFeed
+    ? '<p class="lead">마스토돈 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 글로 가져와 홈과 프로필에 원래 쓴 날짜 순서대로 넣습니다. ‘멘션한 사람만’ 공개한 글은 상대와 주고받은 멘션만 보입니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>'
+    : '<p class="lead">마스토돈 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 보관함으로 가져옵니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>'}
     <p class="lead">아카이브는 마스토돈 설정의 ‘가져오기 및 내보내기 → 데이터 내보내기’에서 요청해 받는 <b>.tar.gz</b> 파일입니다. 압축을 풀었다면 <b>outbox.json</b>과 <b>actor.json</b>을 함께 선택해도 됩니다. 파일은 이 브라우저 안에서만 읽고 선택한 글만 보내며, 사이트에는 암호화하여 저장합니다.</p>
     <label class="drop">
       <input type="file" id="imp-file" multiple accept=".gz,.tgz,.tar,.zip,.json,application/gzip,application/x-gzip,application/zip,application/json">
@@ -3905,9 +4050,11 @@ function renderImport(el) {
     </label>
     <p class="result" id="imp-status" role="status"></p>
     <div id="imp-options"></div>
+    ${CFG.importFeed ? '<div id="imp-count"></div>' : ''}
   </div>`;
   $('#imp-file').addEventListener('change', e => onImportFiles(Array.from(e.target.files || [])));
   if (IMP.model) renderImportOptions();
+  if (CFG.importFeed) loadImportCount();
 }
 
 async function onImportFiles(files) {
@@ -4319,6 +4466,7 @@ function renderImportOptions() {
       </fieldset>
       <fieldset class="fs"><legend>공개 범위</legend>
         <div class="checks">${Object.keys(VIS_LABEL).map(v => `<label class="check"><input type="checkbox" name="vis" value="${v}"${counts[v] ? '' : ' disabled'}${counts[v] && v !== 'direct' ? ' checked' : ''}><span>${VIS_LABEL[v]} <small>${nf(counts[v])}</small></span></label>`).join('')}</div>
+        ${CFG.importFeed ? '<p class="hint-line">‘멘션한 사람만’ 글은 상대와 주고받은 멘션만 홈과 프로필에 보이고, 다른 계정과 나눈 것은 보이지 않습니다. 상대와 나눈 멘션을 가져오려면 체크하세요.</p>' : ''}
       </fieldset>
       <fieldset class="fs"><legend>함께 역극한 상대</legend>
         <select name="partner"><option value="">선택 안 함 (모두 가져오기)</option>${m.partners.map(pt => `<option value="${esc(pt.href)}">${esc(pt.acct)} (멘션 ${nf(pt.n)}번)</option>`).join('')}</select>
@@ -4499,9 +4647,11 @@ async function runImport(btn) {
     }
     out.textContent = '타래 연결 중…';
     const fin = await call('apiImportFinish', S.token);
-    out.innerHTML = `새로 ${nf(added)}개를 가져왔습니다${skipped ? `. 이미 있던 ${nf(skipped)}개는 건너뛰었습니다` : ''}. 보관함에는 이제 타래 ${nf(fin.threads)}개가 있습니다.` +
+    out.innerHTML = `새로 ${nf(added)}개를 가져왔습니다${skipped ? `. 이미 있던 ${nf(skipped)}개는 건너뛰었습니다` : ''}.` +
+      (CFG.importFeed ? ' 홈과 프로필에 원래 쓴 날짜 자리로 들어갔습니다.' : ` 보관함에는 이제 타래 ${nf(fin.threads)}개가 있습니다.`) +
       (media.size ? ` 이미지 ${nf(media.size)}장을 함께 가져왔습니다.` : '') + (missed ? ` 이미지 ${nf(missed)}장은 가져오지 못해 [이미지] 표시로 남겼습니다.` : '') +
-      '<br><button type="button" class="btn" data-nav="archive">보관함에서 보기</button>';
+      (CFG.importFeed ? '<br><button type="button" class="btn" data-nav="home">홈에서 보기</button>' : '<br><button type="button" class="btn" data-nav="archive">보관함에서 보기</button>');
+    if (CFG.importFeed) { resetFeedLists(); loadImportCount(); }
   } catch (e) {
     if (isAuthErr(e)) { expired(); return; }
     out.textContent = errMsg(e) + (added ? ` 그 전까지 ${nf(added)}개는 저장되었습니다. 같은 파일로 다시 가져오면 빠진 글만 이어서 저장합니다.` : '');
@@ -6103,12 +6253,13 @@ function applyChanges(fresh, upd) {
   ingest(upd);
   fresh.forEach(p => { if (!p.deleted) addSorted(S.home.ids, p.id); });
   upd.forEach(p => { if (p.deleted) removeId(S.home.ids, p.id); });
+  upd.forEach(p => fitImported(S.home, p, () => true));
   // 세계관별 목록(불러온 것만): 새 글은 맞는 목록에, 세계관이 바뀐 글은 옮깁니다
   Object.keys(S.lists).forEach(k => {
     const L = S.lists[k];
     if (!L.loaded) return;
     fresh.concat(upd).forEach(p => {
-      if (p.id > ARCH_BASE() && !p.pending) return;
+      if (p.id > ARCH_BASE() && !p.pending) { fitImported(L, p, q => (q.au || 0) === Number(k)); return; }
       if (!p.deleted && (p.au || 0) === Number(k)) addSorted(L.ids, p.id);
       else removeId(L.ids, p.id);
     });
@@ -6117,13 +6268,20 @@ function applyChanges(fresh, upd) {
   const incoming = brandNew.filter(p => !p.deleted && p.userId !== S.me.id);
   incoming.forEach(p => { if (!inHomeFilter(p)) S.auNew.add(p.au || 0); });
   incoming.forEach(p => {
-    if (p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead) S.unread++;
+    if (p.id < ARCH_BASE() && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead) S.unread++;
   });
   updateBadges();
   patchView(fresh, upd, incoming);
 }
 
 function ARCH_BASE() { return CFG.archiveBase || 1000000; }
+/** 가져온 글(고친 글로 받음): 홈·구분 목록에서 받아 둔 범위 안이면 넣고, 지웠거나 보이지 않을 글이면 뺍니다(GitHub판) */
+function fitImported(L, p, match) {
+  if (!L || !L.ids || !CFG.importFeed || p.id < ARCH_BASE() || p.pending) return;
+  if (p.deleted || !feedable(p) || !match(p)) { removeId(L.ids, p.id); return; }
+  const last = L.ids[L.ids.length - 1];
+  if (!L.hasMore || last == null || newerId(p.id, last)) addSorted(L.ids, p.id);
+}
 function patchView(fresh, upd, incoming) {
   const v = S.view;
   if (!v) return;
@@ -6144,7 +6302,7 @@ function patchView(fresh, upd, incoming) {
     const inList = new Set(L.ids);
     all.forEach(p => {
       if (p.deleted || !inList.has(p.id)) { const el = feed.querySelector(`:scope > .post[data-id="${p.id}"]`); if (el) el.remove(); }
-      else placePost(feed, p, 'desc', freshIds.has(p.id));
+      else placePost(feed, p, 'desc', true);
     });
     incoming = incoming.filter(p => inList.has(p.id));
     renderAuTabs();
@@ -6186,9 +6344,9 @@ function patchView(fresh, upd, incoming) {
     all.forEach(p => {
       if (p.userId !== S.prof.uid) return;
       if (S.prof.au != null && (p.au || 0) !== S.prof.au) { changed = removeId(S.prof.ids, p.id) || changed; return; }
-      if (p.deleted || !profMatch(p, S.prof.tab)) changed = removeId(S.prof.ids, p.id) || changed;
-      // 새 글이거나, 고쳐서 링크가 생긴 글(받아 둔 범위 안)이면 넣습니다
-      else if (freshIds.has(p.id) || !S.prof.cursor || p.id > S.prof.cursor) changed = addSorted(S.prof.ids, p.id) || changed;
+      if (p.deleted || !feedable(p) || !profMatch(p, S.prof.tab)) changed = removeId(S.prof.ids, p.id) || changed;
+      // 새 글이거나, 고쳐서 링크가 생긴 글·가져온 글(받아 둔 범위 안)이면 넣습니다
+      else if (freshIds.has(p.id) || !S.prof.cursor || newerId(p.id, S.prof.cursor)) changed = addSorted(S.prof.ids, p.id) || changed;
       else changed = S.prof.ids.indexOf(p.id) >= 0 || changed;
     });
     if (changed) renderProfList();
@@ -6260,8 +6418,10 @@ function loadBootstrap(r, merge) {
   const saved = store.get(K.notifRead(S.me.id));
   S.notifRead = saved == null ? S.lastId : Number(saved);
   if (saved == null) store.set(K.notifRead(S.me.id), S.notifRead);
-  S.unread = r.posts.filter(p => p.userId !== S.me.id && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead).length;
+  // 가져온 글(옛 멘션)은 알림으로 세지 않습니다
+  S.unread = r.posts.filter(p => p.userId !== S.me.id && p.id < ARCH_BASE() && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead).length;
   S.bookmarks = new Set(r.bookmarks || []);
+  S.saved = new Set(r.savedThreads || []);
 }
 
 async function boot(isNew, refresh) {
@@ -6599,6 +6759,12 @@ function onAct(act, el) {
       if (S.arch) { S.archChoice = el.dataset.filter; S.arch.filter = el.dataset.filter; loadArchive(true); }
       return;
     case 'more-arch': return loadArchive(false, el);
+    case 'saved-order':
+      if (S.sv) { S.sv.order = el.dataset.order; loadSaved(true); }
+      return;
+    case 'more-saved': return loadSaved(false, el);
+    case 'thread-save': return toggleThreadSave();
+    case 'unsave-thread': return unsaveFromList(id, el);
     case 'clear-import': return clearMyImport();
     case 'run-import': return runImport(el);
     case 'theme-save': return saveTheme(el);

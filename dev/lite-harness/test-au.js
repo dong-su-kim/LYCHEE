@@ -54,6 +54,13 @@ function decryptPush(bytes) {
   return JSON.parse(plain.subarray(0, plain.lastIndexOf(2)).toString('utf8'));
 }
 
+/** 작성창 모습 줄을 눌러 구분 고르기 */
+async function pickAu(P, id) {
+  await P.click('.composer[data-key="home"] [data-au-chip]');
+  await P.waitForSelector(`.au-menu [data-au-opt="${id}"]`);
+  await P.click(`.au-menu [data-au-opt="${id}"]`);
+  await P.waitForFunction(v => !document.querySelector('.au-menu') && document.querySelector('.composer[data-key="home"] input[name=au]').value === String(v), id);
+}
 (async () => {
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const ctxA = await browser.newContext({ viewport: { width: 1320, height: 900 }, acceptDownloads: true });
@@ -140,8 +147,8 @@ function decryptPush(bytes) {
 
   // ── 2. 세계관을 골라 새 타래 ──
   await A.click('.rail [data-nav="home"]');
-  await A.waitForSelector('.composer[data-key="home"] select[name=au]');
-  await A.selectOption('.composer[data-key="home"] select[name=au]', '1');
+  await A.waitForSelector('.composer[data-key="home"] [data-au-chip]');
+  await pickAu(A, 1);
   check('세계관을 고르면 글쓰기 사진·색이 그 세계관 모습으로', await A.$eval('.composer[data-key="home"] .composer-row > .av', e => e.getAttribute('style').includes('#2b9468')));
   await A.fill('.composer[data-key="home"] textarea', '사건 현장에 도착했다. @');
   await A.waitForSelector('.composer[data-key="home"] .ac:not([hidden])');
@@ -153,7 +160,7 @@ function decryptPush(bytes) {
   const head = await A.$eval(`#feed .post[data-id="${rootId}"]`, e => ({ name: e.querySelector('.name strong').textContent, tag: (e.querySelector('.au-tag') || {}).textContent }));
   check('전체 보기: 세계관 속 이름 + 세계관 표시', head.name === '로타르 형사' && head.tag === '현대 AU', head);
   await A.fill('.composer[data-key="home"] textarea', '');
-  await A.selectOption('.composer[data-key="home"] select[name=au]', '0');
+  await pickAu(A, 0);
   await A.fill('.composer[data-key="home"] textarea', '기본 세계관의 평범한 아침.');
   await A.click('.composer[data-key="home"] [type=submit]'); await settle(A);
   await A.waitForFunction(() => Array.from(document.querySelectorAll('#feed .post-text')).some(e => e.textContent.includes('평범한 아침')));
@@ -165,7 +172,7 @@ function decryptPush(bytes) {
   await B.waitForFunction(id => !!document.querySelector(`#feed .post[data-id="${id}"]`), rootId, { timeout: 15000 });
   await B.click(`#feed .post[data-id="${rootId}"] [data-act="reply"]`);
   await B.waitForSelector('#modal .composer');
-  check('답글 창: 세계관 고르기 없음, 내 사진은 세계관 모습', !(await B.$('#modal select[name=au]')) && (await B.getAttribute('#modal textarea', 'placeholder')).includes('로타르 형사'));
+  check('답글 창: 구분 고르기 없음(모습만 보여 줌), 상대 이름은 구분 속 이름', !(await B.$('#modal [data-au-chip]')) && !!(await B.$('#modal .persona-chip.is-static')) && (await B.getAttribute('#modal textarea', 'placeholder')).includes('로타르 형사'));
   await B.fill('#modal textarea', '기자 수첩을 꺼냈다.');
   await B.click('#modal [type=submit]'); await settle(B);
   await B.waitForSelector('#modal', { state: 'hidden' });
@@ -178,7 +185,7 @@ function decryptPush(bytes) {
   await A.waitForFunction(() => document.querySelector('.au-tabs [data-au="1"]').getAttribute('aria-selected') === 'true' && document.querySelectorAll('#feed .post').length >= 2, null, { timeout: 15000 });
   const only1 = await A.$$eval('#feed .post', els => els.map(e => ({ t: e.querySelector('.post-text').textContent, tag: !!e.querySelector('.au-tag'), n: e.querySelector('.name strong').textContent })));
   check('현대 AU 탭: 그 세계관 글만, 표시는 숨김', only1.length === 2 && only1.every(x => !x.tag) && only1.some(x => x.n === '엘레나 기자') && !only1.some(x => x.t.includes('평범한')), only1);
-  check('세계관 탭에서 글쓰기 기본값 = 그 세계관', (await A.$eval('.composer[data-key="home"] select[name=au]', e => e.value)) === '1');
+  check('세계관 탭에서 글쓰기 기본값 = 그 세계관', (await A.$eval('.composer[data-key="home"] input[name=au]', e => e.value)) === '1');
   await A.screenshot({ path: SHOTS + '/52-au-home.png' });
   await A.click('.au-tabs [data-au="0"]');
   await A.waitForFunction(() => document.querySelector('.au-tabs [data-au="0"]').getAttribute('aria-selected') === 'true' && !!document.querySelector('#feed .post'));

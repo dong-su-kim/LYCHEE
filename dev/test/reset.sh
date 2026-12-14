@@ -25,7 +25,7 @@ s=re.sub(r"-- (사진|이미지)를 R2에 둘 때[\s\S]*?CREATE INDEX IF NOT EXI
 # 알림 삭제·북마크 표도 없던 때
 s=re.sub(r"-- 알림창에서 삭제한 알림[\s\S]*?CREATE INDEX IF NOT EXISTS bookmarks_time ON bookmarks \(user_id, created_at\);\n","",s)
 # 쓴 시각 순 색인·타래 보관 표도 없던 때
-s=re.sub(r"-- 홈·구분·프로필 목록은 쓴 시각 순[\s\S]*?CREATE INDEX IF NOT EXISTS posts_au_time ON posts \(au, created_at, id\);\n","",s)
+s=re.sub(r"-- 홈·구분·프로필 목록은 쓴 시각 순[\s\S]*?DROP INDEX IF EXISTS posts_au;\n","CREATE INDEX IF NOT EXISTS posts_user ON posts (user_id, id);\nCREATE INDEX IF NOT EXISTS posts_au ON posts (au, id);\n",s)
 s=re.sub(r"\n-- 보관함: 사람마다 고른 타래[\s\S]*?CREATE INDEX IF NOT EXISTS thread_saves_time ON thread_saves \(user_id, created_at\);\n","",s)
 # 프로필 항목 칸도 없던 때
 s=s.replace("  fields TEXT NOT NULL DEFAULT '',         -- 프로필 항목(라벨·내용, 3개까지) 암호문 JSON\n","")

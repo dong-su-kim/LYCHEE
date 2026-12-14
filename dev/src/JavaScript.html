@@ -940,12 +940,14 @@ function composerHTML(key, o) {
   const label = o.submitLabel || '게시';
   const cwVal = o.cw != null ? o.cw : (store.get(K.draft(key) + '.cw') || '');
   const cwOn = !!cwVal;
-  const pick = o.auPick && S.aus.size
-    ? `<label class="au-pick"><span>구분</span><select name="au" aria-label="이 타래의 구분">${auOptions(o.au || 0)}</select></label>`
-    : '';
+  // 올라갈 모습(이름·@아이디·구분) 줄. 새 타래는 눌러서 구분을 고르고, 답글·이어 쓰기·수정은 타래의 구분이라 보여 주기만
+  const au = o.au || 0;
+  const pick = !!(o.auPick && S.aus.size);
+  const chip = S.aus.size || au ? personaChipHTML(au, pick, !o.noEdit) : '';
   return `<form class="composer" data-key="${esc(key)}" novalidate>
-    <div class="composer-row">${avatar(persona(S.me.id, o.au || 0))}
+    <div class="composer-row">${avatar(persona(S.me.id, au))}
       <div class="composer-field">
+        ${pick ? `<input type="hidden" name="au" value="${au}">` : ''}${chip}
         ${o.replyHTML || ''}
         <div class="cw-field"${cwOn ? '' : ' hidden'}><input name="cw" maxlength="100" value="${esc(cwVal)}" placeholder="내용 경고 문구 (예: 유혈 묘사, 스포일러)" aria-label="내용 경고(CW) 문구" autocomplete="off"></div>
         <textarea name="content" rows="${o.rows || 2}" placeholder="${esc(o.placeholder || '')}" aria-label="${esc(o.placeholder || '글 내용')}">${esc(value)}</textarea>
@@ -958,11 +960,131 @@ function composerHTML(key, o) {
       ${mediaToolHTML()}
       ${pluginToolsHTML()}
       ${o.grow ? '<button type="button" class="grow-btn" data-grow aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>크게 보기</span></button>' : ''}
-      ${pick}<span class="foot-gap"></span>
+      <span class="foot-gap"></span>
       <span class="count" aria-live="polite"></span>
+      <span class="sr-only" aria-live="polite" data-au-live></span>
       <button class="btn btn-primary" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">${esc(label)}</button>
     </div>
   </form>`;
+}
+
+// ───────────── 작성창 모습 줄과 구분 고르기 ─────────────
+const CHEVRON = '<svg class="pc-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+/** 구분의 이름(기본 포함) */
+function auLabel(au) { return (au && auName(au)) || '기본'; }
+/** au에서 내 글이 올라갈 모습: '이름 @아이디 [구분]'. pick이면 눌러서 구분 목록을 엽니다 */
+function personaChipHTML(au, pick, edit) {
+  const me = persona(S.me.id, au);
+  const line = `<span class="pc-main"><span class="pc-line"><strong>${esc(me.displayName)}</strong><span class="handle">@${esc(S.me.handle)}</span><span class="au-tag">${esc(auLabel(au))}</span></span>` +
+    (pick ? '<span class="pc-sub">눌러서 구분 바꾸기</span>' : '') + '</span>';
+  if (pick) {
+    return `<button type="button" class="persona-chip" data-au-chip aria-haspopup="listbox" aria-expanded="false" style="--c:${esc(me.color)}"
+      aria-label="${esc(`${me.displayName}(으)로 ${auLabel(au)}에 올립니다. 구분 바꾸기`)}">${avatar(me, 'sm')}${line}${CHEVRON}</button>`;
+  }
+  return `<div class="persona-chip is-static" style="--c:${esc(me.color)}">${avatar(me, 'sm')}${line}` +
+    (edit ? '<button type="button" class="link-btn" data-au-edit="' + au + '">프로필 수정</button>' : '') + '</div>';
+}
+/** 구분 목록 한 줄의 설명: 그 구분에서 따로 정한 것 */
+function auSub(au) {
+  if (!au) return '기본 구분 · 기본 프로필';
+  const a = S.aus.get(au);
+  const p = (a && a.profiles && a.profiles[S.me.id]) || {};
+  const set = [p.name ? '이름' : '', p.avatarUrl ? '이미지' : '', p.color ? '색' : ''].filter(Boolean);
+  const parts = [auLabel(au)];
+  if (!set.length) parts.push('기본 프로필 사용');
+  else if (set.length < 3) parts.push(set.join('·') + '만 따로 정함');
+  if (a && a.chat) parts.push('채팅 형식');
+  return parts.join(' · ');
+}
+function auMenuHTML(cur) {
+  const ids = [0].concat(auList().map(a => a.id));
+  const check = '<svg class="ao-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const pen = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+  const globe = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 12h17M12 3.5c2.6 2.4 2.6 14.6 0 17M12 3.5c-2.6 2.4-2.6 14.6 0 17" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+  return `<div class="au-menu-head" id="au-menu-title"><b>어느 구분에 올릴까요?</b><span>고른 구분의 이름·이미지로 올라갑니다.</span></div>
+    <div role="listbox" aria-labelledby="au-menu-title">${ids.map(id => {
+    const me = persona(S.me.id, id);
+    return `<button type="button" class="au-opt" role="option" data-au-opt="${id}" aria-selected="${id === cur}" style="--c:${esc(me.color)}">${avatar(me)}<span class="ao-main"><strong>${esc(me.displayName)}</strong><span>${esc(auSub(id))}</span></span>${check}</button>`;
+  }).join('')}</div>
+    <div class="au-menu-acts">
+      <button type="button" data-au-edit="${cur}">${pen}${cur ? `‘${esc(auLabel(cur))}’ 프로필 수정` : '기본 프로필 편집'}</button>
+      <button type="button" data-au-manage>${globe}구분 관리</button>
+    </div>`;
+}
+/** 구분의 내 프로필 고치기(기본이면 설정의 프로필) */
+function editAuProfile(au) {
+  closeAuMenu();
+  closeModal();
+  if (au && S.aus.has(au)) { openPersona(au); return; }
+  go('settings', { section: 'profile' });
+}
+let auMenu = null; // { el, back, chip, onPick }
+function closeAuMenu(focusChip) {
+  if (!auMenu) return;
+  const m = auMenu;
+  auMenu = null;
+  m.el.remove();
+  if (m.back) m.back.remove();
+  document.removeEventListener('mousedown', m.outside, true);
+  window.removeEventListener('resize', m.place);
+  m.chip.setAttribute('aria-expanded', 'false');
+  if (focusChip) m.chip.focus();
+}
+function openAuMenu(chip, cur, onPick) {
+  closeAuMenu();
+  const el = document.createElement('div');
+  el.className = 'au-menu';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-labelledby', 'au-menu-title');
+  el.innerHTML = auMenuHTML(cur);
+  let back = null;
+  if (narrow()) { // 휴대폰: 아래에서 올라오는 목록
+    back = document.createElement('div');
+    back.className = 'au-menu-back';
+    back.addEventListener('click', () => closeAuMenu(true));
+    document.body.appendChild(back);
+    el.classList.add('is-sheet');
+  }
+  document.body.appendChild(el);
+  const place = () => {
+    if (el.classList.contains('is-sheet')) return;
+    const r = chip.getBoundingClientRect();
+    const w = el.offsetWidth;
+    el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+    const below = r.bottom + 4;
+    const h = el.offsetHeight;
+    el.style.top = (below + h > window.innerHeight - 8 && r.top - h - 4 > 8 ? r.top - h - 4 : below) + 'px';
+  };
+  const outside = e => { if (!el.contains(e.target) && !chip.contains(e.target)) closeAuMenu(); };
+  auMenu = { el, back, chip, outside, place };
+  place();
+  window.addEventListener('resize', place);
+  document.addEventListener('mousedown', outside, true);
+  chip.setAttribute('aria-expanded', 'true');
+  const opts = () => $$('.au-opt, .au-menu-acts button', el);
+  el.addEventListener('click', e => {
+    const o = e.target.closest('[data-au-opt]');
+    if (o) { closeAuMenu(true); onPick(Number(o.dataset.auOpt) || 0); return; }
+    const ed = e.target.closest('[data-au-edit]');
+    if (ed) { editAuProfile(Number(ed.dataset.auEdit) || 0); return; }
+    if (e.target.closest('[data-au-manage]')) { closeAuMenu(); closeModal(); navTo('aus'); }
+  });
+  el.addEventListener('keydown', e => {
+    const list = opts();
+    const i = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAuMenu(true); return; }
+    if (e.key === 'Tab') { closeAuMenu(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = list.length;
+      list[(i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n].focus();
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      list[e.key === 'Home' ? 0 : list.length - 1].focus();
+    }
+  });
+  const sel = $(`.au-opt[aria-selected="true"]`, el) || $('.au-opt', el);
+  if (sel) sel.focus({ preventScroll: true });
 }
 
 function bindComposer(form, ctx) {
@@ -1024,14 +1146,39 @@ function bindComposer(form, ctx) {
     const sel = form.elements.au;
     return sel ? Number(sel.value) || 0 : 0;
   };
-  if (form.elements.au) {
-    form.elements.au.addEventListener('change', () => {
-      const au = ctx.auNow();
-      store.set(K.lastAu, au);
-      const av = $('.composer-row > .av', form);
-      if (av) av.outerHTML = avatar(persona(S.me.id, au));
-    });
-  }
+  // 모습 줄을 눌러 구분 고르기. 바꾸면 줄과 프로필 이미지 테두리가 캐릭터 색으로 잠깐 물듭니다
+  const setAu = au => {
+    const was = ctx.auNow();
+    form.elements.au.value = String(au);
+    store.set(K.lastAu, au);
+    const chip = $('[data-au-chip]', form);
+    chip.outerHTML = personaChipHTML(au, true, true);
+    const av = $('.composer-row > .av', form);
+    if (av) av.outerHTML = avatar(persona(S.me.id, au));
+    if (au === was) return;
+    const me = persona(S.me.id, au);
+    const live = $('[data-au-live]', form);
+    if (live) live.textContent = `이제 ${auLabel(au)}의 ${me.displayName}(으)로 올라갑니다.`;
+    const flash = [$('[data-au-chip]', form), $('.composer-row > .av', form)].filter(Boolean);
+    flash.forEach(x => x.classList.add('is-flash'));
+    clearTimeout(ctx.flashT);
+    ctx.flashT = setTimeout(() => { flash.forEach(x => x.classList.remove('is-flash')); if (live) live.textContent = ''; }, 900);
+    acUpdate(ta, box, au);
+  };
+  form.addEventListener('click', e => {
+    const chip = e.target.closest('[data-au-chip]');
+    if (chip) {
+      if (auMenu && auMenu.chip === chip) { closeAuMenu(); return; }
+      openAuMenu(chip, ctx.auNow(), au => { setAu(au); const c = $('[data-au-chip]', form); if (c) c.focus(); });
+      return;
+    }
+    const ed = e.target.closest('[data-au-edit]');
+    if (ed) editAuProfile(Number(ed.dataset.auEdit) || 0);
+  });
+  form.addEventListener('keydown', e => {
+    const chip = e.target.closest && e.target.closest('[data-au-chip]');
+    if (chip && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && !auMenu) { e.preventDefault(); chip.click(); }
+  });
   ta.addEventListener('input', () => {
     autosize(); upd();
     if (!ctx.editId) {
@@ -1327,7 +1474,7 @@ function openEdit(id) {
   const p = S.posts.get(id);
   if (!p) return;
   const sp = splitCw(p);
-  openModal(modalHead('글 수정') + composerHTML('edit.' + id, { value: sp.body, cw: sp.cw, submitLabel: '수정', rows: 4, au: p.au || 0 }), card => {
+  openModal(modalHead('글 수정') + composerHTML('edit.' + id, { value: sp.body, cw: sp.cw, submitLabel: '수정', rows: 4, au: p.au || 0, noEdit: true }), card => {
     const form = $('.composer', card);
     const ctx = { key: 'edit.' + id, editId: id, rootId: p.rootId, au: p.au || 0, max: p.imported ? CFG.importMax : CFG.maxPost, onDone: () => { closeModal(); toast('수정했습니다.'); } };
     bindComposer(form, ctx);
@@ -1689,7 +1836,7 @@ function renderThreadAu() {
 function threadSaveBtnHTML() {
   if (!CFG.threadSaves || !S.thread || isTemp(S.thread.rootId)) return '';
   const on = !!(S.saved && S.saved.has(S.thread.rootId));
-  return `<button type="button" class="link-btn thread-save" data-act="thread-save" aria-pressed="${on}">${on ? '보관 해제' : '타래 보관'}</button>`;
+  return `<button type="button" class="link-btn thread-keep" data-act="thread-save" aria-pressed="${on}">${on ? '보관 해제' : '타래 보관'}</button>`;
 }
 async function setThreadSaved(rootId, on) {
   if (!S.saved) S.saved = new Set();
@@ -1874,7 +2021,7 @@ function replyingHTML(target) {
     return `<span><b>${esc(tu.displayName)}</b> 님의 메시지에 답장: ${esc(quoteText(target))}</span>` +
       '<button type="button" class="link-btn" data-act="reply-last">취소</button>';
   }
-  return `<span><b>${esc(tu.displayName)}</b> 님의 ${S.thread.replyTo ? '선택한 글에 답글' : '마지막 글에 이어서'}</span>` +
+  return `<span><b>${esc(tu.displayName)}</b> 님의 ${S.thread.replyTo ? '선택한 글에 답글' : '마지막 글에 이어서'}${S.aus.size ? '<span class="replying-hint"> · 타래의 구분은 위쪽 [변경]에서</span>' : ''}</span>` +
     (S.thread.replyTo ? '<button type="button" class="link-btn" data-act="reply-last">마지막 글에 달기</button>' : '');
 }
 function renderThreadComposer() {

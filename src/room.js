@@ -100,27 +100,47 @@ export class Room extends DurableObject {
       try { ws.send(msg); } catch (e) { continue; }
       if (a.vis) looking[a.uid] = true;
     }
+    return this.recentlyLooking(uids, looking);
+  }
+
+  /** 알리지 않고, 지금(또는 45초 안에) 화면을 보고 있는 사람만 { 번호: true } (플러그인 알림용) */
+  async looking(uids) {
+    const looking = {};
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment() || {};
+      if (a.uid && a.vis) looking[a.uid] = true;
+    }
+    return this.recentlyLooking(uids, looking);
+  }
+
+  /** 화면을 떠난 지 45초가 안 된 사람도 보고 있는 것으로 */
+  async recentlyLooking(uids, looking) {
     const now = Date.now();
-    const ask = (uids || []).map(Number).filter(u => u > 0 && !looking[u]).slice(0, 20);
+    const ask = (uids || []).map(Number).filter(u => u > 0 && !looking[u]).slice(0, 128);
     if (!ask.length) return looking;
     const left = await this.ctx.storage.get(ask.map(u => 'left:' + u));
     left.forEach((t, k) => { if (now - Number(t) < AWAY_MS) looking[Number(k.slice(5))] = true; });
     return looking;
   }
 
-  /** 알림 보내도 되는지(5분에 한 번). 막힌 동안 온 글은 세어 두었다가 다음 알림에 '놓친 글 n개'로 */
-  async gate(uids) {
+  /**
+   * 알림 보내도 되는지(기본: 같은 사람에게 5분에 한 번). 막힌 동안 온 것은 세어 두었다가 다음 알림에 '놓친 글 n개'로.
+   * prefix·ms: 플러그인 알림은 플러그인마다 따로, 짧은 간격으로(글 알림과 서로 막지 않게)
+   */
+  async gate(uids, prefix, ms) {
     const now = Date.now();
+    const pre = typeof prefix === 'string' && /^[a-z0-9:-]{0,60}$/.test(prefix) ? prefix : '';
+    const wait = Number(ms) > 0 ? Math.min(Number(ms), THROTTLE_MS) : THROTTLE_MS;
     const out = {};
     for (const uid of uids || []) {
-      const k = 'ntf:' + uid;
+      const k = 'ntf:' + pre + uid;
       const v = (await this.ctx.storage.get(k)) || { until: 0, missed: 0 };
       if (now < v.until) {
         v.missed = (v.missed || 0) + 1;
         await this.ctx.storage.put(k, v);
         out[uid] = { send: false };
       } else {
-        await this.ctx.storage.put(k, { until: now + THROTTLE_MS, missed: 0 });
+        await this.ctx.storage.put(k, { until: now + wait, missed: 0 });
         out[uid] = { send: true, missed: v.missed || 0 };
       }
     }

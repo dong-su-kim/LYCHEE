@@ -157,14 +157,14 @@ const IDS = ['dday', 'timeline', 'char-profile'];
   check('연표: 엘레나로 거르면 공통 사건만', JSON.stringify(await A.$$eval('.tl-ev .tl-title', els => els.map(e => e.textContent))) === JSON.stringify(['제국 건국']));
   await A.screenshot({ path: SHOTS + '/pl-timeline.png', fullPage: true });
 
-  // 간단 프로필: 프로필 탭 줄의 [소개] 단추 → 소개 페이지
+  // 간단 프로필: 프로필 탭 줄의 [프로필] 단추 → 프로필 페이지
   await A.goto(BASE + '#/user/1'); await A.reload();
   await A.waitForSelector('.p-tabs');
-  check('프로필 탭은 그대로, 탭 줄에 [소개] 단추', !(await A.$$eval('.p-tablist button', els => els.map(e => e.textContent))).includes('소개') && /소개/.test(await A.textContent('.p-tabs .p-tab-go')));
+  check('프로필 탭은 그대로, 탭 줄에 [프로필] 단추', !(await A.$$eval('.p-tablist button', els => els.map(e => e.textContent))).includes('프로필') && /프로필/.test(await A.textContent('.p-tabs .p-tab-go')));
   await A.click('.au-chip[data-au=""]').catch(() => {});
   await A.click('.p-tabs .p-tab-go');
   await A.waitForSelector('.cp-page [data-x="edit"]');
-  check('소개 페이지: 주소·제목, 모든 글이면 기본 구분(비어 있음, 작성 단추)', /#\/x\/char-profile\/card\/0\/1$/.test(A.url()) && (await A.textContent('#view-title')) === '로타르 소개' && /아직 소개가 없습니다/.test(await A.textContent('.cp-page')) && /소개 작성/.test(await A.textContent('.cp-page [data-x="edit"]')), A.url());
+  check('소개 페이지: 주소·제목, 모든 글이면 기본 구분(비어 있음, 작성 단추)', /#\/x\/char-profile\/card\/0\/1$/.test(A.url()) && (await A.textContent('#view-title')) === '로타르 프로필' && /아직 프로필이 없습니다/.test(await A.textContent('.cp-page')) && /프로필 작성/.test(await A.textContent('.cp-page [data-x="edit"]')), A.url());
   check('내 소개 페이지는 내 프로필에 불', !!(await A.$('.rail [data-nav="profile"][aria-current="page"]')));
   await A.click('.topbar .back');
   await A.waitForSelector('.p-tabs .p-tab-go');
@@ -189,7 +189,7 @@ const IDS = ['dday', 'timeline', 'char-profile'];
   await A.screenshot({ path: SHOTS + '/pl-profile-card.png' });
   // 소개 페이지 안에서 구분 바꾸기
   await A.selectOption('.cp-au select', '0');
-  await A.waitForFunction(() => /\/card\/0\/1$/.test(location.hash) && /아직 소개가 없습니다/.test((document.querySelector('.cp-page') || {}).textContent || ''));
+  await A.waitForFunction(() => /\/card\/0\/1$/.test(location.hash) && /아직 프로필이 없습니다/.test((document.querySelector('.cp-page') || {}).textContent || ''));
   check('소개 페이지에서 구분 바꾸기', true);
   // 상대 화면: 수정 단추 없음
   await B.goto(BASE + '#/user/1'); await B.reload();

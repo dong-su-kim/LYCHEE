@@ -313,7 +313,7 @@
     ${js()?`<label class="au-view">보기 방식 <select data-au-view="${t.id}">${Ps(Xt(t.id))}</select><small>${u(Ds(Xt(t.id)))} 두 사람 모두에게 적용됩니다.</small></label>`:`<label class="check au-chat"><input type="checkbox" data-au-chat="${t.id}"${t.chat?" checked":""}><span>채팅 형식으로 보기 <small>이 구분의 타래를 메신저처럼 말풍선으로 표시합니다. 두 사람 모두에게 적용됩니다.</small></span></label>`}
     <div class="row"><button type="button" class="link-btn" data-act="home-au-go" data-au="${t.id}">이 구분의 타임라인 보기</button>
       ${$r().map(n=>`<button type="button" class="link-btn" data-nav="x:${u(n.pl)}:${u(n.page)}" data-au="${t.id}">${u(n.label)}</button>`).join("")}</div>
-  </section>`}function Qr(t){const e=a.aus.get(t);e&&rt(ct("구분 이름 변경")+`<form class="stack" id="au-rename-form" novalidate>
+  </section>`}function Qr(t){const e=a.aus.get(t);e&&rt(ct("구분 이름 변경")+`<form class="stack modal-body" id="au-rename-form" novalidate>
       <label>이름<input name="name" maxlength="20" value="${u(e.name)}" autocomplete="off"></label>
       <p class="form-err" role="alert"></p>
       <div class="row"><button type="submit" class="btn btn-primary">변경</button><button type="button" class="btn" data-act="close">취소</button></div>

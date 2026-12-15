@@ -147,6 +147,27 @@ export function botExtras(P) {
   });
   return { macros, lists, commands };
 }
+/**
+ * 자동봇 명령을 굴리기 전(코드형 botPrepare): 이 글을 쓴 사람·구분으로 명령에 쓸 자료를 읽어 둡니다(TRPG 시트의 스탯 등).
+ * info: { userId, au, text }. 돌려받은 값은 그 플러그인의 botCommands.run(m, { randInt, state })의 state로 갑니다.
+ * 돌려주는 것: Map(플러그인 id → state)
+ */
+export async function botPrepare(c, P, info) {
+  const out = new Map();
+  for (const p of activeCode(P.off)) {
+    if (!p.server || typeof p.server.botPrepare !== 'function') continue;
+    try { out.set(p.manifest.id, await p.server.botPrepare(pluginCtx(c, p.manifest.id), info)); } catch (e) { console.error('플러그인 botPrepare 오류', p.manifest.id, e && e.stack ? e.stack : e); }
+  }
+  return out;
+}
+/** 자동봇 답글을 넣은 뒤(코드형 botCommit): 명령이 바꾼 자료를 저장합니다(:HP-3 등) */
+export async function botCommit(c, P, states) {
+  for (const p of activeCode(P.off)) {
+    if (!p.server || typeof p.server.botCommit !== 'function' || !states.has(p.manifest.id)) continue;
+    try { await p.server.botCommit(pluginCtx(c, p.manifest.id), states.get(p.manifest.id)); } catch (e) { console.error('플러그인 botCommit 오류', p.manifest.id, e && e.stack ? e.stack : e); }
+  }
+}
+
 /** 화면에 보낼 것: 켜진 설정형의 테마(꾸미기 프리셋으로 보임) */
 export function publicPlugins(P) {
   // 테마(꾸미기 프리셋)와 봇 명령 이름(자동봇 설명에 표시)만 화면으로 보냅니다

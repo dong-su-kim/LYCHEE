@@ -3670,7 +3670,7 @@ function auCardHTML(a) {
 function openAuRename(id) {
   const a = S.aus.get(id);
   if (!a) return;
-  openModal(modalHead('구분 이름 변경') + `<form class="stack" id="au-rename-form" novalidate>
+  openModal(modalHead('구분 이름 변경') + `<form class="stack modal-body" id="au-rename-form" novalidate>
       <label>이름<input name="name" maxlength="20" value="${esc(a.name)}" autocomplete="off"></label>
       <p class="form-err" role="alert"></p>
       <div class="row"><button type="submit" class="btn btn-primary">변경</button><button type="button" class="btn" data-act="close">취소</button></div>

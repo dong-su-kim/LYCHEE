@@ -87,7 +87,7 @@ function parsePw(h) {
 }
 
 /** 새 비밀번호 증명값 검사: { salt(Base64 16바이트), it, proof(Base64 32바이트) } → 저장할 문자열 */
-async function pwRecord(c, next, label) {
+export async function pwRecord(c, next, label) {
   next = next || {};
   const salt = b64dec(next.salt || '');
   const proof = b64dec(next.proof || '');
@@ -206,6 +206,7 @@ export async function apiChangePassword(c, token, oldProof, next) {
     q(c.env, 'UPDATE users SET pw = ?, updated_at = ? WHERE id = ?', rec, Date.now(), me.id),
     q(c.env, 'DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', me.id, me.tokenHash),
     clearRateStmt(c.env, key),
+    q(c.env, 'DELETE FROM meta WHERE k = ?', 'pw_temp:' + me.id), // 관리 계정이 만든 임시 비밀번호였으면 안내를 끕니다
   ]);
   return true;
 }

@@ -19,6 +19,8 @@ import { apiGetBot, apiSaveBot } from './bot.js';
 import { apiMediaInfo, apiSetMediaStore, apiMediaTickets, apiMediaRegister, mediaUpload, mediaGet, mediaProxy, cleanOrphans } from './media.js';
 import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginSetCatalogs, apiPluginCall, apiPluginUpdates, pluginFileGet, pluginsDaily } from './plugins.js';
 import { sharePage, SHARE_PATH_RE } from './share.js';
+import { ADMIN_API } from './admin.js';
+import { assertOpen } from './db.js';
 
 export { Room, Job };
 
@@ -84,7 +86,20 @@ const API = {
   apiSetHelper,
   apiBackupInfo: jobs.apiBackupInfo,
   apiSetAutoBackup: jobs.apiSetAutoBackup,
+  ...ADMIN_API,
 };
+
+// 관리 계정이 사이트를 잠갔을 때도 되는 것: 읽기, 로그인·비밀번호, 각자의 북마크·보관함·알림·내 꾸미기, 관리 계정의 일.
+// 나머지(글쓰기·수정·삭제·가입·구분·프로필·사이트 설정·플러그인 설정 등)는 막습니다. 플러그인 저장소에 쓰는 것도 막힘(plugins.js)
+const LOCK_FREE = new Set([
+  'apiPublic', 'apiPublicPost', 'apiLoginSalt', 'apiLogin', 'apiLogout', 'apiChangePassword', 'apiShowKey',
+  'apiBootstrap', 'apiTimeline', 'apiPoll', 'apiThread', 'apiNotifications', 'apiUserPosts', 'apiImportCount',
+  'apiHideNotification', 'apiClearNotifications', 'apiBookmark', 'apiBookmarks', 'apiSaveThread', 'apiSavedThreads', 'apiSaveMyTheme',
+  'apiGetNotify', 'apiSaveNotify', 'apiTestNotify', 'apiSavePush', 'apiDeletePush', 'apiSavePushPrefs',
+  'apiGetBot', 'apiPlugins', 'apiPluginCatalog', 'apiPluginUpdates', 'apiPluginCall',
+  'apiMediaInfo', 'apiGetHelper', 'apiHelperTicket', 'apiBackupInfo',
+  ...Object.keys(ADMIN_API),
+]);
 
 const MAX_BODY = 8 * 1024 * 1024;
 
@@ -130,10 +145,14 @@ async function rpc(req, env, ctx, cors) {
   const c = makeCtx(req, env, ctx);
   try {
     let value;
-    try { value = await fn(c, ...body.args); } catch (e) {
+    const run = async () => {
+      if (!LOCK_FREE.has(name)) await assertOpen(env);
+      return fn(c, ...body.args);
+    };
+    try { value = await run(); } catch (e) {
       if (!isMissingTable(e)) throw e;
       await ensureSchema(env); // 설치 때 표 만들기가 빠졌으면 지금 만들고 한 번 더
-      value = await fn(c, ...body.args);
+      value = await run();
     }
     if (c.rev) ctx.waitUntil(afterWrite(c));
     return json({ ok: true, value: value === undefined ? null : value }, cors);

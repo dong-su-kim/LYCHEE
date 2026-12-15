@@ -1,3 +1,7 @@
 # 가입 코드: 계정을 만들 때 입력하는 코드입니다. 두 사람만 아는 값으로 8자 이상 정하세요(설치한 뒤에 변경할 수도 있습니다).
 # 비워 두거나 아래 예시값(change-me)을 그대로 두면 서버가 가입을 막습니다. 설치 직후 모르는 사람이 먼저 가입하지 못하게 하기 위해서입니다.
 INVITE_CODE=change-me
+
+# 관리 계정(선택): 설치할 때는 넣지 않습니다. 필요할 때 Cloudflare 대시보드(이 Worker → Settings → Variables and Secrets)에서
+# 비밀값(Secret) ADMIN_KEY를 16자 이상으로 추가하면, 사이트 주소/#/admin 에서 그 값으로 관리 계정에 들어갈 수 있습니다.
+# ADMIN_KEY=

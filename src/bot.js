@@ -87,7 +87,7 @@ const MACRO_RE = /^\s*(\d{1,4})?\s*[dD]\s*(\d{1,6})\s*(?:([+-])\s*(\d{1,7})\s*)?
 
 /**
  * 글 내용에서 명령을 찾아 결과 줄들을 돌려줍니다(최대 10개, 쓴 순서대로).
- * ex(플러그인): { macros: Map(이름→{name, roll}), lists: Map(이름→{name, items}), commands: [{ id, cmd: { pattern, run } }] }
+ * ex(플러그인): { macros: Map(이름→{name, roll}), lists: Map(이름→{name, items}), commands: [{ id, cmd: { pattern, run } }], states: Map(id→botPrepare 값) }
  * [이름]은 자동봇 설정의 문구 목록 → 플러그인 매크로 → 플러그인 문구 목록 순으로 찾습니다.
  * 코드 플러그인 명령은 자기 pattern이 글에서 찾은 자리에서 결과를 냅니다(같은 자리를 기본 명령이 먼저 차지하면 건너뜀).
  */
@@ -120,7 +120,7 @@ export function runCommands(text, b, ex) {
         if (!k[0]) { re.lastIndex++; continue; }
         const at = k.index, end = at + k[0].length;
         if (found.some(f => at < f.end && end > f.at)) continue;
-        const line = String(cmd.run(k, { randInt }) || '').replace(/\r/g, '').slice(0, 1000).trim();
+        const line = String(cmd.run(k, { randInt, state: ex.states ? ex.states.get(id) : undefined }) || '').replace(/\r/g, '').slice(0, 1000).trim();
         if (line) found.push({ at, end, line });
       }
     } catch (e) { console.error('플러그인 봇 명령 오류', id, e && e.stack ? e.stack : e); }

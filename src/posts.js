@@ -9,7 +9,7 @@ import { enc, dec, pubKey } from './crypto.js';
 import { auth, publicUser, publicUsers, rowToUser } from './accounts.js';
 import { liveAusStmt, publicAus, publicAu, rowToAu, auId } from './aus.js';
 import { BOT_ID, BOT_META_SQL, botFromRows, publicBot, callsBot, runCommands } from './bot.js';
-import { PLUGINS_SQL, pluginsFromRows, botExtras, publicPlugins, publicCode, decoratePosts } from './plugins.js';
+import { PLUGINS_SQL, pluginsFromRows, botExtras, botPrepare, botCommit, publicPlugins, publicCode, decoratePosts } from './plugins.js';
 import { parseTheme, parseLook, MY_THEME_SQL } from './theme.js';
 import { cleanMedia, trackedKeys, encMedia, decMedia, checkOwned, attachStmt, dropMedia, dropPostMedia, mediaInfo } from './media.js';
 
@@ -447,7 +447,8 @@ export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, m
   cw = cleanLine(cw, CW_MAX, 'CW 문구');
   replyToId = Number(replyToId) || 0;
   // 명령([ ])이 있을 때만 봇 설정을 함께 읽습니다
-  const maybeBot = content.indexOf('[') >= 0;
+  // 봇 명령이 있을 수 있는 글: [명령], 또는 줄 앞·띄어쓰기 뒤의 :이름±값(TRPG 시트의 스테이터스 바꾸기)
+  const maybeBot = content.indexOf('[') >= 0 || /(^|\s)[:：][^\s:：]/.test(content);
   const me = await auth(c, token, [
     q(env, 'SELECT id, user_id, root_id, au, deleted, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid FROM posts p WHERE id = ?', replyToId),
     ...(maybeBot ? [q(env, BOT_META_SQL), q(env, PLUGINS_SQL)] : []),
@@ -484,9 +485,17 @@ export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, m
   if (keys.length) stmts.push(attachStmt(env, keys, me.id, id));
   // 자동봇: 이 글이 봇을 불렀고 명령이 있으면, 결과를 서버에서 뽑아 바로 답글로 붙입니다(같은 묶음이라 글이 들어갈 때만 들어감)
   let botPost = null;
+  let botAfter = null; // 자동봇 명령이 바꾼 플러그인 자료(글이 들어간 뒤 저장)
   if (maybeBot) {
     const b = await botFromRows(env, c.extra[1]);
-    const lines = callsBot(content, b, c.users) ? runCommands(content, b, botExtras(pluginsFromRows(c.extra[2]))) : [];
+    let lines = [];
+    if (callsBot(content, b, c.users)) {
+      const P = pluginsFromRows(c.extra[2]);
+      const ex = botExtras(P);
+      ex.states = ex.commands.length ? await botPrepare(c, P, { userId: me.id, au, text: content }) : new Map();
+      lines = runCommands(content, b, ex);
+      if (ex.states.size) botAfter = () => botCommit(c, P, ex.states);
+    }
     if (lines.length) {
       const bid = await nextSeq(env, 'post_seq');
       const text = lines.join('\n').slice(0, c.conf.maxPost);
@@ -502,6 +511,7 @@ export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, m
   }
   const res = await batch(env, stmts);
   if (!res[1].length) throw new Error('답글을 달 글이 없거나 삭제되었습니다.');
+  if (botAfter) await botAfter();
   const post = {
     id, userId: me.id, content, createdAt: now, replyToId, rootId, mentions,
     editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '',

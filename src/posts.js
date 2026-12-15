@@ -4,6 +4,7 @@
 // 브라우저는 마지막으로 받은 rev만 보내고, 서버는 그보다 큰 rev의 글만 돌려줍니다(색인으로 바로 찾음).
 import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_MAX, CW_IMPORT_MAX, DEFAULT_COLORS, cleanText, cleanLine, mentionIds, mentionStr, parseMentions, normSite } from './util.js';
 import { q, first, all, batch, BUMP_REV, REV_NOW, nextSeq, setMetaStmt, takeRate } from './db.js';
+import { adminOn } from './admin.js';
 import { enc, dec, pubKey } from './crypto.js';
 import { auth, publicUser, publicUsers, rowToUser } from './accounts.js';
 import { liveAusStmt, publicAus, publicAu, rowToAu, auId } from './aus.js';
@@ -22,7 +23,7 @@ const MAX_SITE_ID = "SELECT IFNULL(MAX(id), 0) AS n FROM posts WHERE id < " + AR
  */
 const FEED_SQL = `(id < ${ARCHIVE_BASE} OR (imported = 1 AND (IFNULL(visibility, '') != 'direct' OR mentions != '')))`;
 /** 목록 순서는 쓴 시각(같으면 번호). 이어 받을 때는 마지막으로 받은 글 번호를 받아 그 글 다음부터 */
-function afterCursor(beforeId) {
+export function afterCursor(beforeId) {
   const b = Number(beforeId) || 0;
   // 없는 번호(예전 화면이 보내는 '마지막 번호 + 1')면 처음부터
   return b > 0 ? { sql: ' AND (created_at, id) < (IFNULL((SELECT created_at FROM posts WHERE id = ?), 9007199254740991), ?)', args: [b, b] } : { sql: '', args: [] };
@@ -130,8 +131,8 @@ async function page(c, rows) {
 export async function apiBootstrap(c, token, client) {
   const env = c.env;
   await auth(c, token, th => [
-    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v') OR k LIKE 'pl:%'"),
-    q(env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url', 'media_store')"),
+    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v', 'site_lock') OR k LIKE 'pl:%'"),
+    q(env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url', 'media_store') OR k = 'pw_temp:' || (SELECT user_id FROM sessions WHERE token_hash = ?)", th),
     liveAusStmt(env),
     timelineStmt(c, 0),
     q(env, MAX_SITE_ID),
@@ -151,8 +152,10 @@ export async function apiBootstrap(c, token, client) {
   return {
     me, users, aus: ausOut, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
     posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
-    now: Date.now(), cfg: publicConfig(c, M.site_url), theme, themeV: C.theme_v || 0,
+    now: Date.now(), cfg: Object.assign(publicConfig(c, M.site_url), { admin: adminOn(env) }), theme, themeV: C.theme_v || 0,
     myTheme: parseLook(myRows[0] && myRows[0].v, theme.fonts),
+    locked: C.site_lock || 0, // 관리 계정이 사이트를 잠근 때(0이면 열림)
+    pwTemp: M['pw_temp:' + c.me.id] !== undefined, // 관리 계정이 만든 임시 비밀번호로 들어옴
     plugRev: plugRevs(cnt),
     bookmarks: bmRows.map(r => Number(r.post_id)),
     savedThreads: savedRows.map(r => Number(r.r)),
@@ -396,14 +399,14 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
   sinceId = Number(sinceId) || 0;
   const valid = Number.isFinite(sinceRev) && sinceRev >= 0;
   await auth(c, token, [
-    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v') OR k LIKE 'pl:%'"),
+    q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v', 'site_lock') OR k LIKE 'pl:%'"),
     q(env, 'SELECT * FROM posts WHERE rev > ? ORDER BY rev, id LIMIT ?', valid ? sinceRev : Number.MAX_SAFE_INTEGER, POLL_MAX_ROWS + 1),
     q(env, BOT_META_SQL),
     q(env, PLUGINS_SQL),
   ]);
   const [cnt, rows, botRows, plugRows] = c.extra;
   const C = counterMap(cnt);
-  const out = { rev: C.rev || 0, now: Date.now(), themeV: C.theme_v || 0, plugRev: plugRevs(cnt) };
+  const out = { rev: C.rev || 0, now: Date.now(), themeV: C.theme_v || 0, plugRev: plugRevs(cnt), locked: C.site_lock || 0 };
   if (Number(themeV) !== out.themeV) {
     const [site, mine] = await batch(env, [q(env, "SELECT v FROM meta WHERE k = 'theme'"), q(env, "SELECT v FROM settings WHERE user_id = ? AND k = 'theme'", c.me.id)]);
     out.theme = parseTheme(site[0] && site[0].v);
@@ -559,6 +562,21 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg) {
   return p;
 }
 
+/** 글 지우기(내용·CW·멘션·사진 목록 비우기, 공개 링크 끄기, 알림·북마크에서 빼기). BUMP_REV 뒤에 이어 붙입니다. 관리 계정도 씀 */
+export function clearPostStmts(env, postId, hadMedia) {
+  return [
+    q(env, `UPDATE posts SET deleted = 1, content = '', cw = '', mentions = ''${hadMedia ? ", media = ''" : ''},
+        pub = CASE WHEN pub > 0 THEN -pub ELSE pub END,
+        source_enc = CASE WHEN imported = 1 THEN '' ELSE source_enc END,
+        visibility = CASE WHEN imported = 1 THEN 'removed' ELSE visibility END,
+        rev = ${REV_NOW}
+      WHERE id = ?`, postId),
+    q(env, 'DELETE FROM mentions WHERE post_id = ?', postId),
+    q(env, 'DELETE FROM notif_hidden WHERE post_id = ?', postId),
+    q(env, 'DELETE FROM bookmarks WHERE post_id = ?', postId),
+  ];
+}
+
 /** 글 번호는 남기고 내용·CW·멘션을 바로 비웁니다. 답글이 달린 글이면 타래에 '삭제된 글' 자리만 남습니다 */
 export async function apiDeletePost(c, token, postId) {
   const env = c.env;
@@ -570,18 +588,7 @@ export async function apiDeletePost(c, token, postId) {
   const botOfMine = owner === BOT_ID && Number(r.parent_uid) === me.id; // 내가 부른 봇의 답글
   if (owner !== me.id && !botOfMine) throw new Error('내 글만 삭제할 수 있습니다.');
   const hadMedia = !!r.media;
-  const res = await batch(env, [
-    q(env, BUMP_REV),
-    q(env, `UPDATE posts SET deleted = 1, content = '', cw = '', mentions = ''${hadMedia ? ", media = ''" : ''},
-        pub = CASE WHEN pub > 0 THEN -pub ELSE pub END,
-        source_enc = CASE WHEN imported = 1 THEN '' ELSE source_enc END,
-        visibility = CASE WHEN imported = 1 THEN 'removed' ELSE visibility END,
-        rev = ${REV_NOW}
-      WHERE id = ? AND user_id = ?`, postId, owner),
-    q(env, 'DELETE FROM mentions WHERE post_id = ?', postId),
-    q(env, 'DELETE FROM notif_hidden WHERE post_id = ?', postId),
-    q(env, 'DELETE FROM bookmarks WHERE post_id = ?', postId),
-  ]);
+  const res = await batch(env, [q(env, BUMP_REV), ...clearPostStmts(env, postId, hadMedia)]);
   // R2에 둔 사진은 파일까지 지우고, 기록된 드라이브 사진은 링크 공개를 끈 뒤 휴지통으로(응답을 보낸 뒤)
   if (hadMedia) await dropPostMedia(env, [postId], later(c));
   c.changed(Number(res[0][0].n));

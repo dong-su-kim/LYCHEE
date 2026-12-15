@@ -59,3 +59,11 @@ export function clientIp(c) {
   const ip = h && typeof h.get === 'function' ? String(h.get('CF-Connecting-IP') || '').trim() : '';
   return ip.slice(0, 64) || 'local';
 }
+
+// ───── 사이트 잠금(관리 계정) ─────
+// 잠그면 counters의 site_lock에 잠근 시각이 들어갑니다(0이면 열림). 글을 읽는 일과 각자의 설정(북마크·알림 등)만 됩니다
+export const LOCK_MSG = '관리 계정이 사이트를 잠가 두었습니다. 잠금이 풀릴 때까지 글을 읽을 수만 있습니다.';
+export async function assertOpen(env) {
+  const r = await first(env, "SELECT n FROM counters WHERE k = 'site_lock'");
+  if (r && Number(r.n) > 0) throw new Error(LOCK_MSG);
+}

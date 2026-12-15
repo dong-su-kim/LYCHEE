@@ -1298,6 +1298,7 @@ async function submitComposer(form, ctx) {
   const text = ta.value;
   const items = ctx.media ? ctx.media.slice() : [];
   if ((!text.trim() && !items.length) || btn.disabled) { ta.focus(); return; }
+  if (S.locked) { toast(LOCK_TEXT); return; }
   const max = ctx.max || CFG.maxPost;
   if (text.length > max) { toast(`글은 ${max}자까지 작성 가능합니다.`); return; }
   if (!ctx.editId) {
@@ -2361,7 +2362,7 @@ const SETTINGS_SECS = [
   { id: 'bot', title: '자동봇', icon: 'i-dice', show: () => !!CFG.bot, sub: () => '봇 아이디와 이름, 문구 목록' },
   { id: 'aus', title: '구분', icon: 'i-globe', nav: 'aus', sub: () => '구분별 이름·이미지·색' },
   { id: 'plugins', title: '플러그인', icon: 'i-puzzle', nav: 'plugins', show: () => !!CFG.plugins, sub: () => '자동봇 명령, 꾸미기 테마 추가' },
-  { id: 'account', title: '계정', icon: 'i-key', sub: () => '비밀번호 변경, 로그아웃' },
+  { id: 'account', title: '계정', icon: 'i-key', sub: () => '비밀번호 변경, 로그아웃' + (CFG.admin ? ', 관리 계정 안내' : '') },
 ];
 function settingsSec(id) {
   const sec = SETTINGS_SECS.find(x => x.id === id && !x.nav);
@@ -2493,7 +2494,8 @@ function settingsBodyHTML(id) {
       <p class="form-err" role="alert"></p>
       <div><button class="btn btn-primary" type="submit">자동봇 저장</button></div>
     </form>`;
-  if (id === 'account') return `    <h3>비밀번호 변경</h3>
+  if (id === 'account') return `    ${S.pwTemp ? '<p class="notice-inline" id="pw-temp-note">관리 계정이 만든 임시 비밀번호로 로그인했습니다. 현재 비밀번호에 임시 비밀번호를 입력하고 새 비밀번호로 바꿔 주세요.</p>' : ''}
+    <h3>비밀번호 변경</h3>
     <form id="pw-form" class="stack" novalidate>
       <label>현재 비밀번호<input name="old" type="password" autocomplete="current-password"></label>
       <label>새 비밀번호 <small>6자 이상</small><input name="pw1" type="password" autocomplete="new-password"></label>
@@ -2503,7 +2505,9 @@ function settingsBodyHTML(id) {
     </form>
     <h3>로그아웃</h3>
     <p class="lead">이 기기에서만 로그아웃합니다.</p>
-    <button type="button" class="btn btn-danger" data-act="logout">로그아웃</button>`;
+    <button type="button" class="btn btn-danger" data-act="logout">로그아웃</button>
+    ${CFG.admin ? `<h3>관리 계정</h3>
+    <p class="lead">이 사이트에는 긴급 조치용 관리 계정이 있습니다. 관리 계정은 배포 설정에 넣은 관리 키로만 들어갈 수 있고, 모든 글을 읽고 글을 숨기거나 삭제하며, 비밀번호를 초기화하고 사이트를 잠글 수 있습니다. 글을 쓰지는 못합니다.</p>` : ''}`;
   return '';
 }
 function renderSettings(el, params) {
@@ -3317,6 +3321,7 @@ function bindPasswordForm(form) {
     try {
       await call('apiChangePassword', S.token, f.old.value, f.pw1.value);
       form.reset();
+      if (S.pwTemp) { S.pwTemp = false; renderNotice(); const tn = $('#pw-temp-note'); if (tn) tn.remove(); }
       toast('비밀번호를 변경했습니다.');
     } catch (ex) {
       if (isAuthErr(ex)) return expired();
@@ -5930,6 +5935,373 @@ function leavePublic() {
   if (S.token) { $('#boot').hidden = false; bootOrAuth(); } else showAuth();
 }
 
+// ───────────── 관리 계정(GitHub판): 사이트 주소/#/admin ─────────────
+// 배포 설정의 관리 키(ADMIN_KEY)로 들어가는 긴급 조치용 화면입니다. 두 사람의 로그인과 따로이고, 토큰은 이 탭에만 둡니다(탭을 닫으면 로그아웃).
+// 글 내용은 화면에 그릴 때만 쓰고 이 기기에 저장하지 않습니다.
+const ADM = { token: '', st: null, posts: new Map(), list: null, thread: null, user: 0, hidden: false, bound: false, busy: false };
+const admStore = {
+  get() { try { return sessionStorage.getItem('rp.admin') || ''; } catch (e) { return ''; } },
+  set(v) { try { if (v) sessionStorage.setItem('rp.admin', v); else sessionStorage.removeItem('rp.admin'); } catch (e) { /* 저장소 막힘 */ } },
+};
+function isAdminHash() { return STATIC && /^#\/admin\/?$/.test(location.hash); }
+async function showAdmin() {
+  closeModal();
+  ['#boot', '#auth', '#shell', '#public'].forEach(s => { $(s).hidden = true; });
+  $('#admin').hidden = false;
+  document.title = '관리 계정 · ' + siteTitle();
+  if (!CF) {
+    $('#admin-body').innerHTML = emptyHTML('관리 계정은 GitHub판(Cloudflare)에서만 쓸 수 있습니다.', 'lite(구글 시트판)는 시트 주인이 스프레드시트에서 직접 관리합니다.');
+    return;
+  }
+  if (!ADM.bound) bindAdmin();
+  ADM.token = admStore.get();
+  if (!ADM.token) { admLoginView(); return; }
+  await admLoad();
+}
+function admLoginView(msg) {
+  ADM.token = '';
+  ADM.st = null;
+  $('#admin-body').innerHTML = `<section class="adm-login">
+      <h1 class="adm-title">관리 계정</h1>
+      <p class="lead">급할 때 계정과 글을 조치하는 계정입니다. 배포 설정에 넣은 관리 키(ADMIN_KEY)를 입력하세요.</p>
+      <form id="adm-login" class="stack" novalidate>
+        <label>관리 키<input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <p class="form-err" role="alert">${esc(msg || '')}</p>
+        <button class="btn btn-primary btn-wide" type="submit">들어가기</button>
+      </form>
+      <p class="hint-line">이 탭에서만 로그인되며, 탭을 닫거나 12시간이 지나면 로그아웃됩니다.</p>
+    </section>`;
+  const form = $('#adm-login');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = $('.form-err', form);
+    const btn = $('[type=submit]', form);
+    const key = form.elements.key.value.trim();
+    err.textContent = '';
+    if (!key) { err.textContent = '관리 키를 입력해 주세요.'; return; }
+    btn.disabled = true;
+    try {
+      const r = await call('apiAdminLogin', key);
+      admStore.set(r.token);
+      ADM.token = r.token;
+      await admLoad();
+    } catch (ex) {
+      err.textContent = errMsg(ex);
+      btn.disabled = false;
+    }
+  });
+  form.elements.key.focus();
+}
+/** 로그인이 끝났으면 다시 키를 묻고 true */
+function admFail(e) {
+  if (isAuthErr(e)) { admStore.set(''); admLoginView('관리 로그인이 끝났습니다. 관리 키를 다시 입력하세요.'); return true; }
+  toast(errMsg(e));
+  return false;
+}
+async function admLoad() {
+  $('#admin-body').innerHTML = '<div class="loading">불러오는 중…</div>';
+  try { ADM.st = await call('apiAdminState', ADM.token); } catch (e) { if (!admFail(e)) $('#admin-body').innerHTML = emptyHTML(errMsg(e)); return; }
+  ADM.thread = null;
+  admRender();
+  admLoadPosts(true);
+}
+async function admRefreshState() {
+  try { ADM.st = await call('apiAdminState', ADM.token); } catch (e) { admFail(e); return; }
+  $('#adm-lock').outerHTML = admLockHTML();
+  $('#adm-users').innerHTML = admUsersHTML();
+  admCountLine();
+}
+function admUser(uid) {
+  const st = ADM.st || {};
+  if (uid === -1 && st.bot) return st.bot;
+  return (st.users || []).find(u => u.id === uid) || { id: uid, handle: 'unknown', displayName: '알 수 없음', color: '#8a879c', avatarUrl: '' };
+}
+/** 구분별 이름·이미지·색(구분 프로필이 있으면) */
+function admPersona(p) {
+  const base = admUser(p.userId);
+  const a = p.au ? (ADM.st.aus || []).find(x => x.id === p.au) : null;
+  const pr = a && a.profiles ? a.profiles[p.userId] : null;
+  if (!pr) return base;
+  return Object.assign({}, base, { displayName: pr.name || base.displayName, avatarUrl: pr.avatarUrl || base.avatarUrl, color: pr.color || base.color });
+}
+function admAuName(au) { const a = au ? (ADM.st.aus || []).find(x => x.id === au) : null; return a ? a.name : ''; }
+function admRender() {
+  const st = ADM.st;
+  $('#admin-body').innerHTML = `
+    <header class="adm-top">
+      <div><h1 class="adm-title">관리 계정</h1>
+        <p class="lead">두 사람의 글을 읽고, 급할 때 계정과 글을 조치합니다. 이 탭을 닫거나 ${fullTime(st.expiresAt)}이 지나면 로그아웃됩니다.</p></div>
+      <button type="button" class="btn" data-adm="logout">로그아웃</button>
+    </header>
+    ${admLockHTML()}
+    <section class="adm-sec" aria-labelledby="adm-users-h">
+      <h2 id="adm-users-h">계정</h2>
+      <ul class="adm-users" id="adm-users">${admUsersHTML()}</ul>
+    </section>
+    <section class="adm-sec" aria-labelledby="adm-posts-h">
+      <h2 id="adm-posts-h">글 <small id="adm-count"></small></h2>
+      <div id="adm-list"></div>
+    </section>`;
+  admCountLine();
+}
+function admCountLine() {
+  const c = ADM.st.counts || {};
+  const el = $('#adm-count');
+  if (el) el.textContent = `보이는 글 ${(c.posts || 0).toLocaleString('ko-KR')}개${c.hidden ? `, 숨긴 글 ${c.hidden.toLocaleString('ko-KR')}개` : ''}`;
+}
+function admLockHTML() {
+  const at = ADM.st.locked;
+  return `<section class="adm-sec adm-lock${at ? ' is-locked' : ''}" id="adm-lock" aria-labelledby="adm-lock-h">
+      <h2 id="adm-lock-h">사이트 잠금</h2>
+      <p class="adm-state">${at ? `<b>잠겨 있습니다.</b> ${esc(fullTime(at))}부터` : '<b>열려 있습니다.</b>'}</p>
+      <p class="hint-line">잠그면 두 사람 모두 글을 읽을 수만 있습니다. 새 글·수정·삭제·가입·설정 변경이 막히고, 두 사람의 화면 위에 잠금 안내가 나옵니다.</p>
+      <div class="row"><button type="button" class="btn${at ? ' btn-primary' : ' btn-danger'}" data-adm="lock">${at ? '잠금 풀기' : '사이트 잠그기'}</button></div>
+    </section>`;
+}
+function admUsersHTML() {
+  const list = ADM.st.users || [];
+  if (!list.length) return '<li class="adm-empty">아직 만든 계정이 없습니다.</li>';
+  return list.map(u => `<li class="adm-user" style="--c:${esc(u.color)}">
+      ${avatar(u)}
+      <div class="adm-u-main"><p class="adm-u-name"><strong>${esc(u.displayName)}</strong> <span class="handle">@${esc(u.handle)}</span>${u.pwTemp ? ' <span class="adm-tag">임시 비밀번호 사용 중</span>' : ''}</p>
+        <p class="adm-u-meta"><span>가입 ${esc(fmtDate(u.createdAt))}</span><span>${u.sessions ? `로그인한 기기 ${u.sessions}곳(마지막 로그인 ${esc(relTime(u.lastLogin))})` : '로그인한 기기 없음'}</span></p></div>
+      <div class="row adm-u-acts">
+        <button type="button" class="btn" data-adm="temp-pw" data-uid="${u.id}">임시 비밀번호 만들기</button>
+        <button type="button" class="btn" data-adm="logout-user" data-uid="${u.id}"${u.sessions ? '' : ' disabled'}>모든 기기에서 로그아웃</button>
+      </div></li>`).join('');
+}
+function admFilterHTML() {
+  const users = (ADM.st.users || []).map(u => `<option value="${u.id}"${ADM.user === u.id ? ' selected' : ''}>@${esc(u.handle)}</option>`).join('');
+  const bot = ADM.st.bot ? `<option value="-1"${ADM.user === -1 ? ' selected' : ''}>자동봇 @${esc(ADM.st.bot.handle)}</option>` : '';
+  return `<div class="row adm-filter">
+      <label class="adm-select">쓴 사람 <select data-adm-user><option value="0">모두</option>${users}${bot}</select></label>
+      <label class="check"><input type="checkbox" data-adm-hidden${ADM.hidden ? ' checked' : ''}><span>숨긴 글만</span></label>
+    </div>`;
+}
+async function admLoadPosts(reset, btn) {
+  if (ADM.busy) return;
+  if (reset) ADM.list = { ids: [], hasMore: false, cursor: 0, loaded: false };
+  const L = ADM.list;
+  ADM.busy = true;
+  if (btn) btn.disabled = true;
+  if (reset) admRenderList();
+  try {
+    const r = await call('apiAdminPosts', ADM.token, reset ? 0 : L.cursor, ADM.user, ADM.hidden);
+    if (L !== ADM.list) return;
+    r.posts.forEach(p => { ADM.posts.set(p.id, p); if (L.ids.indexOf(p.id) < 0) L.ids.push(p.id); });
+    L.hasMore = r.hasMore;
+    L.cursor = r.cursor;
+    L.loaded = true;
+  } catch (e) {
+    if (admFail(e)) return;
+  } finally {
+    ADM.busy = false;
+    if (btn) btn.disabled = false;
+  }
+  if (!ADM.thread) admRenderList();
+}
+function admRenderList() {
+  const box = $('#adm-list');
+  if (!box) return;
+  const L = ADM.list;
+  const posts = L.ids.map(id => ADM.posts.get(id)).filter(Boolean);
+  box.innerHTML = admFilterHTML() + `<div class="adm-posts" id="adm-posts">${
+    !L.loaded ? '<div class="loading">불러오는 중…</div>'
+      : posts.length ? posts.map(p => admPostHTML(p, false)).join('')
+        : emptyHTML(ADM.hidden ? '숨긴 글이 없습니다.' : '아직 작성된 글이 없습니다.')}</div>` +
+    (L.hasMore ? '<div class="adm-more"><button type="button" class="btn" data-adm="more">더 보기</button></div>' : '');
+}
+function admPostHTML(p, inThread) {
+  const u = admPersona(p);
+  const tags = [];
+  const au = admAuName(p.au);
+  if (au) tags.push('구분 ' + au);
+  if (!inThread && p.replyToId) tags.push('답글');
+  if (p.imported) tags.push(p.visibility === 'direct' ? '가져온 글(멘션한 사람만)' : '가져온 글');
+  if (p.hidden) tags.push('숨김');
+  const focus = inThread && ADM.thread && ADM.thread.focusId === p.id;
+  const head = `<header class="post-head"><span class="name"><strong>${esc(u.displayName)}</strong><span class="handle">@${esc(u.handle)}</span></span>
+      <time title="${esc(fullTime(p.createdAt))}">${esc(fullTime(p.createdAt))}</time></header>`;
+  if (p.deleted) {
+    return `<article class="post adm-post is-deleted" data-pid="${p.id}" style="--c:${esc(u.color)}"><div class="post-av">${avatar(u)}</div>
+      <div class="post-main">${head}<p class="gone">삭제된 글입니다.</p></div></article>`;
+  }
+  return `<article class="post adm-post${p.hidden ? ' is-hidden' : ''}${focus ? ' is-focus' : ''}" data-pid="${p.id}" style="--c:${esc(u.color)}">
+      <div class="post-av">${avatar(u)}</div>
+      <div class="post-main">${head}
+        ${tags.length ? `<p class="adm-tags">${tags.map(t => `<span class="adm-tag${t === '숨김' ? ' is-hidden' : ''}">${esc(t)}</span>`).join('')}</p>` : ''}
+        ${postBodyHTML(p, { inThread })}
+        <footer class="adm-acts">
+          ${inThread ? '' : '<button type="button" class="link-btn" data-adm="thread">타래 보기</button>'}
+          <button type="button" class="link-btn" data-adm="hide">${p.hidden ? '다시 보이기' : '숨기기'}</button>
+          <button type="button" class="link-btn adm-del" data-adm="delete">삭제</button>
+        </footer>
+      </div></article>`;
+}
+async function admOpenThread(id) {
+  ADM.listY = window.scrollY;
+  ADM.thread = { focusId: id, posts: null };
+  admRenderThread();
+  try {
+    const r = await call('apiAdminThread', ADM.token, id);
+    if (!ADM.thread || ADM.thread.focusId !== id) return;
+    r.posts.forEach(p => { if (!p.deleted) ADM.posts.set(p.id, p); });
+    ADM.thread = { focusId: id, rootId: r.rootId, posts: r.posts };
+  } catch (e) {
+    if (admFail(e)) return;
+    ADM.thread = null;
+    admRenderList();
+    return;
+  }
+  admRenderThread();
+  const el = $(`#adm-list .adm-post[data-pid="${id}"]`);
+  if (el) el.scrollIntoView({ block: 'center' });
+}
+function admRenderThread() {
+  const T = ADM.thread;
+  const box = $('#adm-list');
+  if (!box || !T) return;
+  const posts = (T.posts || []).map(p => (p.deleted ? p : ADM.posts.get(p.id) || p));
+  box.innerHTML = `<div class="row adm-thread-head"><button type="button" class="btn" data-adm="back">글 목록으로</button>
+      <span class="hint-line">${T.posts ? `타래, 글 ${posts.filter(p => !p.deleted).length}개` : ''}</span></div>
+    <div class="adm-posts adm-thread" id="adm-posts">${T.posts ? posts.map(p => admPostHTML(p, true)).join('') : '<div class="loading">불러오는 중…</div>'}</div>`;
+}
+function admBack() {
+  ADM.thread = null;
+  admRenderList();
+  window.scrollTo(0, ADM.listY || 0);
+}
+function admRepaint() { if (ADM.thread) admRenderThread(); else admRenderList(); }
+/** 임시 비밀번호: 헷갈리는 글자(0·o·1·l·i)를 뺀 12자, 4자씩 -로 */
+function tempPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let out = '';
+  while (out.length < 12) {
+    crypto.getRandomValues(new Uint8Array(32)).forEach(b => { if (b < 248 && out.length < 12) out += abc[b % abc.length]; });
+  }
+  return out.match(/.{4}/g).join('-');
+}
+async function admAct(act, el) {
+  const card = el.closest('.adm-post');
+  const id = card ? +card.dataset.pid : 0;
+  const uid = el.dataset.uid != null ? +el.dataset.uid : 0;
+  const u = uid ? admUser(uid) : null;
+  try {
+    if (act === 'logout') {
+      const t = ADM.token;
+      admStore.set('');
+      admLoginView();
+      try { await call('apiAdminLogout', t); } catch (e) { /* 이미 끊김 */ }
+      return;
+    }
+    if (act === 'lock') {
+      const on = !ADM.st.locked;
+      if (on && !(await confirmBox('사이트를 잠글까요? 두 사람 모두 글을 읽을 수만 있게 됩니다.', '사이트 잠그기'))) return;
+      el.disabled = true;
+      const r = await call('apiAdminLock', ADM.token, on);
+      ADM.st.locked = r.locked;
+      $('#adm-lock').outerHTML = admLockHTML();
+      toast(on ? '사이트를 잠갔습니다.' : '잠금을 풀었습니다.');
+      return;
+    }
+    if (act === 'temp-pw') {
+      if (!(await confirmBox(`@${u.handle} 계정의 비밀번호를 임시 비밀번호로 바꿀까요? 지금 로그인된 모든 기기에서 로그아웃됩니다.`, '임시 비밀번호 만들기'))) return;
+      el.disabled = true;
+      el.textContent = '만드는 중…';
+      const pw = tempPassword();
+      await call('apiAdminResetPassword', ADM.token, uid, await pwNew(pw, ADM.st.cfg.pwIt || CFG.pwIt || 600000));
+      admShowTemp(u, pw);
+      admRefreshState();
+      return;
+    }
+    if (act === 'logout-user') {
+      if (!(await confirmBox(`@${u.handle} 계정을 모든 기기에서 로그아웃할까요?`, '로그아웃'))) return;
+      el.disabled = true;
+      const r = await call('apiAdminLogoutUser', ADM.token, uid);
+      toast(r.ended ? `@${r.handle} 계정을 기기 ${r.ended}곳에서 로그아웃했습니다.` : `@${r.handle} 계정은 로그인된 기기가 없었습니다.`);
+      admRefreshState();
+      return;
+    }
+    if (act === 'more') { admLoadPosts(false, el); return; }
+    if (act === 'back') { admBack(); return; }
+    if (act === 'thread') { admOpenThread(id); return; }
+    if (act === 'hide') {
+      const p = ADM.posts.get(id);
+      if (!p) return;
+      el.disabled = true;
+      const r = await call('apiAdminHide', ADM.token, id, !p.hidden);
+      ADM.posts.set(id, r);
+      if (ADM.thread && ADM.thread.posts) ADM.thread.posts = ADM.thread.posts.map(x => (x.id === id ? r : x));
+      if (ADM.hidden && !r.hidden) removeId(ADM.list.ids, id); // '숨긴 글만'에서 다시 보이게 한 글은 목록에서 뺌
+      ADM.st.counts.hidden = Math.max(0, (ADM.st.counts.hidden || 0) + (r.hidden ? 1 : -1));
+      ADM.st.counts.posts = Math.max(0, (ADM.st.counts.posts || 0) + (r.hidden ? -1 : 1));
+      admCountLine();
+      admRepaint();
+      toast(r.hidden ? '글을 숨겼습니다. 두 사람에게는 삭제된 글처럼 보입니다.' : '글을 다시 보이게 했습니다.');
+      return;
+    }
+    if (act === 'delete') {
+      if (!(await confirmBox('이 글을 삭제할까요? 되돌릴 수 없습니다. 답글이 달린 글은 타래에 ‘삭제된 글’ 자리만 남습니다.', '삭제'))) return;
+      const p = ADM.posts.get(id);
+      await call('apiAdminDelete', ADM.token, id);
+      ADM.posts.delete(id);
+      removeId(ADM.list.ids, id);
+      if (ADM.thread && ADM.thread.posts) ADM.thread.posts = ADM.thread.posts.map(x => (x.id === id ? Object.assign({}, x, { deleted: true, hidden: false }) : x));
+      if (p) { if (p.hidden) ADM.st.counts.hidden = Math.max(0, ADM.st.counts.hidden - 1); else ADM.st.counts.posts = Math.max(0, ADM.st.counts.posts - 1); }
+      admCountLine();
+      admRepaint();
+      toast('글을 삭제했습니다.');
+    }
+  } catch (e) {
+    if (!admFail(e) && el.isConnected) { el.disabled = false; if (act === 'temp-pw') el.textContent = '임시 비밀번호 만들기'; }
+  }
+}
+function admShowTemp(u, pw) {
+  openModal(modalHead('임시 비밀번호') + `<div class="adm-temp">
+      <p>@${esc(u.handle)} 계정의 임시 비밀번호입니다. 본인에게 직접 전해 주세요.</p>
+      <div class="adm-pw"><input readonly value="${esc(pw)}" aria-label="임시 비밀번호" spellcheck="false"><button type="button" class="btn" data-adm-copy>복사</button></div>
+      <p class="hint-line">이 창을 닫으면 다시 볼 수 없습니다. 이 비밀번호로 로그인하면 새 비밀번호로 바꾸라는 안내가 나옵니다.</p>
+      <div class="row adm-temp-acts"><button type="button" class="btn btn-primary" data-act="close">닫기</button></div>
+    </div>`, card => {
+    const inp = $('.adm-pw input', card);
+    $('[data-adm-copy]', card).addEventListener('click', () => copyText(pw, inp, '임시 비밀번호를 복사했습니다.'));
+    inp.addEventListener('focus', () => inp.select());
+    inp.focus();
+  });
+}
+function bindAdmin() {
+  ADM.bound = true;
+  const root = $('#admin');
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-adm]');
+    if (b && !b.disabled) admAct(b.dataset.adm, b);
+  });
+  root.addEventListener('change', e => {
+    const t = e.target;
+    if (t.matches('[data-adm-user]')) { ADM.user = Number(t.value) || 0; admLoadPosts(true); }
+    else if (t.matches('[data-adm-hidden]')) { ADM.hidden = t.checked; admLoadPosts(true); }
+  });
+}
+
+// ───── 두 사람의 화면: 사이트 잠금·임시 비밀번호 안내(관리 계정이 한 일) ─────
+const LOCK_TEXT = '사이트가 잠겨 있어 지금은 글을 읽을 수만 있습니다.';
+function renderNotice() {
+  const el = $('#site-notice');
+  if (!el) return;
+  const parts = [];
+  if (S.locked) parts.push('<p><b>사이트가 잠겨 있습니다.</b> 관리 계정이 잠금을 풀 때까지 글을 읽을 수만 있습니다.</p>');
+  if (S.pwTemp) parts.push('<p><b>임시 비밀번호로 로그인했습니다.</b> 새 비밀번호로 바꿔 주세요. <button type="button" class="link-btn" data-set="account">비밀번호 변경</button></p>');
+  el.innerHTML = parts.join('');
+  el.hidden = !parts.length;
+  document.body.classList.toggle('site-locked', !!S.locked);
+}
+function setLocked(at) {
+  at = Number(at) || 0;
+  if (at === (S.locked || 0)) return;
+  S.locked = at;
+  renderNotice();
+}
+
 // ───────────── 이 기기로 바로 받는 알림(웹 푸시) ─────────────
 function pushSupported() {
   return STATIC && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!window.crypto && !!crypto.subtle;
@@ -6140,6 +6512,8 @@ function initPwa() {
     toast('설치했습니다. 홈 화면이나 앱 목록에서 열 수 있습니다.');
   });
   window.addEventListener('popstate', () => {
+    // 관리 화면은 두 사람의 화면과 섞지 않습니다: 오가면 새로 엽니다
+    if (isAdminHash() !== !$('#admin').hidden) { if (isAdminHash() && !S.me && $('#shell').hidden) showAdmin(); else location.reload(); return; }
     const pub = publicRef();
     if (pub) { showPublic(pub); return; }
     if (!$('#public').hidden) return;
@@ -6386,6 +6760,7 @@ async function applyPoll(r) {
     else if (S.view && S.view.name === 'home') renderAuTabs();
     else if (S.view && S.view.name === 'thread') renderThreadAu();
   }
+  if (r.locked != null) setLocked(r.locked);
   if (r.lastId != null) S.lastId = Math.max(S.lastId, r.lastId);
   if (r.rev != null) S.rev = r.rev;
   if ((r.posts && r.posts.length) || (r.updated && r.updated.length)) applyChanges(r.posts || [], r.updated || []);
@@ -6424,7 +6799,9 @@ function applyChanges(fresh, upd) {
 function ARCH_BASE() { return CFG.archiveBase || 1000000; }
 /** 가져온 글(고친 글로 받음): 홈·구분 목록에서 받아 둔 범위 안이면 넣고, 지웠거나 보이지 않을 글이면 뺍니다(GitHub판) */
 function fitImported(L, p, match) {
-  if (!L || !L.ids || !CFG.importFeed || p.id < ARCH_BASE() || p.pending) return;
+  if (!L || !L.ids || !CFG.importFeed || p.pending) return;
+  // 사이트 글: 관리 계정이 숨겼다가 다시 보이게 한 글만(목록에 없고 지금은 보이는 글) 받아 둔 범위 안이면 다시 넣습니다
+  if (p.id < ARCH_BASE() && (p.deleted || L.ids.indexOf(p.id) >= 0)) return;
   if (p.deleted || !feedable(p) || !match(p)) { removeId(L.ids, p.id); return; }
   const last = L.ids[L.ids.length - 1];
   if (!L.hasMore || last == null || newerId(p.id, last)) addSorted(L.ids, p.id);
@@ -6569,6 +6946,9 @@ function loadBootstrap(r, merge) {
   S.unread = r.posts.filter(p => p.userId !== S.me.id && p.id < ARCH_BASE() && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead).length;
   S.bookmarks = new Set(r.bookmarks || []);
   S.saved = new Set(r.savedThreads || []);
+  S.locked = Number(r.locked) || 0; // 관리 계정이 사이트를 잠금(GitHub판)
+  S.pwTemp = !!r.pwTemp;            // 관리 계정이 만든 임시 비밀번호로 들어옴
+  renderNotice();
 }
 
 async function boot(isNew, refresh) {
@@ -6714,6 +7094,9 @@ function logoutLocal() {
   S.view = null;
   S.stack = [];
   S.thread = S.prof = S.notif = S.bm = null;
+  S.locked = 0;
+  S.pwTemp = false;
+  renderNotice();
   setMine(null);
   applyTheme(S.theme); // 로그인 화면은 사이트 기본 꾸미기
   if (STATIC) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* noop */ } }
@@ -6970,6 +7353,7 @@ async function start() {
   S.cwOpenAll = !!store.get(K.cwOpenAll);
   const pub = publicRef();
   if (pub) { showPublic(pub); return; }
+  if (isAdminHash()) { showAdmin(); return; }
   await bootOrAuth();
 }
 async function bootOrAuth(retry) {

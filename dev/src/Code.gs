@@ -1726,7 +1726,7 @@ function apiSaveSiteUrl(token, url) {
   try {
     const r = UrlFetchApp.fetch(v, { muteHttpExceptions: true, followRedirects: true });
     const body = r.getContentText();
-    found = r.getResponseCode() === 200 && /<script src="config\.js/.test(body) && /manifest\.webmanifest/.test(body);
+    found = r.getResponseCode() === 200 && /<script src="config\.js/.test(body) && /(?:app|manifest)\.webmanifest/.test(body);
   } catch (e) { found = false; }
   if (!found) {
     throw new Error('그 주소에서 이 사이트를 찾지 못했습니다. Cloudflare에서 도메인 연결이 완료되어 https로 열리는지 확인하세요. ' +

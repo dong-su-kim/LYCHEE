@@ -2,7 +2,7 @@
 //
 // 동기화 방식: 글이 바뀔 때마다 counters.rev를 1 올리고 그 글의 rev 칸에 적습니다(만든 때는 crev에도).
 // 브라우저는 마지막으로 받은 rev만 보내고, 서버는 그보다 큰 rev의 글만 돌려줍니다(색인으로 바로 찾음).
-import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_MAX, CW_IMPORT_MAX, DEFAULT_COLORS, cleanText, cleanLine, mentionIds, mentionStr, parseMentions, normSite } from './util.js';
+import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_MAX, CW_IMPORT_MAX, DEFAULT_COLORS, cleanText, cleanLine, mentionIds, mentionStr, parseMentions, normSite, looksLikeSite } from './util.js';
 import { q, first, all, batch, BUMP_REV, REV_NOW, nextSeq, setMetaStmt, takeRate } from './db.js';
 import { adminOn } from './admin.js';
 import { enc, dec, pubKey } from './crypto.js';
@@ -685,15 +685,19 @@ export async function apiSaveSiteUrl(c, token, url) {
   const v = /^https:/.test(url) ? normSite(url) : '';
   if (!v) throw new Error('https://로 시작하는 도메인 주소를 입력해 주세요. 예: https://rp.example.com');
   await takeRate(env, 'site_' + me.id, 10, 3600);
-  let found = false;
-  try {
-    const r = await fetch(v, { redirect: 'follow', headers: { 'User-Agent': 'rp-api site check' } });
-    const body = await r.text();
-    found = r.status === 200 && /<script src="config\.js/.test(body) && /manifest\.webmanifest/.test(body);
-  } catch (e) { found = false; }
+  // 지금 이 서버가 열려 있는 주소면 확인할 것 없이 저장합니다(같은 Worker를 부르는 fetch는 Routes 연결에서 막힐 수 있음)
+  let here = '';
+  try { here = c.req && c.req.url ? normSite(new URL(c.req.url).origin + '/') : ''; } catch (e) { here = ''; }
+  let found = v === here;
+  if (!found) {
+    try {
+      const r = await fetch(v, { redirect: 'follow', headers: { 'User-Agent': 'rp-api site check' } });
+      found = looksLikeSite(r.status, await r.text());
+    } catch (e) { found = false; }
+  }
   if (!found) {
     throw new Error('그 주소에서 이 사이트를 찾지 못했습니다. Cloudflare에서 도메인 연결이 완료되어 https로 열리는지 확인하세요. ' +
-      '확인이 계속 되지 않으면 site/config.js의 siteUrl에 주소를 입력해 다시 올려도 됩니다.');
+      '확인이 계속 되지 않으면 서버 설정(wrangler.toml 또는 대시보드의 변수)의 SITE_URL에 주소를 넣어 다시 배포해도 됩니다.');
   }
   await setMetaStmt(env, 'site_url', v).run();
   return publicConfig(c, v);

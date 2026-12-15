@@ -21,8 +21,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="style.css?v=99bd25bb9f">
-  <link rel="stylesheet" href="plugins.css?v=0">
+  <link rel="stylesheet" href="style.css?v=91ded20c9a">
+  <link rel="stylesheet" href="plugins.css?v=2af61d15a9">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -103,6 +103,7 @@
 
     <main class="main">
       <div id="sync-bar" class="sync-bar" hidden role="progressbar" aria-label="최신 글을 받아 오는 중"></div>
+      <div id="site-notice" class="site-notice" role="status" hidden></div>
       <header class="topbar">
         <button class="icon-btn back" data-act="back" aria-label="뒤로" hidden><svg><use href="#i-back"/></svg></button>
         <h2 id="view-title">홈</h2>
@@ -134,14 +135,20 @@
     </main>
   </div>
 
+  <!-- 관리 계정(GitHub판, 사이트 주소/#/admin) -->
+  <div id="admin" class="admin" hidden>
+    <header class="public-head adm-head"><span class="logo-slot" data-logo="public"><svg aria-hidden="true"><use href="#mark"/></svg></span><span class="brand-title">리치</span><span class="adm-badge">관리</span></header>
+    <main class="adm-main" id="admin-body"></main>
+  </div>
+
   <div id="modal" class="modal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true"></div>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
   <!-- 시작 화면 그림은 화면 코드가 채웁니다(꾸미기에 로고를 넣었으면 기본 그림이 잠깐 비치지 않게 처음엔 비워 둠) -->
   <div id="boot" class="boot"><span class="logo-slot" data-logo="boot"></span></div>
-  <script src="config.js?v=99bd25bb9f"></script>
-  <script src="plugins.js?v=0"></script>
-  <script src="app.js?v=99bd25bb9f"></script>
+  <script src="config.js?v=91ded20c9a"></script>
+  <script src="plugins.js?v=2af61d15a9"></script>
+  <script src="app.js?v=91ded20c9a"></script>
 </body>
 </html>

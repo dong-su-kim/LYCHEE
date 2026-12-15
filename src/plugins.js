@@ -4,7 +4,7 @@
 // - 코드형: 저장소의 plugins/<id>/ 에 넣고 배포할 때 묶습니다(tools/build-plugins.mjs → plugins.gen.js).
 //   Cloudflare Workers는 실행 중에 문자열을 코드로 바꾸지 못하기 때문입니다. 끈 코드 플러그인은 meta 'plugins_off'.
 // - 카탈로그: index.json 목록(기본값은 설정 PLUGIN_CATALOG 하나, 화면에서 추가·삭제한 목록은 meta 'plugin_catalogs'. 예전 한 개짜리는 'plugin_catalog')
-import { q, first, all, batch, BUMP_REV, REV_NOW, setMetaStmt, delMetaStmt, takeRate } from './db.js';
+import { q, first, all, batch, BUMP_REV, REV_NOW, setMetaStmt, delMetaStmt, takeRate, assertOpen } from './db.js';
 import { auth } from './accounts.js';
 import { enc, dec, b64enc, b64dec } from './crypto.js';
 import { randInt } from './bot.js';
@@ -525,9 +525,10 @@ export function pluginCtx(c, id) {
         const full = keyOf(k);
         const json = JSON.stringify(value === undefined ? null : value);
         if (json.length > KV_MAX) throw new Error('플러그인 저장소의 값 하나는 32KB까지 가능합니다.');
+        await assertOpen(env); // 사이트가 잠겨 있으면 플러그인도 읽기만
         await setMetaStmt(env, full, await enc(env, json, full)).run();
       },
-      async del(k) { await delMetaStmt(env, keyOf(k)).run(); },
+      async del(k) { await assertOpen(env); await delMetaStmt(env, keyOf(k)).run(); },
       async list(prefix) {
         const p0 = pre + String(prefix || '');
         const rows = await all(env, "SELECT k FROM meta WHERE substr(k, 1, ?) = ? ORDER BY k LIMIT 1000", p0.length, p0);

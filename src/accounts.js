@@ -17,6 +17,7 @@ const LOGIN_FAIL = '아이디 또는 비밀번호가 맞지 않습니다.';
  * extra: 같은 왕복에 함께 읽을 문장(배열, 또는 토큰 해시를 받아 배열을 돌려주는 함수). 결과는 c.extra
  */
 export async function auth(c, token, extra) {
+  if (c.asAdmin) return adminActor(c, extra);
   if (typeof token !== 'string' || token.length < 32 || token.length > 200) throw authErr();
   const th = await sha256Hex(token);
   const more = typeof extra === 'function' ? extra(th) : (extra || []);
@@ -36,6 +37,23 @@ export async function auth(c, token, extra) {
   c.users = list;
   c.me = me;
   return me;
+}
+
+/**
+ * 관리 계정이 사이트 설정을 바꿀 때(index.js의 apiAdminSite가 관리 토큰을 확인한 뒤에만 c.asAdmin을 켬).
+ * 두 사람의 계정이 아니라 0번 '관리 계정'으로 부르고, 계정 목록은 그대로 읽습니다
+ */
+async function adminActor(c, extra) {
+  const more = typeof extra === 'function' ? extra(c.adminHash || '') : (extra || []);
+  const [users, ...rest] = await batch(c.env, [q(c.env, 'SELECT * FROM users ORDER BY id'), ...more]);
+  c.extra = rest;
+  c.users = users.map(rowToUser);
+  c.tokenHash = c.adminHash || '';
+  c.me = {
+    id: 0, handle: 'admin', displayName: '관리 계정', bio: '', fields: '', avatarUrl: '', headerUrl: '', color: '#8a879c',
+    pw: '', createdAt: 0, updatedAt: 0, admin: true, tokenHash: c.tokenHash,
+  };
+  return c.me;
 }
 
 /** 실시간 연결(Durable Object)에서 쓰는 가벼운 확인 */

@@ -1,7 +1,8 @@
 // 관리 계정(긴급 조치용, GitHub판)
 //
 // 배포 설정의 비밀값 ADMIN_KEY로만 들어갑니다(사이트 화면에서는 만들거나 없앨 수 없음). 두 사람의 계정 수에 들지 않고 글을 쓸 수 없습니다.
-// 할 수 있는 일: 모든 글·타래 읽기, 글 숨기기·다시 보이기·삭제, 계정마다 임시 비밀번호 만들기·모든 기기에서 로그아웃, 사이트 잠그기.
+// 할 수 있는 일: 모든 글·타래 읽기, 글 숨기기·다시 보이기·삭제, 계정마다 임시 비밀번호 만들기·모든 기기에서 로그아웃, 사이트 잠그기,
+// 사이트 설정(사이트 이름·로고·기본 꾸미기, 사이트 주소, 이미지 저장 위치, 자동 백업, 플러그인 켜기·끄기. index.js의 apiAdminSite).
 // 두 사람에게는 관리 계정이 있다는 것만 알립니다(설정 → 계정). 조치 기록은 남기지 않습니다.
 //
 // 로그인: 관리 키는 16자 이상의 긴 값이라 브라우저에서 늘려 섞지 않고 https로 보내고, 서버는 SHA-256끼리 비교합니다.
@@ -38,7 +39,7 @@ async function sessionHash(env, token) {
 }
 
 /** 관리 토큰 확인. 아니면 로그인 화면으로(AUTH) */
-async function adminAuth(c, token, extra) {
+export async function adminAuth(c, token, extra) {
   if (adminIssue(c.env) || typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw authErr();
   const th = await sessionHash(c.env, token);
   const [sess, ...rest] = await batch(c.env, [q(c.env, 'SELECT expires_at FROM sessions WHERE token_hash = ? AND user_id = 0', th), ...(extra || [])]);

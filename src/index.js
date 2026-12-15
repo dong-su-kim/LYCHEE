@@ -19,7 +19,7 @@ import { apiGetBot, apiSaveBot } from './bot.js';
 import { apiMediaInfo, apiSetMediaStore, apiMediaTickets, apiMediaRegister, mediaUpload, mediaGet, mediaProxy, cleanOrphans } from './media.js';
 import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginSetCatalogs, apiPluginCall, apiPluginUpdates, pluginFileGet, pluginsDaily } from './plugins.js';
 import { sharePage, SHARE_PATH_RE } from './share.js';
-import { ADMIN_API } from './admin.js';
+import { ADMIN_API, adminAuth } from './admin.js';
 import { assertOpen } from './db.js';
 
 export { Room, Job };
@@ -89,6 +89,21 @@ const API = {
   ...ADMIN_API,
 };
 
+// 관리 계정의 [사이트 설정]: 관리 토큰을 확인한 뒤 두 사람의 사이트 설정 기능을 '관리 계정'(0번)으로 부릅니다.
+// 사이트 전체에 걸리는 설정만(글·구분·프로필·각자의 설정은 안 됨). 이미지 올리기(apiHelperTicket)는 로고·배경·테마 파일용입니다
+const ADMIN_SITE_FNS = new Set([
+  'apiSaveTheme', 'apiLogoImage', 'apiSetBrandIcons', 'apiHelperTicket',
+  'apiSaveSiteUrl', 'apiMediaInfo', 'apiSetMediaStore', 'apiBackupInfo', 'apiSetAutoBackup',
+  'apiPlugins', 'apiPluginSet',
+]);
+API.apiAdminSite = async (c, token, name, args) => {
+  await adminAuth(c, token);
+  if (typeof name !== 'string' || !ADMIN_SITE_FNS.has(name)) throw new Error('관리 계정에서 바꿀 수 없는 설정입니다.');
+  if (!Array.isArray(args) || args.length > 8) throw new Error('요청 형식이 올바르지 않습니다.');
+  c.asAdmin = true;
+  return API[name](c, token, ...args);
+};
+
 // 관리 계정이 사이트를 잠갔을 때도 되는 것: 읽기, 로그인·비밀번호, 각자의 북마크·보관함·알림·내 꾸미기, 관리 계정의 일.
 // 나머지(글쓰기·수정·삭제·가입·구분·프로필·사이트 설정·플러그인 설정 등)는 막습니다. 플러그인 저장소에 쓰는 것도 막힘(plugins.js)
 const LOCK_FREE = new Set([
@@ -98,7 +113,7 @@ const LOCK_FREE = new Set([
   'apiGetNotify', 'apiSaveNotify', 'apiTestNotify', 'apiSavePush', 'apiDeletePush', 'apiSavePushPrefs',
   'apiGetBot', 'apiPlugins', 'apiPluginCatalog', 'apiPluginUpdates', 'apiPluginCall',
   'apiMediaInfo', 'apiGetHelper', 'apiHelperTicket', 'apiBackupInfo',
-  ...Object.keys(ADMIN_API),
+  ...Object.keys(ADMIN_API), 'apiAdminSite',
 ]);
 
 const MAX_BODY = 8 * 1024 * 1024;

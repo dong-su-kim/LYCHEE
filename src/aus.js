@@ -4,11 +4,17 @@ import { q, first, all, batch, BUMP_REV, REV_NOW, nextSeq } from './db.js';
 import { dec, enc } from './crypto.js';
 import { auth } from './accounts.js';
 
+/** 구분 보기 방식: ''(기본), 'chat'(채팅 형식), 'skin:<플러그인 id>.<스킨 id>'(플러그인이 더한 형식) */
+const SKIN_VIEW_RE = /^skin:[a-z0-9][a-z0-9-]{1,38}[a-z0-9]\.[a-z0-9][a-z0-9-]{0,29}$/;
+export function cleanAuView(v) {
+  v = String(v == null ? '' : v);
+  return v === 'chat' || SKIN_VIEW_RE.test(v) ? v : '';
+}
 export function rowToAu(r) {
   return {
     id: Number(r.id), name: r.name || '', profiles: r.profiles || '',
     createdBy: Number(r.created_by) || 0, createdAt: Number(r.created_at) || 0, updatedAt: Number(r.updated_at) || 0,
-    deleted: !!Number(r.deleted), view: r.view === 'chat' ? 'chat' : '',
+    deleted: !!Number(r.deleted), view: cleanAuView(r.view),
   };
 }
 export function liveAusStmt(env) { return q(env, 'SELECT * FROM aus WHERE deleted = 0 ORDER BY id'); }
@@ -29,7 +35,8 @@ export async function publicAu(env, a) {
     const s = v => (v == null ? '' : String(v));
     out[k] = { name: s(p.name), avatarUrl: /^https:\/\//.test(s(p.avatarUrl)) ? s(p.avatarUrl) : '', color: cleanColor(p.color) };
   });
-  return { id: a.id, name, profiles: out, createdBy: a.createdBy, createdAt: a.createdAt, chat: a.view === 'chat' };
+  // chat은 예전 화면용. view는 플러그인 형식까지(꺼졌거나 없는 플러그인의 형식이면 화면이 기본 형식으로 보여 줌)
+  return { id: a.id, name, profiles: out, createdBy: a.createdBy, createdAt: a.createdAt, chat: a.view === 'chat', view: a.view || '' };
 }
 export function publicAus(env, rows) { return Promise.all(rows.map(r => publicAu(env, rowToAu(r)))); }
 
@@ -49,6 +56,16 @@ async function liveAusOut(env) { return publicAus(env, await all(env, 'SELECT * 
  * 세계관 만들기(id 없음) 또는 이름 바꾸기.
  * form.chat: true면 이 세계관의 타래를 채팅 형식(말풍선)으로 보여 줍니다. 두 사람 모두에게 적용. 빼면 그대로 둡니다.
  */
+/** form.view(보기 방식) 또는 예전 form.chat. 둘 다 없으면 그대로 */
+function formView(form, cur) {
+  if (form.view !== undefined) {
+    const v = cleanAuView(form.view);
+    if (String(form.view || '') !== v) throw new Error('보기 방식이 올바르지 않습니다.');
+    return v;
+  }
+  if (form.chat !== undefined) return form.chat ? 'chat' : '';
+  return cur || '';
+}
 export async function apiSaveAu(c, token, form) {
   const me = await auth(c, token, [q(c.env, 'SELECT * FROM aus ORDER BY id')]);
   const env = c.env;
@@ -66,7 +83,7 @@ export async function apiSaveAu(c, token, form) {
   if (id) {
     const a = rows.find(x => x.id === id);
     if (!a || a.deleted) throw new Error('존재하지 않는 구분입니다.');
-    const view = form.chat === undefined ? a.view : (form.chat ? 'chat' : '');
+    const view = formView(form, a.view);
     res = await batch(env, [
       q(env, BUMP_REV),
       q(env, 'UPDATE aus SET name = ?, updated_at = ?, view = ? WHERE id = ?', await enc(env, name, 'au:' + id + ':name'), now, view, id),
@@ -77,7 +94,7 @@ export async function apiSaveAu(c, token, form) {
     res = await batch(env, [
       q(env, BUMP_REV),
       q(env, 'INSERT INTO aus (id, name, profiles, created_by, created_at, updated_at, deleted, view) VALUES (?, ?, \'\', ?, ?, ?, 0, ?)',
-        newId, await enc(env, name, 'au:' + newId + ':name'), me.id, now, now, form.chat ? 'chat' : ''),
+        newId, await enc(env, name, 'au:' + newId + ':name'), me.id, now, now, formView(form, '')),
     ]);
   }
   c.changed(Number(res[0][0].n));

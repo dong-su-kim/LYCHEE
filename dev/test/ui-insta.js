@@ -38,8 +38,9 @@ const txt = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); r
   check('게시물 바로 아래 댓글 줄은 "어느 게시물" 줄을 숨김', await A.$eval(card(ids.c1), e => e.classList.contains('th-cont') && getComputedStyle(e.querySelector('.ig-ctx')).display === 'none'));
   check('답글의 답글은 들여 씀', await A.$eval(card(ids.c2), e => e.classList.contains('ig-nested') && parseFloat(getComputedStyle(e.querySelector('.ig-c')).marginLeft) > 30));
   check('머리: 구분 이름(전체 보기에서)·시간·메뉴', /lothar\.vdl\s?인스타 AU/.test(await txt(A, card(ids.trip) + ' .ig-head')) && !!(await A.$(card(ids.trip) + ' .ig-head time[data-ts]')) && !!(await A.$(card(ids.trip) + ' [data-ig="more"]')), await txt(A, card(ids.trip) + ' .ig-head'));
-  check('사진 세 장: 1/3·점 세 개·첫 사진 비율(4:5)', (await txt(A, card(ids.trip) + ' .ig-count')) === '1/3' && (await A.$$(card(ids.trip) + ' .ig-dots i')).length === 3 &&
-    Math.abs(await A.$eval(card(ids.trip) + ' .ig-media', e => e.getBoundingClientRect().width / e.getBoundingClientRect().height) - 0.8) < 0.02);
+  check('사진 세 장: 1/3·점 세 개·미리 보기는 늘 1:1', (await txt(A, card(ids.trip) + ' .ig-count')) === '1/3' && (await A.$$(card(ids.trip) + ' .ig-dots i')).length === 3 &&
+    Math.abs(await A.$eval(card(ids.trip) + ' .ig-media', e => e.getBoundingClientRect().width / e.getBoundingClientRect().height) - 1) < 0.02 &&
+    Math.abs(await A.$eval(card(ids.cafe) + ' .ig-media', e => e.getBoundingClientRect().width / e.getBoundingClientRect().height) - 1) < 0.02);
   check('캡션: 이름 + 글, 댓글 모두 보기', /^lothar\.vdl 바다 보러 왔다/.test(await txt(A, card(ids.trip) + ' .ig-cap')) && (await txt(A, card(ids.trip) + ' .ig-allc')) === '댓글 3개 모두 보기');
   check('좋아요: 남이 누른 1개(내 하트는 비어 있음)', (await txt(A, card(ids.trip) + ' .ig-likes')) === '좋아요 1개' && (await A.getAttribute(card(ids.trip) + ' .ig-bar .ig-heart', 'aria-pressed')) === 'false');
   check('글쓴이가 정한 숫자 + 내가 누른 하트', (await txt(A, card(ids.cafe) + ' .ig-likes')) === '좋아요 1.2만개' && (await A.getAttribute(card(ids.cafe) + ' .ig-bar .ig-heart', 'aria-pressed')) === 'true' &&
@@ -122,7 +123,7 @@ const txt = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); r
   await B.click('#thread-list .ig-post [data-ig="more"]');
   await B.waitForSelector('.ig-menu');
   const menuB = await B.$$eval('.ig-menu button', bs => bs.map(x => x.textContent));
-  check('글쓴이 메뉴: 공유·북마크·좋아요 수 정하기·수정·삭제(타래에서는 게시물로 이동 없음)', JSON.stringify(menuB) === JSON.stringify(['공유', '북마크', '좋아요 수 정하기', '수정', '삭제']), menuB);
+  check('글쓴이 메뉴: 공유·북마크·좋아요 수 정하기·노래 넣기·수정·삭제(타래에서는 게시물로 이동 없음)', JSON.stringify(menuB) === JSON.stringify(['공유', '북마크', '좋아요 수 정하기', '노래 넣기', '수정', '삭제']), menuB);
   await B.screenshot({ path: SHOTS + '/insta-menu-mobile.png' });
   await B.click('.ig-menu [data-m="count"]');
   await B.waitForSelector('.ig-count-form');
@@ -145,6 +146,54 @@ const txt = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); r
   await A.waitForSelector('.ig-likers');
   check('좋아요를 누르면 누른 멤버(그 구분의 이름)와 정한 숫자 안내', /글쓴이가 정한 ‘좋아요 3\.4K개’/.test(await txt(A, '.ig-likers')) && /lothar\.vdl\s?@lothar/.test(await txt(A, '.ig-likers ul')), await txt(A, '.ig-likers'));
   await A.keyboard.press('Escape');
+
+  // ── 4-1. 노래(인스타그램처럼 이름 아래 '♫ 아티스트 · 곡명', 사진 오른쪽 아래 소리 단추) ──
+  await A.goto(BASE); await A.reload(); await A.waitForSelector(card(ids.trip) + ' [data-ig="more"]');
+  await A.click(card(ids.trip) + ' [data-ig="more"]');
+  await A.waitForSelector('.ig-menu [data-m="music"]');
+  check('내 게시물 메뉴에 노래 넣기', (await txt(A, '.ig-menu [data-m="music"]')) === '노래 넣기' && !(await A.$('.ig-menu [data-m="nomusic"]')));
+  await A.click('.ig-menu [data-m="music"]');
+  await A.waitForSelector('.ig-music-form');
+  await A.fill('.ig-music-form [name="url"]', 'https://example.com/x');
+  await A.fill('.ig-music-form [name="title"]', '겨울의 성문');
+  await A.click('.ig-music-form [type="submit"]');
+  await A.waitForFunction(() => /유튜브 영상 주소/.test(document.querySelector('.ig-music-form .ig-err').textContent));
+  check('노래: 주소가 틀리면 창 안에 안내', true);
+  await A.fill('.ig-music-form [name="url"]', 'https://youtu.be/dQw4w9WgXcQ?t=42');
+  await A.fill('.ig-music-form [name="artist"]', '북부 합창단과 성벽 아래의 오래된 관악대');
+  await A.click('.ig-music-form [type="submit"]');
+  check('노래를 넣으면 알림', await toastIs(A, /노래를 넣었습니다/));
+  await A.waitForSelector(card(ids.trip) + ' .ig-song');
+  const songTxt = await A.$eval(card(ids.trip) + ' .ig-song .ig-song-t', e => e.textContent);
+  check('이름 아래 ‘♫ 아티스트 · 곡명’(길면 흘러감)', songTxt === '북부 합창단과 성벽 아래의 오래된 관악대 · 겨울의 성문' && await A.$eval(card(ids.trip) + ' .ig-song', e => e.classList.contains('is-long') && !!e.querySelector('svg')), songTxt);
+  const sb = card(ids.trip) + ' .ig-media [data-ig="sound"]';
+  check('사진 오른쪽 아래 소리 단추(꺼짐)', (await A.getAttribute(sb, 'aria-pressed')) === 'false' && /소리 켜기/.test(await A.getAttribute(sb, 'aria-label')));
+  await A.click(sb);
+  await A.waitForSelector('.ig-player iframe', { state: 'attached' });
+  const pl = await A.$eval('.ig-player iframe', f => { const r = f.getBoundingClientRect(); return { src: f.getAttribute('src'), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) }; });
+  check('소리 켜기: 화면 밖 200×200 플레이어, 정한 구간(42초부터 30초)', /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ\?/.test(pl.src) && /start=42/.test(pl.src) && /end=72/.test(pl.src) && /enablejsapi=1/.test(pl.src) && pl.w === 200 && pl.h === 200 && pl.right < 0, pl);
+  check('켜진 동안: 단추 눌림, 노래 줄 강조', (await A.getAttribute(sb, 'aria-pressed')) === 'true' && await A.$eval(card(ids.trip) + ' .ig-song', e => e.classList.contains('is-playing')));
+  await A.screenshot({ path: SHOTS + '/insta-music.png' });
+  await A.click(card(ids.trip) + ' .ig-song');
+  check('노래 줄을 누르면 끄기', !(await A.$('.ig-player')) && (await A.getAttribute(sb, 'aria-pressed')) === 'false');
+  await A.click(sb);
+  await A.waitForSelector('.ig-player iframe', { state: 'attached' });
+  await A.goto(BASE + '#/aus');
+  await A.waitForSelector('.au-card');
+  await A.waitForTimeout(2200);
+  check('다른 화면으로 가면 노래가 멈춤', !(await A.$('.ig-player')));
+  await B.goto(BASE); await B.reload(); await B.waitForSelector(`#feed .skin-insta[data-id="${ids.trip}"] .ig-song`, { timeout: 10000 });
+  check('상대 화면에도 노래 줄', /겨울의 성문/.test(await txt(B, `#feed .skin-insta[data-id="${ids.trip}"] .ig-song`)));
+  await B.click(`#feed .skin-insta[data-id="${ids.trip}"] [data-ig="more"]`);
+  await B.waitForSelector('.ig-menu');
+  check('남의 게시물에는 노래 메뉴 없음', !(await B.$('.ig-menu [data-m="music"]')));
+  await B.keyboard.press('Escape');
+  await A.goto(BASE); await A.reload(); await A.waitForSelector(card(ids.trip) + ' [data-ig="more"]');
+  await A.click(card(ids.trip) + ' [data-ig="more"]');
+  await A.waitForSelector('.ig-menu [data-m="nomusic"]');
+  check('노래가 있으면 바꾸기·빼기', (await txt(A, '.ig-menu [data-m="music"]')) === '노래 바꾸기');
+  await A.click('.ig-menu [data-m="nomusic"]');
+  check('노래 빼기', await toastIs(A, /노래를 뺐습니다/) && !(await A.$(card(ids.trip) + ' .ig-song')));
 
   // ── 5. 구분 설정: 보기 방식 ──
   await A.goto(BASE + '#/aus'); await A.waitForSelector(`.au-card[data-au="${AU}"] select[data-au-view]`);

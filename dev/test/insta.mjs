@@ -103,6 +103,21 @@ try {
   await pcall(tB, 'like', p1, false);
   check('하트가 없어도 정한 숫자는 남음', JSON.stringify(extOf((await call('apiThread', tB, p1)).posts, p1)) === JSON.stringify({ by: [], n: '99' }));
 
+  // ── 3-1. 노래 ──
+  check('노래: 글쓴이만', /글쓴이만/.test(await pfail(tB, 'setMusic', p1, { url: 'https://youtu.be/dQw4w9WgXcQ', title: '곡' })));
+  check('노래: 댓글에는 못 넣음', /게시물\(타래의 첫 글\)에만/.test(await pfail(tB, 'setMusic', c1, { url: 'https://youtu.be/dQw4w9WgXcQ', title: '곡' })) || /게시물\(타래의 첫 글\)에만/.test(await pfail(tA, 'setMusic', c1, { url: 'https://youtu.be/dQw4w9WgXcQ', title: '곡' })));
+  check('노래: 유튜브 주소·곡명·길이 검사', /유튜브 영상 주소/.test(await pfail(tA, 'setMusic', p1, { url: 'https://example.com/a', title: '곡' })) &&
+    /곡명을 입력/.test(await pfail(tA, 'setMusic', p1, { url: 'https://youtu.be/dQw4w9WgXcQ', title: ' ' })) &&
+    /5~90초/.test(await pfail(tA, 'setMusic', p1, { url: 'https://youtu.be/dQw4w9WgXcQ', title: '곡', len: 200 })));
+  const mu = await pcall(tA, 'setMusic', p1, { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s', title: ' 겨울의 성문 ', artist: '북부 합창단' });
+  check('노래 넣기: 주소의 시작 시각, 기본 길이 30초, 좋아요 수는 그대로', JSON.stringify(mu.ext.insta.music) === JSON.stringify({ yt: 'dQw4w9WgXcQ', title: '겨울의 성문', artist: '북부 합창단', start: 90, len: 30 }) && mu.ext.insta.n === '99', mu.ext.insta);
+  await pcall(tB, 'like', p1, true);
+  const m2 = extOf((await call('apiThread', tB, p1)).posts, p1);
+  check('하트를 눌러도 노래는 그대로, 상대 화면에도 노래', m2.music && m2.music.title === '겨울의 성문' && JSON.stringify(m2.by) === '[2]', m2);
+  await pcall(tB, 'like', p1, false);
+  const m3 = await pcall(tA, 'setMusic', p1, null);
+  check('노래 빼기', m3.ext.insta.music === undefined && m3.ext.insta.n === '99');
+
   // ── 4. 플러그인을 끄면 ──
   await call('apiPluginSet', tA, 'insta', false);
   check('플러그인을 끄면 좋아요를 붙이지 않음(보기 방식 값은 그대로)', extOf((await call('apiThread', tA, p1)).posts, p1) === undefined &&

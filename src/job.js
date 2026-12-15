@@ -4,6 +4,7 @@ import { makeCtx, afterWrite } from './context.js';
 import * as jobs from './jobs.js';
 import { ensureSchema, isMissingTable } from './schema.js';
 import { publicError } from './util.js';
+import { assertOpen } from './db.js';
 
 export const HEAVY = {
   apiImportMastodon: jobs.apiImportMastodon,
@@ -14,6 +15,9 @@ export const HEAVY = {
   apiExportPage: jobs.apiExportPage,
   apiDriveBackup: jobs.apiDriveBackup,
 };
+
+// 사이트가 잠겨 있어도 되는 것(읽기·백업): 가져오기·가져온 글 지우기는 막습니다
+const LOCK_FREE = new Set(['apiImportPending', 'apiArchive', 'apiExportPage', 'apiDriveBackup']);
 
 export function jobStub(env) { return env.JOB.get(env.JOB.idFromName('job')); }
 
@@ -27,10 +31,14 @@ export class Job extends DurableObject {
       fn = j.fn;
       if (!Object.prototype.hasOwnProperty.call(HEAVY, fn) || !Array.isArray(j.args)) throw new Error('지원하지 않는 기능입니다: ' + String(fn).slice(0, 40));
       let value;
-      try { value = await HEAVY[fn](c, ...j.args); } catch (e) {
+      const run = async () => {
+        if (!LOCK_FREE.has(fn)) await assertOpen(this.env);
+        return HEAVY[fn](c, ...j.args);
+      };
+      try { value = await run(); } catch (e) {
         if (!isMissingTable(e)) throw e;
         await ensureSchema(this.env); // 표가 아직 없으면 만들고 한 번 더
-        value = await HEAVY[fn](c, ...j.args);
+        value = await run();
       }
       return { ok: true, value: value === undefined ? null : value };
     } catch (e) {

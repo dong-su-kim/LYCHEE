@@ -28,6 +28,7 @@ PLUGIN_CATALOG = "https://raw.githubusercontent.com/dong-su-kim/LYCHEE-PLUGIN/ma
 # 필요할 때만 대시보드(이 Worker → 설정 → 변수 및 비밀)에서 추가하는 값입니다. 설치할 때는 입력하지 않습니다.
 #   SITE_URL         내 도메인을 연결했다면 https://… (없으면 처음 접속한 주소를 기억)
 #   ALLOWED_ORIGINS  화면을 다른 곳(Pages 등)에 따로 올렸을 때만: 그 주소(쉼표로 여러 개)
+#   ADMIN_KEY        관리 계정(긴급 조치용)을 쓸 때만: 16자 이상의 비밀값(Secret). 사이트 주소/#/admin 에서 이 값으로 들어갑니다
 
 # 비밀값은 .dev.vars.example에 적힌 것(INVITE_CODE)을 설치 화면에서 입력합니다.
 # 암호화 키는 처음 실행할 때 자동으로 만들어지며, 사이트의 [백업 → 암호화 키]에서 확인할 수 있습니다.

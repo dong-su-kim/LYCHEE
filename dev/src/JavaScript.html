@@ -50,7 +50,12 @@ async function call(fn, ...args) {
   if (CF && PW_PREP[fn]) args = await PW_PREP[fn](...args);
   return rpc(fn, ...args);
 }
+/** 관리 계정 화면의 상태(아래 '관리 계정' 부분). on: 관리 화면을 띄운 탭, themeOpen: 사이트 꾸미기를 여는 중 */
+const ADM = { on: false, token: '', st: null, posts: new Map(), list: null, thread: null, user: 0, hidden: false, bound: false, busy: false, themeOpen: false };
+/** 관리 계정 화면에서 쓰는 사이트 설정 기능(서버 index.js의 ADMIN_SITE_FNS와 같음): 관리 토큰으로 apiAdminSite를 거쳐 부름 */
+const ADMIN_SITE_FNS = new Set(['apiSaveTheme', 'apiLogoImage', 'apiSetBrandIcons', 'apiHelperTicket', 'apiSaveSiteUrl', 'apiMediaInfo', 'apiSetMediaStore', 'apiBackupInfo', 'apiSetAutoBackup', 'apiPlugins', 'apiPluginSet']);
 function rpc(fn, ...args) {
+  if (CF && ADM.on && ADM.token && ADMIN_SITE_FNS.has(fn)) { args = [ADM.token, fn, args.slice(1)]; fn = 'apiAdminSite'; }
   if (GAS) {
     return new Promise((resolve, reject) => {
       google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[fn](...args);
@@ -321,7 +326,7 @@ function toast(msg) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 2800);
 }
 function handleErr(e, quiet) {
-  if (isAuthErr(e)) return expired();
+  if (isAuthErr(e)) return ADM.on ? admFail(e) : expired();
   console.error(e);
   if (!quiet) toast(errMsg(e));
 }
@@ -2432,7 +2437,7 @@ function settingsProfileHTML(u, ob) {
   const custom = colors.indexOf(u.color) < 0;
   return `    <form id="profile-form" class="stack" data-color="${esc(u.color)}" novalidate>
       <div class="compact" id="pf-preview"></div>
-      <label>이름 <small>타임라인에 표시되는 이름, 30자까지</small>
+      <label>이름 <small>타임라인에 표시되는 이름(최대 30자)</small>
         <input name="displayName" maxlength="30" value="${esc(u.displayName)}" required></label>
       <label>아이디 <small>변경할 수 없습니다</small><input value="@${esc(u.handle)}" disabled></label>
       <label>소개 <small>300자까지</small><textarea class="field" name="bio" rows="4" maxlength="300">${esc(u.bio)}</textarea></label>
@@ -2478,7 +2483,7 @@ function settingsProfileHTML(u, ob) {
     </form>`;
 }
 function settingsBodyHTML(id) {
-  if (id === 'notify') return `    <p class="lead">사이트를 닫아 두었을 때 앱 알림이나 이메일로 알려 드립니다. ${STATIC ? '앱 알림은 기기마다, 이메일은 계정마다 조건을 정하며' : '설정은 계정별로 적용되며'} 암호화하여 저장됩니다.</p>
+  if (id === 'notify') return `    <p class="lead">사이트를 닫아 두었을 때 앱 알림이나 이메일 알림이 활성화됩니다. ${STATIC ? '앱 알림은 기기별로, 이메일은 계정별로 적용됩니다.' : '설정은 계정별로 적용됩니다.'}</p>
     <form id="notify-form" class="stack" novalidate>
       ${STATIC ? `<div class="push-box" id="push-box">
         <p class="push-title"><b>이 기기로 바로 받기</b> <small>별도의 앱을 설치하지 않아도 이 사이트 이름으로 알림을 받습니다.</small></p>
@@ -2503,8 +2508,8 @@ function settingsBodyHTML(id) {
         <label class="check"><input type="radio" name="events" value="mentions"><span>나를 멘션하거나 내 글에 답글이 달렸을 때</span></label>
         <label class="check"><input type="radio" name="events" value="all"><span>상대가 글을 올릴 때마다</span></label>
       </fieldset>
-      <label class="check"><input type="checkbox" name="onlyAway"><span>사이트 화면을 보고 있을 때는 보내지 않기 <small>다른 탭이나 앱으로 이동하면 1분 이내에 다시 발송합니다</small></span></label>
-      <label class="check"><input type="checkbox" name="preview"><span>알림에 글 앞부분 표시 <small>이메일은 내용이 메일 서버를 거쳐 전달됩니다</small></span></label>
+      <label class="check"><input type="checkbox" name="onlyAway"><span>사이트 화면을 보고 있을 때는 보내지 않기 <small>다른 탭이나 앱으로 이동하면 1분 이내로 재발송합니다.</small></span></label>
+      <label class="check"><input type="checkbox" name="preview"><span>알림에 글 앞부분 표시 <small>이메일은 평문 상태의 내용이 메일 서버로 전달됩니다</small></span></label>
       <p class="hint-line">같은 사람에게는 5분에 한 번만 발송하며, 그 사이 올라온 글 수는 다음 알림에 함께 표시됩니다.</p>
       <p class="form-err" role="alert"></p>
       <div class="row"><button type="submit" class="btn btn-primary">${STATIC ? '이메일 알림 저장' : '알림 설정 저장'}</button><button type="button" class="btn" data-act="notify-test">시험 알림 보내기</button></div>
@@ -2512,7 +2517,7 @@ function settingsBodyHTML(id) {
     </form>`;
   if (id === 'device') return `    <h3>읽기</h3>
     <label class="check"><input type="checkbox" id="cw-open-all"${S.cwOpenAll ? ' checked' : ''}><span>CW(내용 경고) 글 항상 펼치기 <small>이 기기에만 적용됩니다</small></span></label>
-    <label class="check"><input type="checkbox" id="fast-start"${fastStartOn() ? ' checked' : ''}><span>빠른 시작 <small>마지막으로 본 타임라인을 이 기기에 저장해 두었다가 사이트를 열면 바로 표시합니다. 글 내용이 이 기기의 브라우저에 암호화 없이 저장되며, 로그아웃하거나 기능을 끄면 삭제됩니다.</small></span></label>
+    <label class="check"><input type="checkbox" id="fast-start"${fastStartOn() ? ' checked' : ''}><span>빠른 시작 <small>마지막으로 본 타임라인을 이 기기에 저장해 둡니다. 로그아웃하거나 기능을 끄면 삭제됩니다.</small></span></label>
     <h3>앱처럼 쓰기</h3>
     <p class="lead">휴대폰 홈 화면에 추가하면 아이콘을 눌러 주소창 없이 바로 열 수 있습니다.</p>
     <button type="button" class="btn" data-act="${S.installEvt ? 'install-now' : 'install-help'}">${S.installEvt ? '앱 설치' : '홈 화면에 추가하는 방법'}</button>`;
@@ -2528,14 +2533,8 @@ function settingsBodyHTML(id) {
       <p class="form-err" role="alert"></p>
       <div class="row"><button type="submit" class="btn">연결</button><button type="button" class="btn" data-act="helper-off" hidden>연결 해제</button></div>
     </form>` : ''}
-    ${mediaOn() ? `<h3>이미지 저장 위치</h3>
-    <p class="lead">글에 첨부한 이미지를 저장할 곳입니다. 글은 암호화하지만 이미지 파일은 암호화하지 않으며, 이미지 주소를 아는 사람은 열람할 수 있습니다. 저장 위치를 변경해도 이미 업로드한 이미지는 이동하지 않습니다.</p>
-    <form id="media-form" class="stack" novalidate>
-      <label class="check"><input type="radio" name="store" value="drive"><span>구글 드라이브 <small>기본. 구글 도우미를 연결해야 사용할 수 있으며, 도우미를 만든 계정의 ‘역극 이미지’ 폴더에 저장됩니다</small></span></label>
-      <label class="check"><input type="radio" name="store" value="r2"><span>Cloudflare R2 <small>설치 안내의 ‘이미지를 R2에 저장하기’대로 R2 버킷을 연결한 사이트에서만 선택할 수 있습니다</small></span></label>
-      <p class="hint-line" id="media-state"></p>
-    </form>` : ''}`;
-  if (id === 'bot') return `    <p class="lead">글에서 봇을 호출하고 명령을 작성하면 봇이 결과를 답글로 답니다. 결과는 서버에서 정해지므로 누구도 미리 알거나 선택할 수 없으며, 글을 수정해도 다시 굴리지 않습니다.</p>
+    ${mediaOn() ? mediaFormHTML() : ''}`;
+  if (id === 'bot') return `    <p class="lead">글에서 봇을 호출하고 명령을 작성하면 봇이 결과를 답글 멘션합니다. 글을 수정해도 결과는 바뀌지 않습니다.</p>
     <div class="bot-help" id="bot-help">${botHelpHTML(botUser().handle)}</div>
     <form id="bot-form" class="stack" novalidate>
       <label>봇 아이디 <small>영문·숫자·_ 2~20자. 글에서 @아이디로 호출합니다</small><input name="handle" maxlength="20" autocapitalize="off" spellcheck="false" value="${esc(botUser().handle)}"></label>
@@ -2561,7 +2560,7 @@ function settingsBodyHTML(id) {
     <p class="lead">이 기기에서만 로그아웃합니다.</p>
     <button type="button" class="btn btn-danger" data-act="logout">로그아웃</button>
     ${CFG.admin ? `<h3>관리 계정</h3>
-    <p class="lead">이 사이트에는 긴급 조치용 관리 계정이 있습니다. 관리 계정은 배포 설정에 넣은 관리 키로만 들어갈 수 있고, 모든 글을 읽고 글을 숨기거나 삭제하며, 비밀번호를 초기화하고 사이트를 잠글 수 있습니다. 글을 쓰지는 못합니다.</p>` : ''}`;
+    <p class="lead">이 사이트에는 긴급 조치용 관리 계정이 있습니다. 관리 계정은 배포 설정에 넣은 관리 키로만 들어갈 수 있고, 모든 글을 읽고 글을 숨기거나 삭제하며, 비밀번호를 초기화하고 사이트를 잠그며, 사이트 이름·로고·꾸미기와 사이트 설정·플러그인 켜기를 바꿀 수 있습니다. 글을 쓰지는 못합니다.</p>` : ''}`;
   return '';
 }
 function renderSettings(el, params) {
@@ -2680,6 +2679,8 @@ function pluginApi(id) {
     renderExtensions: (name, box, ctx) => renderPluginExtensions(id, name, box, ctx),
     /** 메뉴의 숫자(menu[].badge)를 다시 셉니다. 자료가 바뀐 뒤 부릅니다 */
     updateMenu: () => updatePluginBadges(),
+    /** 사이트 이름(꾸미기에서 정한 것) */
+    siteTitle: () => siteTitle(),
     // ── 글 그리기·다루기(보기 방식 스킨 등) ──
     /** 글의 내용 경고와 본문(굵게·기울임 기호 그대로, renderText에 넣는 값): { cw, body } */
     splitCw: p => { const sp = splitCw(p || {}); return { cw: sp.cw, body: sp.body }; },
@@ -3084,7 +3085,7 @@ function pluginCardHTML(p, code, upd) {
 function renderPlugins(el) {
   const myView = S.view;
   el.innerHTML = `<div class="page plugins-page">
-    <p class="lead">플러그인으로 자동봇 명령과 꾸미기 테마를 추가할 수 있습니다. 설치하면 두 사람 모두에게 적용됩니다.
+    <p class="lead">플러그인으로 자동봇 명령과 꾸미기 테마를 추가할 수 있습니다. 설치하면 모두에게 적용됩니다.
       ${CF ? '투표·링크 미리보기 같은 코드 플러그인은 GitHub 저장소의 Actions에서 설치합니다.' : '리치 lite에서는 설정형 플러그인(봇 명령·테마)만 사용할 수 있습니다.'}</p>
     <h3>설치한 플러그인</h3>
     <div class="pl-updates" id="pl-updates" role="status"></div>
@@ -3337,7 +3338,7 @@ function bindBotForm(form) {
 function botInfo() {
   const b = botUser();
   openModal(modalHead(b.displayName + ' @' + b.handle) +
-    `<div class="bot-info"><p class="lead">글에서 호출하면 서버에서 결과를 정해 답글로 달아 주는 자동봇입니다.</p>
+    `<div class="bot-info"><p class="lead">호출하면 결과를 정해 멘션하는 자동봇입니다.</p>
     <div class="bot-help">${botHelpHTML(b.handle, 'modal')}</div>
     <div class="row"><button type="button" class="btn" data-act="bot-settings">봇 설정</button></div></div>`);
 }
@@ -3378,7 +3379,16 @@ function bindHelperForm(form) {
   });
 }
 
-/** 설정: 이미지 저장 위치(구글 드라이브 / Cloudflare R2) */
+/** 설정: 이미지 저장 위치(구글 드라이브 / Cloudflare R2). 관리 화면에서도 씀 */
+function mediaFormHTML() {
+  return `<h3>이미지 저장 위치</h3>
+    <p class="lead">글에 첨부한 이미지를 저장할 곳입니다. 글은 암호화하지만 이미지 파일은 암호화하지 않으며, 이미지 주소를 아는 사람은 열람할 수 있습니다. 저장 위치를 변경해도 이미 업로드한 이미지는 이동하지 않습니다.</p>
+    <form id="media-form" class="stack" novalidate>
+      <label class="check"><input type="radio" name="store" value="drive"><span>구글 드라이브 <small>기본. 구글 도우미를 연결해야 사용할 수 있으며, 도우미를 만든 계정의 ‘역극 이미지’ 폴더에 저장됩니다</small></span></label>
+      <label class="check"><input type="radio" name="store" value="r2"><span>Cloudflare R2 <small>설치 안내의 ‘이미지를 R2에 저장하기’대로 R2 버킷을 연결한 사이트에서만 선택할 수 있습니다</small></span></label>
+      <p class="hint-line" id="media-state"></p>
+    </form>`;
+}
 function showMediaInfo(form, m) {
   S.media = m;
   form.elements.store.forEach(r => {
@@ -3835,7 +3845,7 @@ function renderBackup(el) {
 /** Cloudflare 서버: 데이터베이스 통째 백업·매일 자동 백업·암호화 키 보기 */
 function renderBackupCf(el) {
   el.innerHTML = `<div class="page">
-    <p class="lead">모든 글은 Cloudflare 데이터베이스에 암호화하여 저장되어 있습니다. 이곳에서 따로 파일로 받아 두거나 구글 드라이브에 백업할 수 있습니다(드라이브는 설정의 ‘구글 도우미’를 연결해야 사용할 수 있습니다).</p>
+    <p class="lead">모든 글은 Cloudflare 데이터베이스에 암호화하여 저장되어 있습니다. 이곳에서 따로 파일로 받아 두거나 구글 드라이브에 백업할 수 있습니다.</p>
     <h3>파일로 받기</h3>
     <table class="backup-table"><tbody>
       ${FORMATS.map(f => `<tr><td><b>${f.label}</b><small>${f.desc}</small></td>
@@ -3844,7 +3854,7 @@ function renderBackupCf(el) {
     </tbody></table>
     <p class="result" id="export-result">이곳에서 받는 파일은 바로 읽을 수 있는 형태라 <b>암호화되어 있지 않습니다.</b> 보관할 곳에 주의하세요.</p>
     <h3>데이터베이스 전체 백업</h3>
-    <p class="lead">현재 상태 전체를 드라이브의 ‘역극 백업’ 폴더에 저장합니다. 글은 암호문 그대로이며 암호화 키는 포함되지 않습니다. 복원할 때는 아래 ‘암호화 키’가 필요하니 따로 기록해 두세요.</p>
+    <p class="lead">현재 상태 전체를 드라이브의 ‘역극 백업’ 폴더에 저장합니다. 글은 암호화되므로, 복원할 때는 아래 ‘암호화 키’가 필요합니다. 별도 기록해 두세요.</p>
     <button type="button" class="btn btn-primary" data-act="sheet-backup">지금 백업하기</button>
     <p class="result" id="sheet-result"></p>
     <label class="check"><input type="checkbox" id="auto-backup" disabled><span>매일 자동 백업 <small>매일 새벽 3시쯤 드라이브에 저장됩니다</small></span></label>
@@ -5305,7 +5315,7 @@ function drawIcons(img, bg, kinds) {
 /** 지금 로고로 만든 아이콘이 없으면 만들어 서버에 맡깁니다. force: 사이트 관리를 저장한 직후(실패했던 것도 다시) */
 async function ensureBrandIcons(force) {
   const t = S.theme;
-  if (!STATIC || !S.token || !t || !t.logoUrl || !SAFE_URL.test(t.logoUrl) || themeIcons(t)) return;
+  if (!STATIC || !(S.token || ADM.on) || !t || !t.logoUrl || !SAFE_URL.test(t.logoUrl) || themeIcons(t)) return;
   if (!force && S.iconTry === t.logoUrl) return; // 접속마다 한 번만 시도
   S.iconTry = t.logoUrl;
   try {
@@ -5465,7 +5475,7 @@ function renderThemeEditor(el, mode) {
   el.innerHTML = `<div class="page theme-head">
       ${site
         ? `<p class="lead">사이트 이름·로고·추가한 글꼴은 두 사람 모두에게 적용됩니다. 아래 <b>기본 꾸미기</b>는 로그인 화면과, 꾸미기를 따로 정하지 않은 사람에게 보입니다. 두 사람 모두 변경할 수 있으며 <b>저장</b>해야 적용됩니다.</p>
-      <p class="hint-line">${esc(settingsSec('site').sub())}는 <button type="button" class="link-btn" data-act="go-settings-site">설정 → 사이트</button>에서 변경합니다.</p>`
+      <p class="hint-line">${ADM.on ? '사이트 주소·이미지 저장 위치·자동 백업·플러그인은 관리 화면의 ‘사이트 설정’에서 변경합니다.' : `${esc(settingsSec('site').sub())}는 <button type="button" class="link-btn" data-act="go-settings-site">설정 → 사이트</button>에서 변경합니다.`}</p>`
         : `<p class="lead">이곳의 꾸미기는 나에게만 적용됩니다. 변경 내용은 바로 표시되며, <b>저장</b>해야 내 다른 기기에도 적용됩니다.</p>
       <p class="hint-line">사이트 이름·로고·글꼴 추가와 처음 보이는 기본 꾸미기는 <button type="button" class="link-btn" data-nav="siteadmin">사이트 관리</button>에서 변경합니다.</p>`}
       <div class="theme-io">
@@ -5542,8 +5552,8 @@ function renderThemeForm() {
   const d = S.themeDraft;
   const pal = d.preset === 'auto' || !d.colors ? currentPalette() : d.colors;
   const sample = {
-    id: 0, userId: S.me.id, createdAt: now(), replyToId: 0, rootId: 0, mentions: [], editedAt: 0,
-    content: '성문 앞에서 그는 잠시 하늘을 올려다보았다.\n“늦었군. 해가 지기 전에 숲을 지나야 해.”\n글자 크기, 줄 간격, 자간을 변경하면 이 글에 바로 반영됩니다.',
+    id: 0, userId: S.me ? S.me.id : admSampleUid(), createdAt: now(), replyToId: 0, rootId: 0, mentions: [], editedAt: 0,
+    content: "디자인 시안과 타이포그래피 흐름을 확인하기 위한 임시 텍스트입니다! \"여백과 자간, 줄간격(line-height)이 적절한지\" 먼저 살펴보세요; A/B 테스트용 v2.4_beta#01 값도 함께 넣어 둡니다. 주의: 실제 서비스 문구가 아니며, 가격(₩19,900 / $14.99)이나 날짜(2026-12-16) 같은 표기 형태만 가늠하는 용도입니다.\n반응형 화면에서 긴 문자열(example.com)과 특수기호(©, ®, ™, §, •, ·, …, →, ←)가 줄바꿈을 깨뜨리지 않는지 확인하세요! 괄호 [대괄호], {중괄호}, <꺾쇠>, 따옴표 '홑따옴표'와 \"겹따옴표\"가 섞여 있을 때 폰트 렌더링과 말줄임표(...) 처리도 함께 체크할 수 있습니다.",
   };
   const site = S.themeMode === 'site';
   page.innerHTML = `
@@ -5772,7 +5782,7 @@ async function saveTheme(btn) {
       S.themeDirty = false;
       applyTheme(S.themeDraft);
       renderThemeForm();
-      toast('사이트 관리를 저장했습니다. 상대 화면에도 곧 적용됩니다.');
+      toast(ADM.on ? '사이트 꾸미기를 저장했습니다. 두 사람의 화면에도 곧 적용됩니다.' : '사이트 관리를 저장했습니다. 상대 화면에도 곧 적용됩니다.');
       ensureBrandIcons(true);
       return;
     }
@@ -5964,24 +5974,34 @@ function publicLink(p) {
   const base = siteBase();
   return base ? base + '#/p/' + ref : (CFG.gasUrl || CFG.appUrl || '') + '?p=' + ref;
 }
-/** 공유 창의 공개 링크 칸에 플러그인이 더하는 것(SNS 미리보기 설정 등). change: 'on' | 'off' | '' */
+/**
+ * 공유 창에 플러그인이 더하는 것. change: 'on' | 'off' | ''
+ * - share.render(box, ctx): 공개 링크 칸 안(SNS 미리보기 설정 등)
+ * - share.section(box, ctx): 공개 링크 아래의 따로 된 칸(발췌 이미지 등). 칸 제목(h4)은 플러그인이 씁니다
+ */
 function renderShareExtras(card, p, mine, change) {
-  const host = $('#pub-plugins', card);
-  if (!host) return;
-  livePlugins().forEach(pl => {
-    const sh = pl.hooks.share;
-    if (!sh || typeof sh.render !== 'function') return;
-    let box = host.querySelector(`[data-plugin-share="${pl.id}"]`);
+  const slot = (host, attr, cls, tag) => (pl) => {
+    let box = host.querySelector(`[${attr}="${pl.id}"]`);
     if (!box) {
-      box = document.createElement('div');
-      box.className = 'pl-share';
-      box.dataset.pluginShare = pl.id;
+      box = document.createElement(tag);
+      box.className = cls;
+      box.setAttribute(attr, pl.id);
       host.appendChild(box);
     }
+    return box;
+  };
+  const run = (pl, fn, box) => {
     try {
-      const r = sh.render(box, { post: p, mine, change: change || '' });
+      const r = fn(box, { post: p, mine, change: change || '' });
       if (r && typeof r.catch === 'function') r.catch(e => console.error('플러그인 공유 창 오류: ' + pl.id, e));
     } catch (e) { console.error('플러그인 공유 창 오류: ' + pl.id, e); }
+  };
+  const inPub = $('#pub-plugins', card), below = $('#share-sections', card);
+  livePlugins().forEach(pl => {
+    const sh = pl.hooks.share;
+    if (!sh) return;
+    if (inPub && typeof sh.render === 'function') run(pl, sh.render, slot(inPub, 'data-plugin-share', 'pl-share', 'div')(pl));
+    if (below && typeof sh.section === 'function') run(pl, sh.section, slot(below, 'data-plugin-share-sec', 'share-opt pl-share-sec', 'section')(pl));
   });
 }
 /** 공유 창: 로그인한 사람만 여는 링크 / 글마다 켜고 끄는 공개 링크 */
@@ -6006,6 +6026,7 @@ function openShare(id) {
         </div>
         <div id="pub-plugins"></div>
       </section>
+      <div id="share-sections"></div>
     </div>`, card => {
     renderShareExtras(card, p, mine, '');
     card.querySelector('.share').addEventListener('click', e => {
@@ -6150,7 +6171,6 @@ function leavePublic() {
 // ───────────── 관리 계정(GitHub판): 사이트 주소/#/admin ─────────────
 // 배포 설정의 관리 키(ADMIN_KEY)로 들어가는 긴급 조치용 화면입니다. 두 사람의 로그인과 따로이고, 토큰은 이 탭에만 둡니다(탭을 닫으면 로그아웃).
 // 글 내용은 화면에 그릴 때만 쓰고 이 기기에 저장하지 않습니다.
-const ADM = { token: '', st: null, posts: new Map(), list: null, thread: null, user: 0, hidden: false, bound: false, busy: false };
 const admStore = {
   get() { try { return sessionStorage.getItem('rp.admin') || ''; } catch (e) { return ''; } },
   set(v) { try { if (v) sessionStorage.setItem('rp.admin', v); else sessionStorage.removeItem('rp.admin'); } catch (e) { /* 저장소 막힘 */ } },
@@ -6166,6 +6186,7 @@ async function showAdmin() {
     return;
   }
   if (!ADM.bound) bindAdmin();
+  ADM.on = true;
   ADM.token = admStore.get();
   if (!ADM.token) { admLoginView(); return; }
   await admLoad();
@@ -6250,11 +6271,112 @@ function admRender() {
       <h2 id="adm-users-h">계정</h2>
       <ul class="adm-users" id="adm-users">${admUsersHTML()}</ul>
     </section>
+    ${admSiteHTML()}
     <section class="adm-sec" aria-labelledby="adm-posts-h">
       <h2 id="adm-posts-h">글 <small id="adm-count"></small></h2>
       <div id="adm-list"></div>
     </section>`;
   admCountLine();
+  admLoadSite();
+}
+
+// ───── 관리 화면: 사이트 설정(두 사람의 [사이트 관리]·[설정 → 사이트]·[플러그인]과 같은 값) ─────
+// 서버는 관리 토큰을 확인한 뒤 같은 기능을 '관리 계정'으로 부릅니다(rpc의 ADMIN_SITE_FNS → apiAdminSite)
+function admSampleUid() { const u = ADM.st && (ADM.st.users || [])[0]; return u ? u.id : 1; }
+function admSiteHTML() {
+  return `<section class="adm-sec adm-site" id="adm-site" aria-labelledby="adm-site-h">
+      <h2 id="adm-site-h">사이트 설정</h2>
+      <p class="hint-line">두 사람이 [사이트 관리]·[설정 → 사이트]·[플러그인]에서 바꾸는 사이트 전체 설정입니다. 사이트를 잠가 두어도 바꿀 수 있습니다.</p>
+      <div id="adm-site-body"><div class="loading">불러오는 중…</div></div>
+    </section>`;
+}
+function admBrandHTML() {
+  const t = S.theme || {};
+  const logo = t.logoUrl && SAFE_URL.test(t.logoUrl) ? `<img class="adm-logo" src="${esc(t.logoUrl)}" alt="" referrerpolicy="no-referrer">` : '';
+  return `<div class="adm-brand">${logo}<div><b>${esc(t.siteTitle || CFG.title)}</b><small>${t.siteTitle ? '' : '사이트 이름을 정하지 않아 기본 이름이 보입니다. '}${logo ? '로고 있음' : '로고 없음'} · 기본 꾸미기 ${t.preset === 'auto' || !t.preset ? '자동' : '지정함'}</small></div></div>`;
+}
+function admPluginsHTML(r) {
+  const rows = [].concat(
+    (r.code || []).map(p => ({ id: p.id, name: p.name, version: p.version, on: p.on, kind: '코드형' })),
+    (r.data || []).map(p => ({ id: p.id, name: p.name, version: p.version, on: p.on, kind: '설정형' })));
+  if (!rows.length) return '<p class="hint-line">설치한 플러그인이 없습니다.</p>';
+  return `<ul class="adm-plugins">${rows.map(p => `<li><label class="check"><input type="checkbox" data-adm-plugin="${esc(p.id)}"${p.on ? ' checked' : ''}><span>${esc(p.name)} <small>${p.kind}${p.version ? ' · ' + esc(p.version) : ''}</small></span></label></li>`).join('')}</ul>`;
+}
+async function admLoadSite() {
+  const box = $('#adm-site-body');
+  if (!box) return;
+  let backup, plugins;
+  try {
+    await refreshPublic();
+    [backup, plugins, S.media] = await Promise.all([call('apiBackupInfo', ADM.token), call('apiPlugins', ADM.token), call('apiMediaInfo', ADM.token).catch(() => null)]);
+  } catch (e) {
+    if (!admFail(e) && $('#adm-site-body')) $('#adm-site-body').innerHTML = `<p class="form-err">${esc(errMsg(e))}</p>`;
+    return;
+  }
+  if (!box.isConnected) return;
+  box.innerHTML = `<h3>사이트 이름·로고·기본 꾸미기</h3>
+      <div id="adm-brand">${admBrandHTML()}</div>
+      <p class="hint-line">로그인 화면과, 꾸미기를 따로 정하지 않은 사람에게 보이는 기본 꾸미기입니다. 추가한 글꼴도 이곳에서 관리합니다.</p>
+      <div class="row"><button type="button" class="btn" data-adm="site-theme">사이트 꾸미기 열기</button></div>
+    <h3>사이트 주소와 공유 링크</h3>
+      <p class="lead">글의 ‘공유’ 링크와 알림이 이 주소로 열립니다.</p>
+      ${siteFormHTML()}
+    ${S.media ? mediaFormHTML() : ''}
+    <h3>자동 백업</h3>
+      <label class="check"><input type="checkbox" id="adm-auto-backup"><span>매일 자동 백업 <small>매일 새벽 3시쯤 드라이브의 ‘역극 백업’ 폴더에 저장됩니다</small></span></label>
+      <p class="hint-line" id="adm-backup-last"></p>
+    <h3>플러그인</h3>
+      <p class="hint-line">끄면 두 사람 모두에게서 바로 멈춥니다. 설치·삭제·업데이트는 두 사람의 [플러그인] 화면(코드형은 GitHub 저장소의 Actions)에서 합니다.</p>
+      <div id="adm-plugins">${admPluginsHTML(plugins)}</div>`;
+  bindSiteForm($('#site-form', box));
+  const mf = $('#media-form', box);
+  if (mf) bindMediaForm(mf);
+  const auto = $('#adm-auto-backup', box);
+  const showBackup = b => {
+    auto.checked = !!b.auto;
+    auto.disabled = !b.helper;
+    $('#adm-backup-last', box).innerHTML = !b.helper ? '자동 백업은 구글 도우미를 연결한 뒤에 켤 수 있습니다(두 사람의 설정 → 사이트).'
+      : b.last ? lastBackupHTML(b.last) : '아직 드라이브에 백업한 적이 없습니다.';
+  };
+  showBackup(backup);
+  auto.addEventListener('change', async () => {
+    auto.disabled = true;
+    try {
+      showBackup(await call('apiSetAutoBackup', ADM.token, auto.checked));
+      toast(auto.checked ? '매일 자동 백업을 켰습니다.' : '매일 자동 백업을 껐습니다.');
+    } catch (e) { auto.checked = !auto.checked; auto.disabled = false; handleErr(e); }
+  });
+  $('#adm-plugins', box).addEventListener('change', async e => {
+    const cb = e.target.closest('[data-adm-plugin]');
+    if (!cb) return;
+    const name = cb.closest('label').querySelector('span').firstChild.textContent.trim();
+    cb.disabled = true;
+    try {
+      $('#adm-plugins', box).innerHTML = admPluginsHTML(await call('apiPluginSet', ADM.token, cb.dataset.admPlugin, cb.checked));
+      toast(`‘${name}’ 플러그인을 ${cb.checked ? '켰습니다' : '껐습니다'}.`);
+    } catch (ex) { cb.checked = !cb.checked; cb.disabled = false; handleErr(ex); }
+  });
+}
+/** 사이트 꾸미기: 두 사람의 [사이트 관리]와 같은 편집기를 관리 화면 안에 띄움 */
+function admThemeView() {
+  ADM.themeOpen = true;
+  (ADM.st.users || []).forEach(u => { if (!S.users.has(u.id)) S.users.set(u.id, u); }); // 미리 보기 글의 이름·이미지
+  $('#admin-body').innerHTML = `<div class="adm-theme">
+      <div class="row adm-thread-head"><button type="button" class="btn" data-adm="theme-back">관리 화면으로</button><h2 class="adm-theme-h">사이트 꾸미기</h2></div>
+      <div id="adm-theme-box"></div>
+    </div>`;
+  renderThemeEditor($('#adm-theme-box'), 'site');
+  window.scrollTo(0, 0);
+}
+async function admThemeBack() {
+  if (S.themeDirty && !(await confirmBox('저장하지 않은 변경 사항이 있습니다. 저장하지 않고 관리 화면으로 돌아갈까요?', '돌아가기'))) return;
+  ADM.themeOpen = false;
+  S.themeDraft = null;
+  S.themeDirty = false;
+  S.themeMode = '';
+  applyTheme(shownTheme());
+  admRender();
+  admLoadPosts(true);
 }
 function admCountLine() {
   const c = ADM.st.counts || {};
@@ -6406,6 +6528,8 @@ async function admAct(act, el) {
       try { await call('apiAdminLogout', t); } catch (e) { /* 이미 끊김 */ }
       return;
     }
+    if (act === 'site-theme') { admThemeView(); return; }
+    if (act === 'theme-back') { await admThemeBack(); return; }
     if (act === 'lock') {
       const on = !ADM.st.locked;
       if (on && !(await confirmBox('사이트를 잠글까요? 두 사람 모두 글을 읽을 수만 있게 됩니다.', '사이트 잠그기'))) return;
@@ -7319,6 +7443,7 @@ function logoutLocal() {
   showAuth();
 }
 function expired() {
+  if (ADM.on) { admStore.set(''); admLoginView('관리 로그인이 끝났습니다. 관리 키를 다시 입력하세요.'); return; }
   if (!S.token) return;
   logoutLocal();
   toast('로그인이 만료되었습니다. 다시 로그인해 주세요.');

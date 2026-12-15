@@ -46,6 +46,15 @@ export function normSite(v) {
   return v.replace(/\/?$/, '/').toLowerCase();
 }
 
+/**
+ * 사이트 주소 확인: 그 주소의 첫 화면이 이 사이트인지(설정 파일과 앱 정보 파일을 부르는지).
+ * GitHub판 화면은 app.webmanifest, 따로 올린 화면(Pages 등)은 manifest.webmanifest를 부릅니다
+ */
+export function looksLikeSite(status, body) {
+  body = String(body || '');
+  return Number(status) === 200 && /<script src="config\.js/.test(body) && /(?:app|manifest)\.webmanifest/.test(body);
+}
+
 export function cleanLine(v, max, label) {
   v = String(v == null ? '' : v).replace(/[\r\n\t]+/g, ' ').trim();
   if (v.length > max) throw new Error(label + '은(는) ' + max + '자까지 작성할 수 있습니다.');

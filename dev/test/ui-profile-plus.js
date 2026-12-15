@@ -97,7 +97,8 @@ const SONG = { url: 'https://youtu.be/dQw4w9WgXcQ?t=42', title: '겨울의 성�
   const B = await mk(tB, { width: 400, height: 860 });
   await A.goto(BASE + '#/x/char-profile/card/' + AU + '/1'); await A.reload();
   await A.waitForSelector('.cpp-song');
-  check('소개 페이지: 테마곡(CD 썸네일·곡명·아티스트)', /겨울의 성문/.test(await A.textContent('.cpp-song')) && /북부 합창단/.test(await A.textContent('.cpp-song')) && /i\.ytimg\.com\/vi\/dQw4w9WgXcQ\//.test(await A.$eval('.cpp-disc img', i => i.getAttribute('src'))) && !(await A.$('.cpp-player iframe')));
+  check('소개 페이지: 테마곡(CD 썸네일·「곡명 - 아티스트」·재생·정지)', (await A.textContent('.cpp-song-text')) === '겨울의 성문 - 북부 합창단' && /i\.ytimg\.com\/vi\/dQw4w9WgXcQ\//.test(await A.$eval('.cpp-disc img', i => i.getAttribute('src'))) && !(await A.$('.cpp-player iframe'))
+    && (await A.textContent('.cpp-btn[data-x="play"]')) === '재생' && (await A.textContent('.cpp-btn[data-x="stop"]')) === '정지' && await A.$eval('.cpp-btn[data-x="stop"]', b => b.disabled), await A.textContent('.cpp-song-text'));
   check('간단 프로필 내용이 없어도 확장이 있으면 빈 안내 없음', !(await A.$('.cp-main .empty')));
   await A.click('[data-x="edit"]');
   await A.waitForSelector('.cpp-fs');
@@ -117,17 +118,18 @@ const SONG = { url: 'https://youtu.be/dQw4w9WgXcQ?t=42', title: '겨울의 성�
   check('글 칸 순서 바꾸기·제목', JSON.stringify(await A.$$eval('.cpp-sec .cpp-h', e => e.map(x => x.textContent))) === '["과거사","성격"]');
   check('다각형 그래프(5각형, 값 표시)', (await A.$eval('.cpp-shape', p => p.getAttribute('points').split(' ').length)) === 5 && /체력90/.test((await A.textContent('.cpp-radar')).replace(/\s/g, '')));
   await A.screenshot({ path: SHOTS + '/pp-card.png', fullPage: true });
-  // 재생: 작은 플레이어, 재생 중에는 상대가 고쳐도 다시 그리지 않음
-  await A.click('.cpp-play');
-  await A.waitForSelector('.cpp-player iframe');
+  // 재생: 플레이어는 화면 밖(200×200), 재생 중에는 상대가 고쳐도 다시 그리지 않음
+  await A.click('.cpp-btn[data-x="play"]');
+  await A.waitForSelector('.cpp-player iframe', { state: 'attached' });
   const src = await A.$eval('.cpp-player iframe', f => f.getAttribute('src'));
-  const box = await A.$eval('.cpp-player', e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
-  check('재생: youtube-nocookie, 시작 시각, 높이 200px', /^https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ\?autoplay=1/.test(src) && /start=42/.test(src) && box[1] === 200 && box[0] <= 356, [src, box]);
+  const box = await A.$eval('.cpp-player iframe', e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.right)]; });
+  check('재생: youtube-nocookie, 시작 시각, 플레이어는 화면 밖 200×200', /^https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ\?autoplay=1/.test(src) && /start=42/.test(src) && /enablejsapi=1/.test(src) && box[0] === 200 && box[1] === 200 && box[2] < 0, [src, box]);
+  check('재생 중: [재생] 눌림, [정지]를 누를 수 있음, 화면 읽기 안내', await A.$eval('.cpp-btn[data-x="play"]', b => b.getAttribute('aria-pressed') === 'true') && await A.$eval('.cpp-btn[data-x="stop"]', b => !b.disabled) && /재생 중: 겨울의 성문 - 북부 합창단/.test(await A.textContent('.cpp-live')));
   await pcall(tB, 'save', AU, 'member', '2', { sections: [{ t: '취미', b: '뜨개질' }] });
   await A.waitForTimeout(4500);
   check('재생 중에는 상대가 고쳐도 다시 그리지 않음', !!(await A.$('.cpp-player iframe')) && (await A.$eval('.cpp-song', e => e.classList.contains('is-playing'))));
-  await A.click('.cpp-play');
-  check('정지하면 플레이어가 사라짐', !(await A.$('.cpp-player iframe')) && (await A.$eval('.cpp-player', e => e.hidden)));
+  await A.click('.cpp-btn[data-x="stop"]');
+  check('정지하면 플레이어가 사라짐', !(await A.$('.cpp-player iframe')) && await A.$eval('.cpp-btn[data-x="stop"]', b => b.disabled) && !(await A.$eval('.cpp-song', e => e.classList.contains('is-playing'))));
   // 막대그래프
   await A.click('[data-x="edit"]');
   await A.waitForSelector('.cpp-fs');

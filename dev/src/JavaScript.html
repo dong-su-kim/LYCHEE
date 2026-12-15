@@ -977,7 +977,7 @@ function composerHTML(key, o) {
   const au = o.au || 0;
   const pick = !!(o.auPick && S.aus.size);
   const chip = S.aus.size || au ? personaChipHTML(au, pick, !o.noEdit) : '';
-  return `<form class="composer" data-key="${esc(key)}" novalidate>
+  return `<form class="composer" data-key="${esc(key)}" data-au="${au}" novalidate>
     <div class="composer-row">${avatar(persona(S.me.id, au))}
       <div class="composer-field">
         ${pick ? `<input type="hidden" name="au" value="${au}">` : ''}${chip}
@@ -2681,6 +2681,15 @@ function pluginApi(id) {
     updateMenu: () => updatePluginBadges(),
     /** 사이트 이름(꾸미기에서 정한 것) */
     siteTitle: () => siteTitle(),
+    /** 자동봇: { handle, name }(글에서 @handle로 부름) */
+    bot: () => { const b = botUser(); return { handle: b.handle, name: b.displayName }; },
+    /** 글쓰기 칸(textarea)이 올릴 구분(새 글은 고른 구분, 답글·이어 쓰기는 타래의 구분) */
+    composerAu: ta => {
+      const f = ta && ta.closest ? ta.closest('form.composer') : null;
+      if (!f) return 0;
+      const inp = f.elements.au;
+      return Number(inp ? inp.value : f.dataset.au) || 0;
+    },
     // ── 글 그리기·다루기(보기 방식 스킨 등) ──
     /** 글의 내용 경고와 본문(굵게·기울임 기호 그대로, renderText에 넣는 값): { cw, body } */
     splitCw: p => { const sp = splitCw(p || {}); return { cw: sp.cw, body: sp.body }; },
@@ -2712,7 +2721,7 @@ function pluginApi(id) {
   };
 }
 // ── 플러그인 화면·메뉴·구분 단추·프로필 탭 ──
-const PLUG_ICONS = { calendar: 'i-calendar', timeline: 'i-timeline', card: 'i-idcard', puzzle: 'i-puzzle', globe: 'i-globe', books: 'i-books', bookmark: 'i-bookmark', poke: 'i-poke' };
+const PLUG_ICONS = { calendar: 'i-calendar', timeline: 'i-timeline', card: 'i-idcard', puzzle: 'i-puzzle', globe: 'i-globe', books: 'i-books', bookmark: 'i-bookmark', poke: 'i-poke', dice: 'i-dice' };
 function pluginPage(p) {
   const pl = p && livePlugins().find(x => x.id === p.pl);
   const pages = pl && pl.hooks.pages;

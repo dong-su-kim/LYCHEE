@@ -172,7 +172,7 @@ async function sendNotify(c, to, msg, uid, info) {
   }
   // 웹 푸시는 기기에서만 풀리게 암호화해 보냅니다. 누르면 그 글로 갑니다
   for (const { sub, preview } of to.push || []) {
-    const data = { title: msg.title, body: body(preview), hash: msg.postId ? '#/post/' + msg.postId : '', tag: msg.tag || 'rp' };
+    const data = { title: msg.title, body: body(preview), hash: msg.hash || (msg.postId ? '#/post/' + msg.postId : ''), tag: msg.tag || 'rp' };
     jobs.push(sendPush(env, sub, data, info.subject).then(
       r => ({ via: 'push', label: sub.label || '', ok: r.ok, error: r.ok ? '' : (r.gone ? '구독이 만료되어 삭제했습니다' : 'HTTP ' + r.status), gone: r.gone ? sub.endpoint : '' }),
       e => ({ via: 'push', label: sub.label || '', ok: false, error: String((e && e.message) || e) })));
@@ -195,7 +195,7 @@ export function plainEm(t) {
 }
 
 /** 세계관 속 이름(있으면) */
-async function personaName(env, user, auRow) {
+export async function personaName(env, user, auRow) {
   const base = (await publicUser(env, user)).displayName;
   if (!auRow) return { name: base, au: '' };
   const pa = await publicAu(env, rowToAu(auRow));
@@ -244,4 +244,28 @@ export async function notifyNewPost(c, post, author, looking) {
     return sendNotify(c, x.to, { title: info.name, text, more, url: linkUrl(info, post.id), postId: post.id, tag: 'rp-' + post.rootId }, x.u.id, info)
       .catch(e => console.error('notify', e));
   }));
+}
+
+/**
+ * 플러그인이 멤버 한 사람에게 보내는 앱 알림(콕 찌르기 등). 그 사람을 부른 것으로 보고 보냅니다.
+ * - 기기마다 정한 '사이트를 보고 있을 때는 보내지 않기'를 따르고, 이메일은 보내지 않습니다(이메일 하루 한도 보호).
+ * - 같은 플러그인이 같은 사람에게 1분에 한 번까지(글 알림의 5분 간격과는 따로 셉니다).
+ * hash: 알림을 누르면 열 화면(#/x/<플러그인>/…). 돌려주는 것: 보낸 기기 수
+ */
+export async function notifyFromPlugin(c, pid, uid, text, hash) {
+  const env = c.env;
+  const s = await readSettings(env, uid, await all(env, SETTINGS_SQL, uid));
+  if (!s.push.length) return 0;
+  const n = s.notify || notifyDefault();
+  const room = roomStub(env);
+  const looking = (await room.looking([uid])) || {};
+  const push = s.push.map(sub => ({ sub, pr: devicePrefs(sub, n) }))
+    .filter(x => !x.pr.onlyAway || !looking[uid])
+    .map(x => ({ sub: x.sub, preview: true }));
+  if (!push.length) return 0;
+  const gate = await room.gate([uid], 'pl:' + pid + ':', 60000);
+  if (!gate[uid] || !gate[uid].send) return 0;
+  const info = await siteInfo(c);
+  const res = await sendNotify(c, { email: '', push }, { title: info.name, text, more: '', url: '', hash, tag: 'rp-pl-' + pid }, uid, info);
+  return res.filter(r => r.ok).length;
 }

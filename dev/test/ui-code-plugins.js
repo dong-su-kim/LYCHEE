@@ -133,7 +133,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await A.click('.menu-list [data-nav="plugins"]');
   await A.waitForSelector('[data-pl="poll"] [data-pl-on]', { timeout: 8000 });
   const codeCards = await A.$$eval('#pl-list .pl-card', els => els.map(e => e.dataset.pl + ':' + e.querySelector('.pl-kind').textContent));
-  check('관리 화면에 코드형 세 개(배포에 포함됨, 지우기 단추 없음)', codeCards.join() === 'image-embed:코드형,link-preview:코드형,poll:코드형' && !(await A.$('[data-pl="poll"] [data-pl-del]')) && /권한: network/.test(await A.textContent('[data-pl="link-preview"]')), codeCards);
+  check('관리 화면에 코드형 세 개(배포에 포함됨, 지우기 단추 없음)', codeCards.join() === 'image-embed:코드형,link-preview:코드형,poll:코드형' && !(await A.$('[data-pl="poll"] [data-pl-del]')) && /권한: 외부 주소 접속\(network\)/.test(await A.textContent('[data-pl="link-preview"]')), codeCards);
   await A.uncheck('[data-pl="poll"] [data-pl-on]');
   await B.waitForFunction(() => !document.querySelector('#feed .post .poll'), null, { timeout: 8000 });
   check('끄면 상대 화면의 투표 칸이 바로 사라짐', !!(await B.$('#feed .post .lp-card')));

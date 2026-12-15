@@ -10,6 +10,7 @@ import { enc, dec, b64enc, b64dec } from './crypto.js';
 import { randInt } from './bot.js';
 import { rowToPost } from './posts.js';
 import { liveAus, publicAu } from './aus.js';
+import { notifyFromPlugin, personaName } from './notify.js';
 import { CODE_PLUGINS } from './plugins.gen.js';
 
 export const PLUGIN_FORMAT = 1;
@@ -597,6 +598,43 @@ export function pluginCtx(c, id) {
     },
     /** 이 사이트의 멤버인지 */
     isMember(uid) { return (c.users || []).some(u => Number(u.id) === Number(uid)); },
+    /** 그 구분에서의 이름: { displayName, handle, auName }(구분 프로필 이름이 없으면 기본 이름, 기본 구분이면 auName은 '') */
+    async persona(uid, au) {
+      const u = (c.users || []).find(x => Number(x.id) === Number(uid));
+      if (!u) return null;
+      au = Number(au) || 0;
+      const auRow = au > 0 ? await first(env, 'SELECT * FROM aus WHERE id = ? AND deleted = 0', au) : null;
+      const p = await personaName(env, u, auRow);
+      return { displayName: p.name, handle: String(u.handle), auName: p.au || '' };
+    },
+    /**
+     * 멤버 한 사람에게 앱 알림(푸시)을 보냅니다(이메일은 보내지 않음). 그 사람을 부른 것으로 보고 보내며,
+     * 기기마다 정한 '보고 있을 때는 보내지 않기'를 따르고, 같은 플러그인이 같은 사람에게 1분에 한 번까지입니다.
+     * permissions에 notify가 있어야 합니다. text: 140자까지. opts: { page, au, id } 알림을 누르면 열 이 플러그인의 화면.
+     * 보내기는 응답 뒤에 합니다(기다리지 않음). 돌려주는 것: 보내기로 했으면 true(자기 자신에게는 보내지 않고 false). 받는 기기가 없으면 조용히 건너뜁니다
+     */
+    notify(uid, text, opts) {
+      // plugin.json의 permissions에 notify를 적은 플러그인만(설치하는 사람이 보고 고르도록)
+      const man = (CODE_PLUGINS.find(x => x.manifest.id === id) || {}).manifest || {};
+      if (!(man.permissions || []).includes('notify')) throw new Error('이 플러그인에는 알림을 보낼 권한(notify)이 없습니다. plugin.json의 permissions에 "notify"를 추가해 주세요.');
+      uid = Number(uid);
+      if (!(c.users || []).some(u => Number(u.id) === uid)) throw new Error('알림을 받을 멤버를 찾을 수 없습니다.');
+      text = String(text == null ? '' : text).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 140);
+      if (!text || (c.me && Number(c.me.id) === uid)) return false;
+      opts = opts || {};
+      let hash = '';
+      if (opts.page) {
+        const page = String(opts.page);
+        const pid = opts.id != null && opts.id !== '' ? String(opts.id) : '';
+        // 화면 주소(#/x/<플러그인>/<화면>/<구분>/<번호>)로 읽을 수 있는 모양만
+        if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(page) || (pid && !/^[A-Za-z0-9_-]{1,40}$/.test(pid))) throw new Error('알림으로 열 화면(page·id)이 올바르지 않습니다.');
+        const au = opts.au != null ? String(Math.max(0, Number(opts.au) || 0)) : (pid ? '0' : '');
+        hash = '#/x/' + id + '/' + page + (au ? '/' + au : '') + (pid ? '/' + pid : '');
+      }
+      const job = notifyFromPlugin(c, id, uid, text, hash).catch(e => console.error('플러그인 알림 오류', id, e && e.stack ? e.stack : e));
+      if (c.ctx && typeof c.ctx.waitUntil === 'function') c.ctx.waitUntil(job);
+      return true;
+    },
     /** 구분 목록 [{ id, name }](지운 구분 빼고). 구분 0(기본 구분)은 목록에 없지만 언제나 쓸 수 있음 */
     async aus() {
       const rows = await liveAus(env);

@@ -2147,8 +2147,9 @@ function renderProfile(el, params) {
         ${chips}
       </div>
       <div class="p-tabs"><div class="p-tablist" role="tablist" aria-label="${au ? esc(auName(au)) + '의 글' : au === 0 ? '기본 구분의 글' : '글'}">${profTabs().map(t =>
-        `<button type="button" role="tab" data-act="profile-tab" data-tab="${t.id}" aria-selected="${t.id === tab.id}">${esc(t.label)}</button>`).join('')}</div>${pluginProfButtons().map(b =>
-        `<button type="button" class="p-tab-go" data-nav="x:${esc(b.pl)}:${esc(b.page)}" data-au="${au || 0}" data-id="${u.id}">${esc(b.label)}<svg><use href="#i-back"/></svg></button>`).join('')}</div>
+        `<button type="button" role="tab" data-act="profile-tab" data-tab="${t.id}" aria-selected="${t.id === tab.id}">${esc(t.label)}</button>`).join('')}</div>${pluginProfButtons({ uid: u.id, au: au || 0, mine: !!(S.me && u.id === S.me.id) }).map(b => b.run
+        ? `<button type="button" class="p-tab-go p-tab-run" data-act="pl-run" data-pl="${esc(b.pl)}" data-i="${b.i}" data-au="${au || 0}" data-id="${u.id}">${b.icon ? `<svg aria-hidden="true"><use href="#${b.icon}"/></svg>` : ''}${esc(b.label)}</button>`
+        : `<button type="button" class="p-tab-go" data-nav="x:${esc(b.pl)}:${esc(b.page)}" data-au="${au || 0}" data-id="${u.id}">${esc(b.label)}<svg><use href="#i-back"/></svg></button>`).join('')}</div>
     </div>
     <div class="feed" id="plist"><div class="loading">불러오는 중…</div></div>
     <div class="feed-more" id="pmore"></div>`;
@@ -2624,6 +2625,8 @@ function pluginApi(id) {
     extensions: name => pluginExtensions(id, name),
     /** name 칸의 확장들을 box 안에 하나씩 그립니다. 돌려주는 것: [{ id, result }](각 render가 돌려준 값) */
     renderExtensions: (name, box, ctx) => renderPluginExtensions(id, name, box, ctx),
+    /** 메뉴의 숫자(menu[].badge)를 다시 셉니다. 자료가 바뀐 뒤 부릅니다 */
+    updateMenu: () => updatePluginBadges(),
     /** 이 기기에만 두는 값(보기 방식 같은 것) */
     local: {
       get: k => { try { return JSON.parse(store.get('rp.pl.' + id + '.' + k)); } catch (e) { return null; } },
@@ -2632,7 +2635,7 @@ function pluginApi(id) {
   };
 }
 // ── 플러그인 화면·메뉴·구분 단추·프로필 탭 ──
-const PLUG_ICONS = { calendar: 'i-calendar', timeline: 'i-timeline', card: 'i-idcard', puzzle: 'i-puzzle', globe: 'i-globe', books: 'i-books', bookmark: 'i-bookmark' };
+const PLUG_ICONS = { calendar: 'i-calendar', timeline: 'i-timeline', card: 'i-idcard', puzzle: 'i-puzzle', globe: 'i-globe', books: 'i-books', bookmark: 'i-bookmark', poke: 'i-poke' };
 function pluginPage(p) {
   const pl = p && livePlugins().find(x => x.id === p.pl);
   const pages = pl && pl.hooks.pages;
@@ -2673,7 +2676,37 @@ function renderPluginPage(el, params) {
 function pluginMenus() {
   return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.menu) ? pl.hooks.menu : [])
     .filter(m => m && m.label && pluginPage({ pl: pl.id, page: String(m.page) }))
-    .map(m => ({ pl: pl.id, page: String(m.page), label: String(m.label).slice(0, 12), desc: String(m.desc || '').slice(0, 60), icon: PLUG_ICONS[m.icon] || 'i-puzzle' })));
+    .map(m => ({ pl: pl.id, page: String(m.page), label: String(m.label).slice(0, 12), desc: String(m.desc || '').slice(0, 60), icon: PLUG_ICONS[m.icon] || 'i-puzzle', badge: menuBadge(pl.id, m) })));
+}
+/** 메뉴 항목의 숫자(받은 콕 찌르기 수 등): menu[].badge()가 돌려준 0~99 */
+function menuBadge(id, m) {
+  if (typeof m.badge !== 'function') return 0;
+  try { const n = Math.floor(Number(m.badge())); return n > 0 ? Math.min(n, 99) : 0; } catch (e) { console.error('플러그인 메뉴 숫자 오류: ' + id, e); return 0; }
+}
+const badgeHTML = n => `<i class="badge"${n ? '' : ' hidden'}>${n || ''}</i>`;
+/** 기타 기능(왼쪽 메뉴·더보기 목록·기타 기능 목록)과 휴대폰 [더보기]의 숫자를 다시 셉니다 */
+function updatePluginBadges() {
+  renderPluginNav();
+  const menus = pluginMenus();
+  const total = Math.min(99, menus.reduce((a, m) => a + m.badge, 0));
+  const put = (b, n) => { if (b) { b.hidden = !n; b.textContent = n ? String(n) : ''; } };
+  $$('.menu-list [data-nav="extras"] .badge, .tabbar .nav[data-nav="more"] .badge').forEach(b => put(b, total));
+  menus.forEach(m => $$(`.extras-page [data-nav="x:${m.pl}:${m.page}"] .badge`).forEach(b => put(b, m.badge)));
+}
+/** 플러그인의 onChange(자료가 바뀜, 또는 로그인해 사이트를 연 직후 { start: true }) */
+function pluginOnChange(id, info) {
+  const pl = livePlugins().find(x => x.id === id);
+  if (!pl || typeof pl.hooks.onChange !== 'function') return;
+  try {
+    const r = pl.hooks.onChange(info || {});
+    if (r && typeof r.then === 'function') r.catch(e => { if (!isAuthErr(e)) console.error('플러그인 onChange 오류: ' + id, e); });
+  } catch (e) { console.error('플러그인 onChange 오류: ' + id, e); }
+}
+/** 로그인해 사이트를 연 직후 한 번: 켜진 플러그인에게 알립니다(밀린 콕 찌르기 알려 주기 등) */
+function pluginStart() {
+  if (PLUG.started || !S.me) return;
+  PLUG.started = true;
+  setTimeout(() => livePlugins().forEach(pl => pluginOnChange(pl.id, { start: true })), 300);
 }
 function pluginAuLinks() {
   return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.auLinks) ? pl.hooks.auLinks : [])
@@ -2701,10 +2734,26 @@ async function renderPluginExtensions(base, name, box, ctx) {
   return out;
 }
 /** 프로필 탭 줄의 단추: 누르면 그 사람·그 구분으로 플러그인 화면을 엽니다(params: { au, id: 사람 번호 }) */
-function pluginProfButtons() {
+function pluginProfButtons(prm) {
   return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.profileButtons) ? pl.hooks.profileButtons : [])
-    .filter(b => b && b.label && pluginPage({ pl: pl.id, page: String(b.page) }))
-    .map(b => ({ pl: pl.id, page: String(b.page), label: String(b.label).slice(0, 10) })));
+    .map((b, i) => ({ b, i }))
+    .filter(({ b }) => b && b.label && (typeof b.run === 'function' || pluginPage({ pl: pl.id, page: String(b.page) })))
+    .filter(({ b }) => { // show({ uid, au, mine }): 이 프로필에서 보일지(없으면 늘)
+      if (typeof b.show !== 'function') return true;
+      try { return !!b.show(prm || {}); } catch (e) { return false; }
+    })
+    .map(({ b, i }) => ({ pl: pl.id, i, page: String(b.page || ''), label: String(b.label).slice(0, 10), run: typeof b.run === 'function', icon: PLUG_ICONS[b.icon] || '' })));
+}
+/** 프로필 단추의 run({ au, id }): 화면을 열지 않고 바로 하는 일(콕 찌르기 등) */
+async function runPluginProfButton(btn) {
+  const pl = livePlugins().find(x => x.id === btn.dataset.pl);
+  const b = pl && Array.isArray(pl.hooks.profileButtons) ? pl.hooks.profileButtons[Number(btn.dataset.i)] : null;
+  if (!b || typeof b.run !== 'function' || btn.disabled) return;
+  btn.disabled = true;
+  try { await b.run({ au: Number(btn.dataset.au) || 0, id: String(btn.dataset.id || '') }); } catch (e) {
+    if (isAuthErr(e)) { expired(); return; }
+    toast(errMsg(e));
+  } finally { if (btn.isConnected) btn.disabled = false; }
 }
 function pluginProfTabs() {
   // 단추(profileButtons)를 쓰는 플러그인은 탭을 넣지 않습니다(예전 리치와 함께 쓰려고 둘 다 적은 플러그인)
@@ -2716,7 +2765,9 @@ function pluginProfTabs() {
 function renderPluginNav() {
   const box = $('#rail-plugins');
   if (!box) return;
-  const html = pluginMenus().length ? `<button class="nav" data-nav="extras"${navKeyOf(S.view) === 'extras' ? ' aria-current="page"' : ''}><svg><use href="#i-grid"/></svg><span>기타 기능</span></button>` : '';
+  const menus = pluginMenus();
+  const total = Math.min(99, menus.reduce((a, m) => a + m.badge, 0));
+  const html = menus.length ? `<button class="nav" data-nav="extras"${navKeyOf(S.view) === 'extras' ? ' aria-current="page"' : ''}><svg><use href="#i-grid"/></svg><span>기타 기능</span>${badgeHTML(total)}</button>` : '';
   if (box.innerHTML !== html) box.innerHTML = html;
 }
 /** 기타 기능: 플러그인이 더한 메뉴를 설정 목록처럼 */
@@ -2724,7 +2775,7 @@ function renderExtras(el) {
   const list = pluginMenus();
   el.innerHTML = list.length
     ? `<div class="page page-flush extras-page"><div class="set-list">${list.map(m => `<button type="button" data-nav="x:${esc(m.pl)}:${esc(m.page)}"><svg><use href="#${m.icon}"/></svg>
-        <span class="set-text"><b>${esc(m.label)}</b>${m.desc ? `<small>${esc(m.desc)}</small>` : ''}</span><svg class="set-go"><use href="#i-back"/></svg></button>`).join('')}</div></div>`
+        <span class="set-text"><b>${esc(m.label)}</b>${m.desc ? `<small>${esc(m.desc)}</small>` : ''}</span><span class="set-end">${badgeHTML(m.badge)}<svg class="set-go"><use href="#i-back"/></svg></span></button>`).join('')}</div></div>`
     : emptyHTML('기타 기능이 없습니다.', CF ? '디데이·연표 같은 코드 플러그인을 설치하면 여기에 표시됩니다.' : '');
 }
 function renderPluginProfTab() {
@@ -2743,7 +2794,10 @@ function notePlugRev(map) {
   const prev = S.plugRev;
   S.plugRev = map || {};
   if (!prev) return;
-  Object.keys(S.plugRev).filter(k => S.plugRev[k] !== prev[k]).forEach(pluginRemoteChange);
+  Object.keys(S.plugRev).filter(k => S.plugRev[k] !== prev[k]).forEach(id => {
+    pluginOnChange(id, {}); // 어느 화면에 있든 플러그인에게 알림(새 콕 찌르기 알려 주기 등)
+    pluginRemoteChange(id);
+  });
 }
 function pluginRemoteChange(id) {
   if (!$('#modal').hidden) return; // 창에서 고치는 중이면 건드리지 않음(저장하면 다시 그림)
@@ -2796,7 +2850,7 @@ function setCodeState(list) {
   const off = new Set((list || []).filter(x => x && !x.on).map(x => x.id));
   const same = off.size === PLUG.off.size && [...off].every(id => PLUG.off.has(id));
   PLUG.off = off;
-  renderPluginNav();
+  updatePluginBadges();
   // 보고 있던 플러그인 화면·탭의 플러그인이 꺼지거나 켜지면 그 화면을 다시 그림
   if (!same && S.view && (S.view.name === 'plugin' || (S.view.name === 'profile' && S.prof && S.prof.plugin))) {
     go(S.view.name, S.view.params, { replace: true, noHistory: true, restore: true });
@@ -2872,12 +2926,13 @@ function pluginUpdateHTML(u, code) {
     ? ' <span class="pl-update-how">GitHub 저장소의 Actions → [플러그인 모두 업데이트]를 실행하면 바뀝니다.</span>'
     : ` <button type="button" class="btn" data-pl-update="${esc(u.id)}" data-url="${esc(u.url)}">업데이트</button>`}</p>`;
 }
+const PLUG_PERMS = { network: '외부 주소 접속(network)', notify: '멤버에게 앱 알림 보내기(notify)' };
 function pluginCardHTML(p, code, upd) {
   const parts = [];
   if (p.macros && p.macros.length) parts.push('봇 매크로: ' + p.macros.map(n => '[' + n + ']').join(' '));
   if (p.lists && p.lists.length) parts.push('봇 문구 목록: ' + p.lists.map(n => '[' + n + ']').join(' '));
   if (p.themes && p.themes.length) parts.push('테마: ' + p.themes.join(', '));
-  if (code && p.permissions && p.permissions.length) parts.push('권한: ' + p.permissions.join(', '));
+  if (code && p.permissions && p.permissions.length) parts.push('권한: ' + p.permissions.map(x => PLUG_PERMS[x] || x).join(', '));
   if (code && p.requires && p.requires.length) parts.push('함께 필요: ' + p.requires.join(', ') + '(꺼 두면 이 플러그인도 멈춥니다)');
   return `<div class="pl-card${p.on ? '' : ' is-off'}" data-pl="${esc(p.id)}">
     <div class="pl-head"><strong>${esc(p.name)}</strong><span class="pl-ver">${esc(p.version || '')}</span><span class="pl-kind">${code ? '코드형' : '설정형'}</span></div>
@@ -3362,7 +3417,7 @@ function renderMore(el) {
   el.innerHTML = `<div class="menu-list">
     <button type="button" data-nav="bookmarks"><svg><use href="#i-bookmark"/></svg>북마크</button>
     <button type="button" data-nav="aus"><svg><use href="#i-globe"/></svg>구분</button>
-    ${pluginMenus().length ? '<button type="button" data-nav="extras"><svg><use href="#i-grid"/></svg>기타 기능</button>' : ''}
+    ${pluginMenus().length ? `<button type="button" data-nav="extras"><svg><use href="#i-grid"/></svg>기타 기능${badgeHTML(Math.min(99, pluginMenus().reduce((a, m) => a + m.badge, 0)))}</button>` : ''}
     <button type="button" data-nav="archive"><svg><use href="#i-books"/></svg>보관함</button>
     <button type="button" data-nav="backup"><svg><use href="#i-box"/></svg>백업</button>
     <button type="button" data-nav="theme"><svg><use href="#i-palette"/></svg>꾸미기</button>
@@ -6973,6 +7028,7 @@ async function boot(isNew, refresh) {
     else if (peopleChanged) repaintUsers();
     schedulePoll(300);
     liveStart();
+    pluginStart();
     if (STATIC) { setTimeout(syncPush, 2500); setTimeout(ensureBrandIcons, 4000); }
     saveSnap();
     return;
@@ -6997,6 +7053,7 @@ async function boot(isNew, refresh) {
   }
   schedulePoll(500);
   liveStart();
+  pluginStart();
   if (STATIC) { setTimeout(syncPush, 2500); setTimeout(ensureBrandIcons, 4000); }
   saveSnap();
 }
@@ -7096,6 +7153,7 @@ function logoutLocal() {
   S.thread = S.prof = S.notif = S.bm = null;
   S.locked = 0;
   S.pwTemp = false;
+  PLUG.started = false;
   renderNotice();
   setMine(null);
   applyTheme(S.theme); // 로그인 화면은 사이트 기본 꾸미기
@@ -7231,6 +7289,7 @@ function onAct(act, el) {
       if (S.prof && S.prof.tab) prm.tab = S.prof.tab;
       return go('profile', prm, { replace: true, noHistory: false });
     }
+    case 'pl-run': runPluginProfButton(el); break;
     case 'profile-tab': {
       const cur = S.view && S.view.params || {};
       const prm = { uid: cur.uid };

@@ -259,10 +259,18 @@ function auOptions(selected, withAll) {
   const sel = v => (String(v) === String(selected) ? ' selected' : '');
   return (withAll ? `<option value="all"${sel('all')}>모든 구분</option>` : '') +
     `<option value="0"${sel(0)}>기본</option>` +
-    auList().map(a => `<option value="${a.id}"${sel(a.id)}>${esc(a.name)}${a.chat ? ' (채팅)' : ''}</option>`).join('');
+    auList().map(a => `<option value="${a.id}"${sel(a.id)}>${esc(a.name)}${a.chat ? ' (채팅)' : skinFor(a.id) ? ` (${esc(skinFor(a.id).name)})` : ''}</option>`).join('');
 }
 /** 이 세계관을 채팅 형식(말풍선)으로 보기로 했는지. 두 사람 모두에게 같게 적용됩니다 */
 function isChatAu(au) { const a = au ? S.aus.get(au) : null; return !!(a && a.chat); }
+/** 구분의 보기 방식: ''(기본), 'chat'(채팅), 'skin:<플러그인>.<스킨>'(플러그인 형식). lite·예전 서버는 chat만 줍니다 */
+function auView(au) { const a = au ? S.aus.get(au) : null; return a ? String(a.view || (a.chat ? 'chat' : '')) : ''; }
+/** 보기 방식 이름(채팅 형식·플러그인 형식). 기본 형식이거나 꺼진 플러그인의 형식이면 '' */
+function auViewName(au) {
+  if (isChatAu(au)) return '채팅 형식';
+  const sk = skinFor(au);
+  return sk ? sk.name : '';
+}
 
 function relTime(ts) {
   const d = (now() - ts) / 1000;
@@ -480,8 +488,17 @@ function openMedia(btn) {
   const box = btn.closest('.post-media');
   if (!box) return;
   const items = $$('.pm-item img', box).map(img => ({ src: img.dataset.full || img.currentSrc || img.src, alt: img.alt || '' }));
-  if (!items.length) return;
-  let i = Math.max(0, Math.min(items.length - 1, Number(btn.dataset.i) || 0));
+  openLightbox(items, Number(btn.dataset.i) || 0);
+}
+/** 글 번호로 그 글의 이미지를 크게 보기(플러그인 화면 등에서) */
+function openPostMedia(pid, i) {
+  const p = S.posts.get(pid);
+  const items = ((p && p.media) || []).slice(0, 4).map(m => ({ src: mediaSrc(m), alt: m.a || '' }));
+  openLightbox(items, i);
+}
+function openLightbox(items, start) {
+  if (!items || !items.length) return;
+  let i = Math.max(0, Math.min(items.length - 1, Number(start) || 0));
   const back = document.activeElement;
   const lb = document.createElement('div');
   lb.className = 'lightbox';
@@ -722,6 +739,12 @@ async function uploadPostImage(img, purpose) {
 
 function postHTML(p, ctx) {
   ctx = ctx || {};
+  // 플러그인 보기 방식(스킨)을 쓰는 구분의 글: 타임라인·프로필·북마크 목록에서는 스킨의 카드로
+  if (p.id && p.au && !p.deleted && !p.pending && !ctx.inThread && !ctx.compact && !ctx.notif && !ctx.metaLine && !ctx.unsave && !ctx.user) {
+    const sk = skinFor(p.au);
+    const html = sk && typeof sk.hook.card === 'function' ? skinCardHTML(sk, p, ctx) : '';
+    if (html) return html;
+  }
   const u = ctx.user || persona(p.userId, p.au);
   const c = esc(u.color);
   if (p.deleted) {
@@ -805,7 +828,7 @@ function replyLabel(p, parent) {
 }
 /** 타래 안의 원래 글(또는 채팅 메시지)로 옮겨 가 잠깐 강조합니다 */
 function jumpTo(id) {
-  const el = $(`#thread-list .post[data-id="${id}"], #thread-list .msg[data-id="${id}"]`);
+  const el = $(`#thread-list .post[data-id="${id}"], #thread-list .msg[data-id="${id}"], #thread-list [data-post-id="${id}"]`);
   if (!el) { toast('원래 글이 타래에 존재하지 않습니다.'); return; }
   el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   el.classList.remove('flash');
@@ -846,6 +869,11 @@ function linkLines(list) {
   if (list.id === 'feed') arrangeFeed(list);
   const els = $$(':scope > .post', list);
   els.forEach(el => el.classList.remove('ln-top', 'ln-bottom'));
+  // 바로 위 칸이 같은 타래의 글인지(th-cont): 스킨이 '어느 게시물의 댓글'인지 보여 줄지 정할 때 씁니다
+  els.forEach((el, i) => {
+    const p = S.posts.get(+el.dataset.id), q = i ? S.posts.get(+els[i - 1].dataset.id) : null;
+    el.classList.toggle('th-cont', !!(p && q && (q.rootId || q.id) === (p.rootId || p.id)));
+  });
   for (let i = 0; i < els.length - 1; i++) {
     const a = S.posts.get(+els[i].dataset.id);
     const b = S.posts.get(+els[i + 1].dataset.id);
@@ -993,7 +1021,7 @@ function auSub(au) {
   const parts = [auLabel(au)];
   if (!set.length) parts.push('기본 프로필 사용');
   else if (set.length < 3) parts.push(set.join('·') + '만 따로 정함');
-  if (a && a.chat) parts.push('채팅 형식');
+  if (auViewName(au)) parts.push(auViewName(au));
   return parts.join(' · ');
 }
 function auMenuHTML(cur) {
@@ -1499,7 +1527,8 @@ async function deletePost(id) {
 
 function replyTo(id) {
   if (S.view && S.view.name === 'thread' && S.thread && S.thread.ids.indexOf(id) >= 0) {
-    S.thread.replyTo = id;
+    // 스킨 타래에서 첫 글(게시물)에 다는 것은 기본 자리(댓글)라 답글 줄을 띄우지 않음
+    S.thread.replyTo = S.thread.skin && id === S.thread.rootId ? 0 : id;
     updateThreadTarget();
     const ta = $('#thread-tail textarea');
     if (ta) { ta.scrollIntoView({ block: 'center' }); ta.focus(); }
@@ -1765,7 +1794,7 @@ function renderThread(el, params) {
   let shown = false;
   const scrollToStart = () => {
     const t = S.thread;
-    const f = $(`#thread-list .post[data-id="${t.focusId}"], #thread-list .msg[data-id="${t.focusId}"]`);
+    const f = $(`#thread-list .post[data-id="${t.focusId}"], #thread-list .msg[data-id="${t.focusId}"], #thread-list [data-post-id="${t.focusId}"]`);
     if (f && t.focusId !== t.rootId) f.scrollIntoView({ block: 'center' });
     else if (t.chat) window.scrollTo(0, document.documentElement.scrollHeight); // 채팅은 최근 메시지부터
   };
@@ -1830,7 +1859,8 @@ function renderThreadAu() {
   const save = threadSaveBtnHTML();
   if (!S.aus.size && !S.thread.au) { box.innerHTML = save ? `<div class="thread-au">${save}</div>` : ''; return; }
   const name = auName(S.thread.au) || '기본';
-  box.innerHTML = `<div class="thread-au"><span>구분</span><b>${esc(name)}</b>${isChatAu(S.thread.au) ? '<span class="au-mode">채팅 형식</span>' : ''}
+  const mode = auViewName(S.thread.au);
+  box.innerHTML = `<div class="thread-au"><span>구분</span><b>${esc(name)}</b>${mode ? `<span class="au-mode">${esc(mode)}</span>` : ''}
     <button type="button" class="link-btn" data-act="thread-au">변경</button>${save}</div>`;
 }
 // ───────────── 타래 보관(GitHub판 보관함): 사람마다, 고른 타래를 통째로 ─────────────
@@ -1867,7 +1897,7 @@ function openThreadAu() {
   const opts = [{ id: 0, name: '기본' }].concat(auList());
   openModal(modalHead('이 타래의 구분') + `<form class="stack au-choose" id="au-choose">
       <p class="lead">타래의 글 모두(가져온 글 포함)가 선택한 구분으로 옮겨 가고, 그 구분에서 정한 이름·이미지로 보입니다.</p>
-      <div class="checks">${opts.map(a => `<label class="check"><input type="radio" name="au" value="${a.id}"${a.id === cur ? ' checked' : ''}><span>${esc(a.name)}${a.chat ? ' <small>채팅 형식</small>' : ''}</span></label>`).join('')}</div>
+      <div class="checks">${opts.map(a => `<label class="check"><input type="radio" name="au" value="${a.id}"${a.id === cur ? ' checked' : ''}><span>${esc(a.name)}${a.id && auViewName(a.id) ? ` <small>${esc(auViewName(a.id))}</small>` : ''}</span></label>`).join('')}</div>
       <p class="form-err" role="alert"></p>
       <div class="row"><button type="submit" class="btn btn-primary">옮기기</button><button type="button" class="btn" data-act="close">취소</button></div>
     </form>`, card => {
@@ -1910,12 +1940,22 @@ function renderThreadList() {
   if (!list) return;
   const posts = threadPosts();
   const chat = isChatAu(S.thread.au);
-  const was = S.thread.chat;
+  const sk = chat ? null : skinFor(S.thread.au);
+  const skin = sk && typeof sk.hook.thread === 'function' ? sk.key : '';
+  const was = S.thread.chat, wasSkin = S.thread.skin;
   S.thread.chat = chat;
+  S.thread.skin = skin;
   list.classList.toggle('is-chat', chat);
-  if (was !== undefined && was !== chat && $('#thread-tail .composer')) renderThreadComposer(); // 보기 방식이 바뀌면 입력칸 문구도
+  list.classList.toggle('is-skin', !!skin);
+  if (skin) list.dataset.skin = sk.pl; else delete list.dataset.skin;
+  // 보기 방식이 바뀌면 입력칸 문구도
+  if (((was !== undefined && was !== chat) || (wasSkin !== undefined && wasSkin !== skin)) && $('#thread-tail .composer')) renderThreadComposer();
   if (!posts.length) { list.innerHTML = emptyHTML('이 타래의 글이 모두 지워졌습니다.'); return; }
   if (chat) { list.innerHTML = chatHTML(posts); return; }
+  if (skin) {
+    const html = skinThreadHTML(sk, posts);
+    if (html) { list.innerHTML = html; return; }
+  }
   list.innerHTML = posts.map((p, i) => postHTML(p, {
     prevId: i ? posts[i - 1].id : 0, inThread: true, focus: p.id === S.thread.focusId && p.id !== S.thread.rootId,
   })).join('');
@@ -2014,10 +2054,20 @@ function threadTarget() {
   const chosen = S.thread.replyTo && S.posts.get(S.thread.replyTo);
   if (chosen && !chosen.deleted) return chosen;
   S.thread.replyTo = 0;
+  // 스킨이 replyTo: 'root'면 고른 글이 없을 때 첫 글(게시물)에 답글(댓글)
+  const sk = S.thread.skin ? skinFor(S.thread.au) : null;
+  if (sk && sk.hook.replyTo === 'root') {
+    const root = S.posts.get(S.thread.rootId);
+    if (root && !root.deleted && !isTemp(root.id)) return root;
+  }
   return live[live.length - 1] || null;
 }
 function replyingHTML(target) {
   const tu = persona(target.userId, target.au);
+  if (S.thread.skin) {
+    return `<span><b>${esc(tu.displayName)}</b> 님에게 답글 남기는 중</span>` +
+      '<button type="button" class="link-btn" data-act="reply-last">취소</button>';
+  }
   if (S.thread.chat) {
     return `<span><b>${esc(tu.displayName)}</b> 님의 메시지에 답장: ${esc(quoteText(target))}</span>` +
       '<button type="button" class="link-btn" data-act="reply-last">취소</button>';
@@ -2032,11 +2082,13 @@ function renderThreadComposer() {
   if (!target) { tail.innerHTML = ''; return; }
   const key = 'thread.' + S.thread.rootId;
   const chat = !!S.thread.chat;
+  const sc = skinComposer();
+  const quiet = chat || !!sc; // 채팅·스킨: 기본으로 정해진 곳에 달 때는 답글 줄을 숨김
   tail.innerHTML = '<div class="thread-dock" id="thread-dock">' + composerHTML(key, {
-    placeholder: chat ? '메시지 입력' : '이 타래에 이어 쓰기', submitLabel: chat ? '보내기' : '이어 쓰기', au: S.thread.au || 0, grow: true,
+    placeholder: sc ? sc.placeholder : chat ? '메시지 입력' : '이 타래에 이어 쓰기', submitLabel: sc ? sc.submit : chat ? '보내기' : '이어 쓰기', au: S.thread.au || 0, grow: true,
     cw: store.get(K.draft(key) + '.cw') || splitCw(target).cw,
     // 채팅에서는 마지막 메시지에 이어 쓰는 게 기본이라, 특정 메시지에 답장할 때만 줄을 보여 줍니다
-    replyHTML: `<p class="replying" style="--c:${esc(persona(target.userId, target.au).color)}"${chat && !S.thread.replyTo ? ' hidden' : ''}>${replyingHTML(target)}</p>`,
+    replyHTML: `<p class="replying" style="--c:${esc(persona(target.userId, target.au).color)}"${quiet && !S.thread.replyTo ? ' hidden' : ''}>${replyingHTML(target)}</p>`,
   }) + `</div><div class="row thread-save">
       <button type="button" class="link-btn" data-act="thread-export" data-fmt="log">이 타래를 텍스트로 저장</button>
       <button type="button" class="link-btn" data-act="thread-export" data-fmt="html">웹 페이지로 저장</button></div>`;
@@ -2091,8 +2143,9 @@ function updateThreadTarget() {
   if (line) {
     line.style.setProperty('--c', persona(target.userId, target.au).color);
     line.innerHTML = replyingHTML(target);
-    line.hidden = !!(S.thread.chat && !S.thread.replyTo);
+    line.hidden = !!((S.thread.chat || S.thread.skin) && !S.thread.replyTo);
   }
+  if (S.thread.skin) renderThreadList(); // 스킨은 답글을 달 글을 표시해 둘 수 있게 다시 그림
 }
 
 // ───────────── 프로필 ─────────────
@@ -2576,8 +2629,8 @@ function pluginApi(id) {
     toast: msg => toast(String(msg)),
     confirm: (msg, ok) => confirmBox(String(msg), ok || '확인'),
     // ── 화면·구분·멤버 ──
-    /** 구분 목록 [{ id, name, chat }]. 구분 번호 0은 '기본 구분'(구분을 고르지 않은 글) */
-    aus: () => auList().map(a => ({ id: a.id, name: a.name, chat: !!a.chat })),
+    /** 구분 목록 [{ id, name, chat, view }]. view: 보기 방식(''·'chat'·'skin:<플러그인>.<스킨>'). 구분 번호 0은 '기본 구분'(구분을 고르지 않은 글) */
+    aus: () => auList().map(a => ({ id: a.id, name: a.name, chat: !!a.chat, view: auView(a.id) })),
     auName: au => (Number(au) ? auName(Number(au)) : '기본 구분'),
     /** 사이트 멤버 [{ id, handle, displayName, avatarUrl, color }](봇 빼고) */
     members: () => Array.from(S.users.values()).filter(u => u.id > 0).map(u => ({ id: u.id, handle: u.handle, displayName: u.displayName, avatarUrl: u.avatarUrl || '', color: u.color })),
@@ -2627,6 +2680,29 @@ function pluginApi(id) {
     renderExtensions: (name, box, ctx) => renderPluginExtensions(id, name, box, ctx),
     /** 메뉴의 숫자(menu[].badge)를 다시 셉니다. 자료가 바뀐 뒤 부릅니다 */
     updateMenu: () => updatePluginBadges(),
+    // ── 글 그리기·다루기(보기 방식 스킨 등) ──
+    /** 글의 내용 경고와 본문(굵게·기울임 기호 그대로, renderText에 넣는 값): { cw, body } */
+    splitCw: p => { const sp = splitCw(p || {}); return { cw: sp.cw, body: sp.body }; },
+    /** '3분 전' 같은 시간. <time data-ts="…">에 넣으면 30초마다 저절로 고쳐집니다 */
+    relTime: ts => relTime(Number(ts) || 0),
+    fullTime: ts => fullTime(Number(ts) || 0),
+    /** 타임라인용으로 줄인 이미지 주소(크게 볼 때는 mediaUrl) */
+    thumbUrl: m => thumbSrc(m),
+    /** 그 글의 이미지를 화면 가득히(i번째부터) */
+    openMedia: (pid, i) => openPostMedia(Number(pid), Number(i) || 0),
+    /** 내용 경고를 펼쳐 둔 글인지(설정의 '항상 펼치기' 포함)와 펼침 기억 */
+    cwOpen: pid => !!(S.cwOpenAll || S.cwOpen.has(Number(pid))),
+    setCwOpen: (pid, on) => { if (on) S.cwOpen.add(Number(pid)); else S.cwOpen.delete(Number(pid)); },
+    /** 내가 쓴 글인지, 내가 지울 수 있는 글인지(내 봇이 쓴 글 포함) */
+    isMine: p => !!(S.me && p && Number(p.userId) === S.me.id),
+    canDelete: p => !!(S.me && p && (Number(p.userId) === S.me.id || isMyBot(p))),
+    isBookmarked: pid => !!(S.bookmarks && S.bookmarks.has(Number(pid))),
+    /** 북마크 넣기·빼기. 끝나면 북마크했는지(true·false) */
+    bookmark: async pid => { await toggleBookmark(Number(pid)); return !!(S.bookmarks && S.bookmarks.has(Number(pid))); },
+    /** 글에 하는 일: reply(타래 화면이면 입력칸이 그 글에 답글, 아니면 답글 창), thread(타래 열기), edit, delete, share, jump(타래 안의 그 글로 옮겨 가 강조) */
+    postAction: (name, pid) => { const f = SKIN_ACTS[name]; if (f) f(Number(pid)); },
+    /** 이 타래에서 받아 둔 글 수(첫 글·지운 글 빼고) */
+    threadCount: rootId => { let n = 0; rootId = Number(rootId); S.posts.forEach(p => { if (p.rootId === rootId && p.id !== rootId && !p.deleted && !p.pending) n++; }); return Math.max(n, S.kids.get(rootId) || 0); },
     /** 이 기기에만 두는 값(보기 방식 같은 것) */
     local: {
       get: k => { try { return JSON.parse(store.get('rp.pl.' + id + '.' + k)); } catch (e) { return null; } },
@@ -2744,6 +2820,63 @@ function pluginProfButtons(prm) {
     })
     .map(({ b, i }) => ({ pl: pl.id, i, page: String(b.page || ''), label: String(b.label).slice(0, 10), run: typeof b.run === 'function', icon: PLUG_ICONS[b.icon] || '' })));
 }
+// ── 구분 보기 방식(플러그인 스킨): 채팅 형식처럼 구분마다 고르는 형식을 플러그인이 더합니다 ──
+const SKIN_ID_RE = /^[a-z0-9][a-z0-9-]{0,29}$/;
+/** 켜진 플러그인의 보기 방식 [{ key: 'skin:<플러그인>.<스킨>', pl, id, name, desc, hook }] */
+function pluginSkins() {
+  return livePlugins().flatMap(pl => (Array.isArray(pl.hooks.skins) ? pl.hooks.skins : [])
+    .filter(sk => sk && SKIN_ID_RE.test(String(sk.id || '')) && sk.name)
+    .map(sk => ({ key: 'skin:' + pl.id + '.' + sk.id, pl: pl.id, id: String(sk.id), name: String(sk.name).slice(0, 20), desc: String(sk.desc || '').slice(0, 80), hook: sk })));
+}
+/** 이 구분에 쓸 플러그인 스킨. 기본·채팅 형식이거나 그 플러그인이 꺼졌으면 null(기본 형식으로 보임) */
+function skinFor(au) {
+  const v = auView(au);
+  return v.indexOf('skin:') === 0 ? pluginSkins().find(sk => sk.key === v) || null : null;
+}
+/** 타임라인 카드: 스킨의 card(글, 정보)가 돌려준 내용을 글 칸(.post)으로 감쌉니다. 오류·빈 값이면 ''(기본 카드) */
+function skinCardHTML(sk, p, ctx) {
+  let r;
+  try { r = sk.hook.card(p, { au: p.au, showAu: !ctx.hideAu }); } catch (e) { console.error('플러그인 스킨 오류: ' + sk.pl, e); return ''; }
+  const html = typeof r === 'string' ? r : r && typeof r.html === 'string' ? r.html : '';
+  if (!html) return '';
+  const cls = r && typeof r === 'object' && r.cls ? String(r.cls).split(/\s+/).filter(c => /^[a-z][a-z0-9-]{0,40}$/.test(c)) : [];
+  return `<article class="${['post', 'skin-card', 'skin-' + sk.pl].concat(cls).join(' ')}" data-id="${p.id}" style="--c:${esc(persona(p.userId, p.au).color)}">${html}</article>`;
+}
+/** 타래 화면: 스킨의 thread(글 목록, 정보). 오류·빈 값이면 ''(기본 형식) */
+function skinThreadHTML(sk, posts) {
+  try {
+    const r = sk.hook.thread(posts.slice(), { au: S.thread.au || 0, rootId: S.thread.rootId, focusId: S.thread.focusId, replyTo: S.thread.replyTo || 0 });
+    return typeof r === 'string' ? r : '';
+  } catch (e) { console.error('플러그인 스킨 오류: ' + sk.pl, e); return ''; }
+}
+/** 스킨 타래의 입력칸 문구 { placeholder, submit }(스킨이 아니면 null) */
+function skinComposer() {
+  const sk = S.thread && S.thread.skin ? skinFor(S.thread.au) : null;
+  if (!sk) return null;
+  const c = sk.hook.composer || {};
+  return { placeholder: String(c.placeholder || '댓글 달기').slice(0, 30), submit: String(c.submit || '게시').slice(0, 10) };
+}
+/** 구분 설정에서 고를 보기 방식(플러그인 스킨이 있을 때만 고르는 칸으로, 없으면 예전처럼 채팅 형식 체크 칸) */
+function auViewPicker() { return pluginSkins().length > 0 || auList().some(a => auView(a.id).indexOf('skin:') === 0); }
+function auViewOptions(cur) {
+  const opts = [{ v: '', t: '기본 형식' }, { v: 'chat', t: '채팅 형식' }].concat(pluginSkins().map(sk => ({ v: sk.key, t: sk.name })));
+  if (cur && !opts.some(o => o.v === cur)) opts.push({ v: cur, t: '꺼진 플러그인의 형식' });
+  return opts.map(o => `<option value="${esc(o.v)}"${o.v === cur ? ' selected' : ''}>${esc(o.t)}</option>`).join('');
+}
+function auViewDesc(v) {
+  if (v === 'chat') return '타래를 메신저처럼 말풍선으로 표시합니다.';
+  if (v.indexOf('skin:') === 0) { const sk = pluginSkins().find(x => x.key === v); return sk ? sk.desc : '이 형식을 더한 플러그인이 꺼져 있어 기본 형식으로 보입니다.'; }
+  return '타래를 글 목록으로 표시합니다.';
+}
+/** 플러그인 api.postAction: 글에 하는 일 */
+const SKIN_ACTS = {
+  reply: id => replyTo(id),
+  thread: id => { closeModal(); go('thread', { id }); },
+  edit: id => { closeModal(); openEdit(id); },
+  delete: id => { closeModal(); deletePost(id); },
+  share: id => { closeModal(); openShare(id); },
+  jump: id => jumpTo(id),
+};
 /** 프로필 단추의 run({ au, id }): 화면을 열지 않고 바로 하는 일(콕 찌르기 등) */
 async function runPluginProfButton(btn) {
   const pl = livePlugins().find(x => x.id === btn.dataset.pl);
@@ -3437,7 +3570,9 @@ function renderAus(el) {
     <form id="au-new" class="au-new" novalidate>
       <input name="name" maxlength="20" placeholder="새 구분 이름 (예: 현대 AU)" aria-label="새 구분 이름" autocomplete="off">
       <button class="btn btn-primary" type="submit">만들기</button>
-      <label class="check au-new-chat"><input type="checkbox" name="chat"><span>채팅 형식으로 보기 <small>타래를 메신저처럼 말풍선으로 표시합니다. 나중에 변경할 수 있습니다.</small></span></label>
+      ${auViewPicker()
+        ? `<label class="au-new-view">보기 방식 <select name="view">${auViewOptions('')}</select><small>나중에 변경할 수 있습니다.</small></label>`
+        : '<label class="check au-new-chat"><input type="checkbox" name="chat"><span>채팅 형식으로 보기 <small>타래를 메신저처럼 말풍선으로 표시합니다. 나중에 변경할 수 있습니다.</small></span></label>'}
     </form>
     <p class="form-err" role="alert" id="au-err"></p>
     <div class="au-list" id="au-list">${list.length ? list.map(auCardHTML).join('')
@@ -3453,7 +3588,7 @@ function renderAus(el) {
     if (!name) { err.textContent = '구분 이름을 입력해 주세요.'; form.elements.name.focus(); return; }
     btn.disabled = true;
     try {
-      const r = await call('apiSaveAu', S.token, { name, chat: form.elements.chat.checked });
+      const r = await call('apiSaveAu', S.token, form.elements.view ? { name, view: form.elements.view.value } : { name, chat: form.elements.chat.checked });
       setAus(r.aus);
       go('aus', {}, { replace: true, noHistory: true });
       toast(`‘${name}’ 구분을 만들었습니다. 이 구분에서 사용할 프로필을 설정해 보세요.`);
@@ -3463,6 +3598,26 @@ function renderAus(el) {
     } finally { btn.disabled = false; }
   });
   $('#au-list', el).addEventListener('change', async e => {
+    const sel = e.target.closest('select[data-au-view]');
+    if (sel) {
+      const id = +sel.dataset.auView;
+      const a = S.aus.get(id);
+      if (!a) return;
+      const before = auView(id), v = sel.value;
+      const name = (sel.selectedOptions[0] || {}).textContent || '';
+      sel.disabled = true;
+      try {
+        const r = await call('apiSaveAu', S.token, { id, name: a.name, view: v });
+        setAus(r.aus);
+        const hint = sel.closest('.au-view') && $('small', sel.closest('.au-view'));
+        if (hint) hint.textContent = auViewDesc(v) + ' 두 사람 모두에게 적용됩니다.';
+        toast(v ? `‘${a.name}’ 타래를 ${name}으로 표시합니다. 상대 화면에도 함께 적용됩니다.` : `‘${a.name}’ 타래를 원래 형식으로 표시합니다.`);
+      } catch (ex) {
+        sel.value = before;
+        handleErr(ex);
+      } finally { sel.disabled = false; }
+      return;
+    }
     const box = e.target.closest('input[data-au-chat]');
     if (!box) return;
     const id = +box.dataset.auChat;
@@ -3494,7 +3649,9 @@ function auCardHTML(a) {
         <span class="au-person-name"><b>${esc(pr.displayName)}</b><small>@${esc(u.handle)}${set ? '' : ' — 기본 프로필 사용'}</small></span>
         ${mine ? `<button type="button" class="btn" data-act="au-persona" data-au="${a.id}">${set ? '수정' : '프로필 설정'}</button>` : ''}</div>`;
     }).join('')}</div>
-    <label class="check au-chat"><input type="checkbox" data-au-chat="${a.id}"${a.chat ? ' checked' : ''}><span>채팅 형식으로 보기 <small>이 구분의 타래를 메신저처럼 말풍선으로 표시합니다. 두 사람 모두에게 적용됩니다.</small></span></label>
+    ${auViewPicker()
+      ? `<label class="au-view">보기 방식 <select data-au-view="${a.id}">${auViewOptions(auView(a.id))}</select><small>${esc(auViewDesc(auView(a.id)))} 두 사람 모두에게 적용됩니다.</small></label>`
+      : `<label class="check au-chat"><input type="checkbox" data-au-chat="${a.id}"${a.chat ? ' checked' : ''}><span>채팅 형식으로 보기 <small>이 구분의 타래를 메신저처럼 말풍선으로 표시합니다. 두 사람 모두에게 적용됩니다.</small></span></label>`}
     <div class="row"><button type="button" class="link-btn" data-act="home-au-go" data-au="${a.id}">이 구분의 타임라인 보기</button>
       ${pluginAuLinks().map(l => `<button type="button" class="link-btn" data-nav="x:${esc(l.pl)}:${esc(l.page)}" data-au="${a.id}">${esc(l.label)}</button>`).join('')}</div>
   </section>`;
@@ -7244,7 +7401,8 @@ function bindGlobal() {
       return;
     }
     const post = t.closest('.post[data-id]');
-    if (post && !post.closest('.compact') && !post.classList.contains('is-deleted') && !t.closest('a, textarea, input')) {
+    // 단추(플러그인 단추 포함)·입력칸을 누른 것은 글 열기가 아님
+    if (post && !post.closest('.compact') && !post.classList.contains('is-deleted') && !t.closest('a, textarea, input, select, button, label')) {
       if (String(window.getSelection() || '').length) return;
       const id = +post.dataset.id;
       if (!id || isTemp(id)) return;

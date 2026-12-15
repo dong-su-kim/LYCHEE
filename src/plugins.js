@@ -635,10 +635,10 @@ export function pluginCtx(c, id) {
       if (c.ctx && typeof c.ctx.waitUntil === 'function') c.ctx.waitUntil(job);
       return true;
     },
-    /** 구분 목록 [{ id, name }](지운 구분 빼고). 구분 0(기본 구분)은 목록에 없지만 언제나 쓸 수 있음 */
+    /** 구분 목록 [{ id, name, view }](지운 구분 빼고). view: 보기 방식(''·'chat'·'skin:<플러그인>.<스킨>'). 구분 0(기본 구분)은 목록에 없지만 언제나 쓸 수 있음 */
     async aus() {
       const rows = await liveAus(env);
-      return Promise.all(rows.map(async a => ({ id: a.id, name: (await publicAu(env, a)).name })));
+      return Promise.all(rows.map(async a => ({ id: a.id, name: (await publicAu(env, a)).name, view: a.view || '' })));
     },
     /** 있는 구분인지(0 = 기본 구분은 언제나 있음) */
     async auOk(au) {

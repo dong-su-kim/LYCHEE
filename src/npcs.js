@@ -5,7 +5,7 @@
 // NPC 글에 단 답글과 @NPC 멘션 알림은 그 NPC 글을 쓴 멤버에게만 갑니다.
 import { HANDLE_RE, cleanLine, cleanText, cleanUrl, cleanColor } from './util.js';
 import { q, all, batch, BUMP_REV, nextSeq, takeRate } from './db.js';
-import { enc, dec, idx } from './crypto.js';
+import { enc, dec } from './crypto.js';
 import { auth } from './accounts.js';
 
 export const NPC_BASE = -1000;          // 함께 쓰는 NPC n의 글쓴이 번호: -1000 - n
@@ -15,8 +15,23 @@ export const NPCS_SQL = 'SELECT * FROM npcs ORDER BY id';
 const NAME_MAX = 30;
 const BIO_MAX = 300;
 
-/** 쓴 멤버를 가린 표시(같은 멤버면 같은 값). 내 글인지 화면이 알아보는 데만 씁니다 */
-export async function npcTag(env, uid) { return (await idx(env, 'npc-by:' + uid)).slice(2, 14); }
+/**
+ * 글 객체에 숨겨 두는 값(JSON으로 화면에 가지 않음): 쓴 멤버(_by), NPC 때문에 알림을 받는 멤버(_npcTo).
+ * 화면으로 보내기 직전에 forViewer가 받는 사람에게만 npc.mine·mentions를 채웁니다.
+ */
+function hide(p, k, v) { Object.defineProperty(p, k, { value: v, enumerable: false, configurable: true, writable: true }); }
+export function hiddenRecipients(p, list) { hide(p, '_npcTo', list); }
+/** 받는 사람(c.me)에 맞추기: 내가 쓴 NPC 글이면 npc.mine, 내가 NPC 알림을 받는 글이면 mentions에 나를 */
+export function forViewer(c, posts) {
+  const me = c && c.me ? Number(c.me.id) : 0;
+  if (!me || !posts) return posts;
+  for (const p of posts) {
+    if (!p) continue;
+    if (p.npc && p._by === me) p.npc.mine = true;
+    if (p._npcTo && p._npcTo.indexOf(me) >= 0 && p.mentions && p.mentions.indexOf(me) < 0) p.mentions = p.mentions.concat(me).sort((a, b) => a - b);
+  }
+  return posts;
+}
 
 async function readData(env, r) {
   try { return JSON.parse(await dec(env, r.data, 'npc:' + r.id)) || {}; } catch (e) { return {}; }
@@ -48,16 +63,16 @@ export function encOneOff(env, o, postId) {
 export async function npcPost(env, r, p) {
   const npc = Number(r.npc) || 0;
   if (!npc) return;
-  const by = await npcTag(env, Number(r.user_id));
+  hide(p, '_by', Number(r.user_id));
   if (npc > 0) {
     p.userId = NPC_BASE - npc;
-    p.npc = { id: npc, by };
+    p.npc = { id: npc };
     return;
   }
   let d = {};
   try { d = JSON.parse(await dec(env, r.npc_enc, 'post:' + p.id + ':npc')) || {}; } catch (e) { d = {}; }
   p.userId = ONEOFF_BASE - p.id;
-  p.npc = { id: 0, by, name: String(d.name || 'NPC'), avatarUrl: String(d.avatarUrl || ''), color: String(d.color || '#7a7f8c') };
+  p.npc = { id: 0, name: String(d.name || 'NPC'), avatarUrl: String(d.avatarUrl || ''), color: String(d.color || '#7a7f8c') };
 }
 
 const MENTION_TOKEN = /(^|[^A-Za-z0-9_])@([A-Za-z0-9_]{2,20})/g;
@@ -152,3 +167,10 @@ export async function apiDeleteNpc(c, token, npcId) {
   c.changed(Number(res[0][0].n));
   return { id: npcId, npcs: await publicNpcs(env, await all(env, NPCS_SQL)) };
 }
+
+/** 바깥 계정하고만 나눈 가져온 DM(멘션한 사람만 공개, 사이트 멤버 멘션 없음): 가져온 사람에게만 보냅니다 */
+export function hiddenFor(r, uid) {
+  return Number(r.imported) === 1 && String(r.visibility || '') === 'direct' && !r.mentions && Number(r.user_id) !== Number(uid);
+}
+/** SQL 조건(별칭 a: 'p.' 같은 앞붙임). ?는 보는 멤버 번호 */
+export const VISIBLE_SQL = a => `NOT (${a}imported = 1 AND IFNULL(${a}visibility, '') = 'direct' AND ${a}mentions = '' AND ${a}user_id != ?)`;

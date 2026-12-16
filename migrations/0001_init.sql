@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS posts (
   likes TEXT NOT NULL DEFAULT '',          -- 마음을 찍은 멤버 ,1,2,
   npc INTEGER NOT NULL DEFAULT 0,          -- NPC로 올린 글: 함께 쓰는 NPC 번호, 이번 글만 쓴 이름이면 -1(user_id는 쓴 멤버 그대로)
   npc_enc TEXT,                            -- 이번 글만 쓴 NPC 이름·이미지·색(암호문 JSON)
-  event TEXT NOT NULL DEFAULT ''           -- 타래 첫 글의 장소·날짜(사건, 암호문 JSON). 연표에 올라감
+  event TEXT NOT NULL DEFAULT '',          -- 타래 첫 글의 장소·날짜(사건, 암호문 JSON). 연표에 올라감
+  npc_to TEXT NOT NULL DEFAULT ''          -- NPC 글 때문에 알림을 받는 멤버 ,1,2,(mentions와 달리 그 멤버에게만 보냄: NPC를 쓴 사람이 드러나지 않게)
 );
 CREATE INDEX IF NOT EXISTS posts_root ON posts (root_id, created_at);
 CREATE INDEX IF NOT EXISTS posts_rev ON posts (rev);

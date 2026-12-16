@@ -8,6 +8,7 @@ import { enc, idx, b64enc } from './crypto.js';
 import { auth, publicUsers } from './accounts.js';
 import { auId, publicAus } from './aus.js';
 import { rowsToPosts, syncArchiveMentions, applyImportLikes } from './posts.js';
+import { forViewer, hiddenFor, VISIBLE_SQL } from './npcs.js';
 import { helperReady, helperCall, helperConf } from './helper.js';
 import { cleanMedia, r2Keys, driveKeys, knownKeys, encMedia, attachStmt, dropPostMedia, MEDIA_MAX } from './media.js';
 
@@ -291,7 +292,8 @@ export async function apiArchive(c, token, offset, order, filter, au) {
   const res = { threads: [], total: 0, totalAll: 0, posts: 0, mine: 0, nextOffset: 0, importers: 0, filter: 'all' };
   // 묶을 때는 본문 없이 번호·시각만 읽고, 화면에 보낼 첫 글만 풉니다
   const [arch, site] = await batch(env, [
-    q(env, 'SELECT id, user_id, created_at, root_id, au FROM posts WHERE id > ? AND deleted = 0', ARCHIVE_BASE),
+    // 바깥 계정하고만 나눈 남의 DM은 빼고
+    q(env, `SELECT id, user_id, created_at, root_id, au FROM posts WHERE id > ? AND deleted = 0 AND ${VISIBLE_SQL('')}`, ARCHIVE_BASE, me.id),
     q(env, 'SELECT id, user_id, created_at, root_id, au FROM posts WHERE id < ? AND root_id > ? AND deleted = 0', ARCHIVE_BASE, ARCHIVE_BASE),
   ]);
   if (!arch.length) return res;
@@ -330,7 +332,7 @@ export async function apiArchive(c, token, offset, order, filter, au) {
   const page = list.slice(offset, offset + size);
   const heads = page.map(g => (g.root || g.first).id);
   const full = new Map();
-  if (heads.length) (await rowsToPosts(env, await all(env, `SELECT * FROM posts WHERE id IN (${heads.map(() => '?').join(',')})`, ...heads))).forEach(p => full.set(p.id, p));
+  if (heads.length) forViewer(c, await rowsToPosts(env, await all(env, `SELECT * FROM posts WHERE id IN (${heads.map(() => '?').join(',')})`, ...heads))).forEach(p => full.set(p.id, p));
   res.threads = page.map((g, i) => ({ rootId: g.rootId, post: full.get(heads[i]), count: g.count, firstAt: g.firstAt, lastAt: g.lastAt, userIds: Object.keys(g.users).map(Number) }));
   res.nextOffset = offset + size < list.length ? offset + size : 0;
   return res;
@@ -365,8 +367,11 @@ export async function apiExportPage(c, token, cursor) {
   const id = Number(cursor && cursor.id) || 0;
   const size = 1000;
   const rows = await all(env, 'SELECT * FROM posts WHERE deleted = 0 AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at, id LIMIT ?', t, t, id, size + 1);
-  const posts = await rowsToPosts(env, rows.slice(0, size));
-  const out = { posts, next: rows.length > size ? { t: posts[posts.length - 1].createdAt, id: posts[posts.length - 1].id } : null };
+  // 바깥 계정하고만 나눈 남의 DM은 빼고(다음 쪽 표시는 빼기 전 마지막 글로)
+  const pageRows = rows.slice(0, size);
+  const posts = forViewer(c, await rowsToPosts(env, pageRows.filter(r => !hiddenFor(r, c.me.id))));
+  const lastRow = pageRows[pageRows.length - 1];
+  const out = { posts, next: rows.length > size ? { t: Number(lastRow.created_at) || 0, id: Number(lastRow.id) } : null };
   if (!cursor) {
     out.site = c.conf.title;
     out.exportedAt = Date.now();

@@ -31,7 +31,7 @@ const bootA = await call('apiBootstrap', tA, {});
 const bootB = await call('apiBootstrap', tB, {});
 const meA = bootA.me, meB = bootB.me;
 check('설정: NPC 켜짐, NPC 목록 빈 채로', bootA.cfg.npc === true && Array.isArray(bootA.npcs) && bootA.npcs.length === 0, bootA.cfg);
-check('내 NPC 표시(npcBy)가 사람마다 다름', meA.npcBy && meB.npcBy && meA.npcBy !== meB.npcBy, [meA.npcBy, meB.npcBy]);
+check('쓴 멤버를 묶어 볼 수 있는 표시(npcBy)를 보내지 않음', !('npcBy' in meA) && !('npcBy' in meB));
 const au = (await call('apiSaveAu', tA, { name: '제국 AU' })).id;
 
 // ── 1) NPC 만들기 ──
@@ -54,11 +54,13 @@ check('NPC 아이디는 자동봇 아이디로도 못 씀', /NPC가 사용 중/.
 const root = await call('apiCreatePost', tB, '엘레나의 타래 첫 글', 0, 0, '');
 const np = await call('apiCreatePost', tA, '도련님, 손님이 오셨습니다.', root.id, 0, '', null, { id: hans.id });
 check('NPC 글: 글쓴이가 NPC 번호', np.userId === NPC_BASE - hans.id && np.npc && np.npc.id === hans.id, np);
-check('NPC 글: 쓴 사람 표시는 내 npcBy', np.npc.by === meA.npcBy);
+check('NPC 글: 쓴 사람에게만 npc.mine', np.npc.mine === true && !('by' in np.npc));
 check('NPC 글: 쓴 멤버 번호(1)는 안 보냄', JSON.stringify(np).indexOf('"userId":' + meA.id) < 0, np);
 let th = await call('apiThread', tB, root.id);
 const seenB = th.posts.find(p => p.id === np.id);
-check('상대가 볼 때도 NPC로', seenB && seenB.userId === NPC_BASE - hans.id && seenB.npc.by === meA.npcBy && seenB.npc.by !== meB.npcBy, seenB);
+check('상대가 볼 때도 NPC로(mine 없음)', seenB && seenB.userId === NPC_BASE - hans.id && !seenB.npc.mine && !('by' in seenB.npc), seenB);
+const seenA = (await call('apiThread', tA, root.id)).posts.find(p => p.id === np.id);
+check('쓴 사람이 다시 불러오면 npc.mine', seenA && seenA.npc.mine === true, seenA);
 check('답글 알림: 원글 쓴 엘레나에게', (await call('apiNotifications', tB, 0)).posts.some(p => p.id === np.id));
 // 프로필에는 안 나옴
 const profA = await call('apiUserPosts', tB, meA.id, 0);
@@ -74,7 +76,7 @@ check('이번 글만: 이미지 주소는 https만', /https/.test(await fails('a
 check('이번 글만: 이름은 꼭', /이름을 입력/.test(await fails('apiCreatePost', tB, 'x', 0, 0, '', null, { name: ' ' })));
 th = await call('apiThread', tA, root.id);
 const onceSeen = th.posts.find(p => p.id === once.id);
-check('이번 글만 쓴 이름도 다시 불러올 때 그대로(암호화 저장)', onceSeen && onceSeen.npc.name === '지나가던 상인' && onceSeen.npc.by === meB.npcBy, onceSeen);
+check('이번 글만 쓴 이름도 다시 불러올 때 그대로(암호화 저장, 남에게는 mine 없음)', onceSeen && onceSeen.npc.name === '지나가던 상인' && !onceSeen.npc.mine, onceSeen);
 
 // ── 3) 수정·삭제는 쓴 사람만 ──
 check('다른 멤버는 NPC 글 수정 불가', /내 글만/.test(await fails('apiEditPost', tB, np.id, '고침', '')));
@@ -86,6 +88,9 @@ check('다른 멤버는 삭제 불가', !!(await fails('apiDeletePost', tB, np.i
 await sleep(5);
 const rep = await call('apiCreatePost', tB, '들여보내세요.', np.id, 0, '');
 check('NPC 글에 단 답글 → 쓴 로타르에게 알림', (await call('apiNotifications', tA, 0)).posts.some(p => p.id === rep.id));
+const repB = (await call('apiThread', tB, root.id)).posts.find(p => p.id === rep.id);
+const repA = (await call('apiThread', tA, root.id)).posts.find(p => p.id === rep.id);
+check('그 답글의 mentions: 엘레나(남)에게는 로타르가 안 보이고, 로타르에게만 보임', repB.mentions.indexOf(meA.id) < 0 && repA.mentions.indexOf(meA.id) >= 0, [repB.mentions, repA.mentions]);
 check('답하지 않은 멘션에도', (await call('apiUnanswered', tA, 0)).posts.some(p => p.id === rep.id));
 // @hans 멘션: 같은 타래에서 마지막으로 한스로 쓴 멤버(로타르)에게
 await sleep(5);
@@ -106,6 +111,17 @@ const plain = await call('apiCreatePost', tB, '그냥 글', 0, 0, '');
 await call('apiEditPost', tB, plain.id, '그냥 글 @hans', '');
 check('수정해서 넣은 @NPC도 알림', (await call('apiNotifications', tA, 0)).posts.some(p => p.id === plain.id));
 
+// NPC로 자동봇을 부르면, 봇 답글의 mentions에도 부른 멤버가 남에게 안 보임
+const botCall = await call('apiCreatePost', tA, '@bot [1d6]', root.id, 0, '', null, { id: hans.id });
+const botB = (await call('apiThread', tB, root.id)).posts.find(p => p.replyToId === botCall.id && p.userId === -1);
+const botA = (await call('apiThread', tA, root.id)).posts.find(p => p.replyToId === botCall.id && p.userId === -1);
+check('NPC로 부른 봇 답글: 남에게는 부른 멤버가 안 보이고, 부른 사람은 알림을 받음', botB && botB.mentions.indexOf(meA.id) < 0 && botA.mentions.indexOf(meA.id) >= 0
+  && (await call('apiNotifications', tA, 0)).posts.some(p => p.id === botA.id), [botB && botB.mentions, botA && botA.mentions]);
+// 보관함의 '쓴 사람'에도 NPC로 쓴 멤버는 안 들어감
+await call('apiSaveThread', tB, root.id, true);
+const saved = await call('apiSavedThreads', tB, 0, 'saved');
+check('보관함의 쓴 사람: NPC로만 쓴 멤버는 빠짐', saved.threads.length === 1 && saved.threads[0].userIds.indexOf(meA.id) >= 0 === (await call('apiThread', tB, root.id)).posts.some(p => p.userId === meA.id), saved.threads[0].userIds);
+
 // ── 5) 실시간·목록 ──
 const boot = await call('apiBootstrap', tB, {});
 check('처음 받을 때 NPC 목록', boot.npcs.length === 2 && boot.npcs.some(n => n.name === '집사 한스 (늙음)'));
@@ -119,6 +135,12 @@ check('지운 NPC로는 못 씀', /없거나 삭제/.test(await fails('apiCreate
 th = await call('apiThread', tA, root.id);
 check('지운 NPC의 예전 글은 그대로', th.posts.some(p => p.userId === NPC_BASE - hans.id));
 check('지운 NPC의 아이디는 다시 쓸 수 있음', (await call('apiSaveNpc', tA, { name: '새 한스', handle: 'hans' })).npc.handle === 'hans');
+
+// ── 관리 계정에는 NPC 글을 쓴 멤버가 보임 ──
+const adm = await call('apiAdminLogin', 'lychee-test-admin-key-2026');
+const admPosts = (await call('apiAdminPosts', adm.token, 0, 0, false)).posts;
+const admNpc = admPosts.find(p => p.id === np.id);
+check('관리 계정: NPC 글을 쓴 멤버(npcWriter)', admNpc && admNpc.npcWriter === meA.id && admNpc.userId === NPC_BASE - hans.id, admNpc);
 
 // ── 6) 공개 링크: NPC 이름으로 ──
 const pub = await call('apiSetPublic', tA, ep.id, true).catch(e => ({ err: e.message }));

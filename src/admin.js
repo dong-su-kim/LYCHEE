@@ -111,6 +111,7 @@ async function adminPost(env, r) {
   const p = await rowToPost(env, hidden ? Object.assign({}, r, { deleted: 0 }) : r);
   p.hidden = hidden;
   if (r.visibility) p.visibility = String(r.visibility);
+  if (Number(r.npc)) p.npcWriter = Number(r.user_id); // 관리 계정에는 NPC 글을 쓴 멤버도
   return p;
 }
 const adminPosts = (env, rows) => Promise.all(rows.map(r => adminPost(env, r)));

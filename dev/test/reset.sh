@@ -21,7 +21,7 @@ if [ "$OLDDB" = "1" ]; then
 import re
 s=open('migrations/0001_init.sql',encoding='utf-8').read()
 # 마음 칸(likes)·대기열 표(mention_done)·좋아요 가져오기 표(import_likes)도 없던 때
-s=re.sub(r"  media TEXT NOT NULL DEFAULT '',( +-- 붙인 사진 목록[^\n]*)\n  likes [^\n]*\n  npc [^\n]*\n  npc_enc [^\n]*\n  event [^\n]*\n", lambda m: "  media TEXT NOT NULL DEFAULT '' " + m.group(1) + "\n", s)
+s=re.sub(r"  media TEXT NOT NULL DEFAULT '',( +-- 붙인 사진 목록[^\n]*)\n  likes [^\n]*\n  npc [^\n]*\n  npc_enc [^\n]*\n  event [^\n]*\n  npc_to [^\n]*\n", lambda m: "  media TEXT NOT NULL DEFAULT '' " + m.group(1) + "\n", s)
 s=re.sub(r"-- NPC 목록[\s\S]*?deleted INTEGER NOT NULL DEFAULT 0\n\);\n\n", "", s)
 s=re.sub(r"-- 예약 글: [\s\S]*?CREATE INDEX IF NOT EXISTS scheduled_user ON scheduled \(user_id, at\);\n\n", "", s)
 s=s.replace(", ('npc_seq', 0), ('sched_seq', 0)", "")

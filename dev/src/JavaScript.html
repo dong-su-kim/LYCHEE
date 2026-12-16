@@ -825,6 +825,8 @@ function postHTML(p, ctx) {
         ${p.editedAt ? `<span class="edited" title="${fullTime(p.editedAt)}">수정됨</span>` : ''}
         ${p.pub ? '<span class="pub-badge" title="로그인 없이 열람 가능한 게시물입니다.">공개</span>' : ''}
         ${p.imported && !CFG.importFeed ? `<span class="edited" title="${esc(p.sourceUri || '')}">마스토돈에서 가져옴</span>` : ''}
+        ${ctx.readBtn ? `<button type="button" class="link-btn" data-act="read-book" data-id="${ctx.readBtn}">책으로 읽기</button>` : ''}
+        ${ctx.noteBtn ? `<button type="button" class="link-btn" data-act="thread-note" data-id="${ctx.noteBtn}">${ctx.hasNote ? '제목·메모 수정' : '제목·메모'}</button>` : ''}
         ${ctx.unsave ? `<button type="button" class="link-btn" data-act="unsave-thread" data-id="${ctx.unsave}">보관 해제</button>` : ''}
         <span class="spacer"></span>
         ${likeBtnHTML(p)}
@@ -2186,8 +2188,12 @@ function renderThread(el, params) {
     ingest(r.posts);
     if (!shown || !S.thread || S.thread.rootId !== r.rootId || !$('#thread-list')) {
       mount(r.rootId, r.focusId, r.posts.map(p => p.id), r.au);
+      S.thread.note = r.note || null;
+      if (r.note) renderThreadAu();
       return;
     }
+    S.thread.note = r.note || null;
+    if (r.note) renderThreadAu();
     // 먼저 보여 준 화면에 빠진 글만 채웁니다(입력하던 글·스크롤은 그대로)
     const before = S.thread.ids.length;
     const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 80;
@@ -2219,11 +2225,22 @@ function renderThreadAu() {
   const box = $('#thread-au');
   if (!box || !S.thread) return;
   const save = threadSaveBtnHTML();
-  if (!S.aus.size && !S.thread.au) { box.innerHTML = save ? `<div class="thread-au">${save}</div>` : ''; return; }
+  const note = threadNoteHTML();
+  if (!S.aus.size && !S.thread.au) { box.innerHTML = (save ? `<div class="thread-au">${save}</div>` : '') + note; return; }
   const name = auName(S.thread.au) || '기본';
   const mode = auViewName(S.thread.au);
   box.innerHTML = `<div class="thread-au"><span>구분</span><b>${esc(name)}</b>${mode ? `<span class="au-mode">${esc(mode)}</span>` : ''}
-    <button type="button" class="link-btn" data-act="thread-au">변경</button>${save}</div>`;
+    <button type="button" class="link-btn" data-act="thread-au">변경</button>${save}</div>${note}`;
+}
+/** 보관한 타래: 내 제목·메모와 [제목·메모]·[책으로 읽기](나만 봄) */
+function threadNoteHTML() {
+  if (!CFG.threadSaves || !S.thread || isTemp(S.thread.rootId) || !(S.saved && S.saved.has(S.thread.rootId))) return '';
+  const n = S.thread.note || {};
+  return `<div class="thread-note">
+    <div class="tn-text">${n.title ? `<b>${esc(n.title)}</b>` : '<b class="tn-empty">보관한 타래</b>'}${n.memo ? `<p>${esc(n.memo)}</p>` : ''}</div>
+    <div class="tn-acts"><button type="button" class="link-btn" data-act="thread-note" data-id="${S.thread.rootId}">${n.title || n.memo ? '제목·메모 수정' : '제목·메모 넣기'}</button>
+      <button type="button" class="link-btn" data-act="read-book" data-id="${S.thread.rootId}">책으로 읽기</button></div>
+  </div>`;
 }
 // ───────────── 타래 보관(GitHub판 보관함): 사람마다, 고른 타래를 통째로 ─────────────
 function threadSaveBtnHTML() {
@@ -2249,9 +2266,191 @@ async function setThreadSaved(rootId, on) {
     return false;
   }
 }
-function toggleThreadSave() {
+async function toggleThreadSave() {
   if (!S.thread) return;
-  setThreadSaved(S.thread.rootId, !(S.saved && S.saved.has(S.thread.rootId)));
+  const on = !(S.saved && S.saved.has(S.thread.rootId));
+  const n = S.thread.note;
+  if (!on && n && (n.title || n.memo) && !(await confirmBox('보관을 해제하면 이 타래에 넣은 제목·메모도 지워집니다. 해제할까요?', '보관 해제'))) return;
+  if (await setThreadSaved(S.thread.rootId, on)) { if (!on) S.thread.note = null; renderThreadAu(); }
+}
+/** 보관한 타래의 제목·메모(나만 봄). 보관하지 않은 타래면 함께 보관합니다 */
+function noteOf(rootId) {
+  if (S.thread && S.thread.rootId === rootId && S.thread.note) return S.thread.note;
+  const t = S.sv && S.sv.threads.find(x => x.rootId === rootId);
+  return t ? { title: t.title || '', memo: t.memo || '' } : { title: '', memo: '' };
+}
+function openThreadNote(rootId) {
+  const n = noteOf(rootId);
+  openModal(modalHead('제목·메모') + `<form class="stack" id="note-form" novalidate>
+      <p class="hint-line">보관한 타래에 붙이는 제목과 메모입니다. 나에게만 보입니다.</p>
+      <label>제목 <input name="title" maxlength="60" value="${esc(n.title)}" placeholder="예: 북쪽 성문의 겨울" autocomplete="off"></label>
+      <label>메모 <textarea class="field" name="memo" rows="5" maxlength="1000" placeholder="이 타래에 대해 남겨 둘 말">${esc(n.memo)}</textarea></label>
+      <p class="form-err" role="alert"></p>
+      <div class="row"><button type="submit" class="btn btn-primary">저장</button></div>
+    </form>`, card => {
+    const f = $('#note-form', card);
+    f.elements.title.focus();
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = $('[type=submit]', f);
+      btn.disabled = true;
+      try {
+        const r = await call('apiSaveThreadNote', S.token, rootId, f.elements.title.value, f.elements.memo.value);
+        if (!S.saved) S.saved = new Set();
+        S.saved.add(r.rootId);
+        const note = { title: r.title, memo: r.memo };
+        if (S.thread && (S.thread.rootId === rootId || S.thread.rootId === r.rootId)) { S.thread.note = note; renderThreadAu(); }
+        if (S.sv) { const t = S.sv.threads.find(x => x.rootId === rootId || x.rootId === r.rootId); if (t) { Object.assign(t, note); renderSavedList(); } }
+        closeModal();
+        toast('제목·메모를 저장했습니다.');
+      } catch (ex) { $('.form-err', f).textContent = errMsg(ex); } finally { btn.disabled = false; }
+    });
+  });
+}
+
+// ───────────── 책으로 읽기: 타래를 책처럼 쪽을 넘겨 읽기 ─────────────
+// 글을 쓴 순서대로 이어 붙여 화면 크기에 맞춰 쪽을 나눕니다(넓은 화면은 두 쪽씩). 글자 크기·바탕은 이 기기에, 읽던 곳은 타래마다 기억합니다
+const BOOK_SIZES = [15, 16.5, 18, 20, 22.5];
+const BOOK_THEMES = [['paper', '종이'], ['white', '흰 바탕'], ['night', '밤']];
+async function openReader(rootId) {
+  let r;
+  try { r = await call('apiThread', S.token, rootId); } catch (e) { handleErr(e); return; }
+  ingest(r.posts);
+  const posts = r.posts.filter(p => !p.deleted && !isTemp(p.id)).sort((a, b) => (a.createdAt - b.createdAt) || (a.id - b.id));
+  if (!posts.length) { toast('읽을 글이 없습니다.'); return; }
+  const au = r.au || 0;
+  const note = r.note || (S.sv && S.sv.threads.find(x => x.rootId === r.rootId)) || {};
+  const firstLine = (splitCw(posts[0]).body || '').replace(/\*\*|__/g, '').split('\n').map(x => x.trim()).find(Boolean) || '';
+  const title = note.title || firstLine.slice(0, 40) || '타래';
+  const who = [...new Set(posts.map(p => p.userId))].filter(uid => uid !== BOT_ID).map(uid => persona(uid, au).displayName);
+  const key = 'rp.book.' + r.rootId;
+  const prefs = { size: Math.min(4, Math.max(0, Number(store.get('rp.book.size')) || 2)), theme: BOOK_THEMES.some(t => t[0] === store.get('rp.book.theme')) ? store.get('rp.book.theme') : 'paper' };
+  let lastDay = '';
+  const body = posts.map(p => {
+    const u = persona(p.userId, p.au || au);
+    const sp = splitCw(p);
+    const d = new Date(p.createdAt);
+    const day = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`;
+    const dayHTML = day !== lastDay ? `<p class="rd-day">${day}</p>` : '';
+    lastDay = day;
+    const pics = (p.media || []).map(m => `<img class="rd-img" src="${esc(mediaUrl(m))}" alt="${esc(m.a || '')}" loading="lazy" referrerpolicy="no-referrer">`).join('');
+    return `${dayHTML}<section class="rd-post"><p class="rd-who" style="--c:${esc(u.color || '#8a879c')}">${esc(u.displayName)}</p>
+      ${sp.cw ? `<p class="rd-cw">CW · ${esc(sp.cw)}</p>` : ''}${sp.body.trim() ? `<div class="rd-text">${renderText(sp.body)}</div>` : ''}${pics}</section>`;
+  }).join('');
+  const back = document.activeElement;
+  const el = document.createElement('div');
+  el.className = 'reader';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', `${title} 책으로 읽기`);
+  el.tabIndex = -1;
+  el.innerHTML = `<div class="rd-bar">
+      <button type="button" class="rd-btn" data-rd="close" aria-label="닫기">×</button>
+      <p class="rd-title">${esc(title)}</p>
+      <button type="button" class="rd-btn rd-aa" data-rd="prefs" aria-expanded="false" aria-label="글자·바탕">가</button>
+    </div>
+    <div class="rd-prefs" hidden>
+      <div class="rd-row"><span>글자 크기</span><button type="button" class="rd-btn" data-rd="smaller" aria-label="작게">가−</button><button type="button" class="rd-btn" data-rd="bigger" aria-label="크게">가+</button></div>
+      <div class="rd-row"><span>바탕</span>${BOOK_THEMES.map(([k, l]) => `<button type="button" class="rd-theme" data-theme="${k}" aria-pressed="false">${l}</button>`).join('')}</div>
+    </div>
+    <div class="rd-view"><div class="rd-flow">
+      <section class="rd-cover"><p class="rd-kicker">${esc(au ? auName(au) || '' : '')}</p><h1>${esc(title)}</h1>
+        ${note.memo ? `<p class="rd-memo">${esc(note.memo)}</p>` : ''}
+        <p class="rd-meta">${esc(who.join(' · '))}</p>
+        <p class="rd-meta">${esc(dateRange(posts[0].createdAt, posts[posts.length - 1].createdAt))} · 글 ${nf(posts.length)}개</p></section>
+      ${body}
+      <p class="rd-end">끝</p>
+    </div></div>
+    <div class="rd-foot"><button type="button" class="rd-btn" data-rd="prev" aria-label="앞 쪽">‹</button>
+      <input type="range" class="rd-range" min="1" max="1" value="1" aria-label="쪽 이동">
+      <span class="rd-page" aria-live="polite"></span>
+      <button type="button" class="rd-btn" data-rd="next" aria-label="다음 쪽">›</button></div>`;
+  document.body.appendChild(el);
+  document.documentElement.classList.add('reading');
+  const view = $('.rd-view', el), flow = $('.rd-flow', el), range = $('.rd-range', el), label = $('.rd-page', el);
+  const G = 48;
+  let page = 0, pages = 1, step = 0;
+  const apply = () => {
+    el.dataset.theme = prefs.theme;
+    el.style.setProperty('--rd-size', BOOK_SIZES[prefs.size] + 'px');
+    $$('.rd-theme', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.theme === prefs.theme)));
+  };
+  const paint = () => {
+    flow.style.transform = `translateX(${-page * step}px)`;
+    range.value = String(page + 1);
+    label.textContent = `${page + 1} / ${pages}`;
+    try { store.set(key, String(pages > 1 ? page / (pages - 1) : 0)); } catch (e) { /* 기억 못 해도 읽기는 됨 */ }
+  };
+  const layout = keep => {
+    const frac = keep != null ? keep : pages > 1 ? page / (pages - 1) : 0;
+    const w = view.clientWidth, h = view.clientHeight;
+    const cols = w >= 900 ? 2 : 1;
+    flow.style.width = w + 'px';
+    flow.style.height = h + 'px';
+    flow.style.columnWidth = Math.floor((w - (cols - 1) * G) / cols) + 'px';
+    flow.style.columnGap = G + 'px';
+    step = w + G;
+    pages = Math.max(1, Math.ceil((flow.scrollWidth + G - 2) / step));
+    range.max = String(pages);
+    page = Math.min(pages - 1, Math.max(0, Math.round(frac * (pages - 1))));
+    paint();
+  };
+  const go = n => { page = Math.min(pages - 1, Math.max(0, n)); paint(); };
+  const close = () => {
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', onResize);
+    el.remove();
+    document.documentElement.classList.remove('reading');
+    if (back && back.focus) back.focus();
+  };
+  const onKey = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (e.target.closest && e.target.closest('.rd-range')) return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey)) { e.preventDefault(); go(page + 1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || (e.key === ' ' && e.shiftKey)) { e.preventDefault(); go(page - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); go(0); } else if (e.key === 'End') { e.preventDefault(); go(pages - 1); }
+  };
+  let rt = 0;
+  const onResize = () => { clearTimeout(rt); rt = setTimeout(() => layout(), 120); };
+  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize', onResize);
+  el.addEventListener('click', e => {
+    e.stopPropagation(); // 책 안의 멘션 등을 눌러도 뒤의 화면이 바뀌지 않게
+    const b = e.target.closest('button');
+    if (b) {
+      const k = b.dataset.rd;
+      if (k === 'close') close();
+      else if (k === 'prev') go(page - 1);
+      else if (k === 'next') go(page + 1);
+      else if (k === 'prefs') { const p = $('.rd-prefs', el); p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); }
+      else if (k === 'smaller' || k === 'bigger') { prefs.size = Math.min(4, Math.max(0, prefs.size + (k === 'bigger' ? 1 : -1))); store.set('rp.book.size', prefs.size); apply(); layout(); }
+      else if (b.dataset.theme) { prefs.theme = b.dataset.theme; store.set('rp.book.theme', prefs.theme); apply(); }
+      return;
+    }
+    // 쪽 넘기기: 오른쪽 ⅓은 다음, 왼쪽 ⅓은 앞(글자를 고르는 중이면 넘기지 않음)
+    if (!e.target.closest('.rd-view') || String(window.getSelection() || '').length) return;
+    const rc = view.getBoundingClientRect();
+    const x = (e.clientX - rc.left) / rc.width;
+    if (x > 0.66) go(page + 1); else if (x < 0.34) go(page - 1);
+  });
+  range.addEventListener('input', () => go(Number(range.value) - 1));
+  // 밀어서 넘기기
+  let sx = null, sy = 0;
+  view.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') { sx = e.clientX; sy = e.clientY; } });
+  view.addEventListener('pointerup', e => {
+    if (sx == null) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    sx = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.4) go(page + (dx < 0 ? 1 : -1));
+  });
+  apply();
+  const saved = Number(store.get(key));
+  const start = () => layout(Number.isFinite(saved) && saved > 0 ? saved : 0);
+  start();
+  // 글꼴·이미지가 늦게 오면 쪽 수가 바뀌므로 한 번 더
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (el.isConnected) layout(); });
+  $$('.rd-img', el).forEach(img => img.addEventListener('load', () => { if (el.isConnected) onResize(); }, { once: true }));
+  el.focus();
 }
 function openThreadAu() {
   if (!S.thread) return;
@@ -3206,7 +3405,7 @@ function pluginApi(id) {
   };
 }
 // ── 플러그인 화면·메뉴·구분 단추·프로필 탭 ──
-const PLUG_ICONS = { calendar: 'i-calendar', timeline: 'i-timeline', card: 'i-idcard', puzzle: 'i-puzzle', globe: 'i-globe', books: 'i-books', bookmark: 'i-bookmark', poke: 'i-poke', dice: 'i-dice' };
+const PLUG_ICONS = { calendar: 'i-calendar', timeline: 'i-timeline', pin: 'i-pin', card: 'i-idcard', puzzle: 'i-puzzle', globe: 'i-globe', books: 'i-books', bookmark: 'i-bookmark', poke: 'i-poke', dice: 'i-dice' };
 function pluginPage(p) {
   const pl = p && livePlugins().find(x => x.id === p.pl);
   const pages = pl && pl.hooks.pages;
@@ -4983,7 +5182,7 @@ function renderArchiveList() {
     ? emptyHTML('두 사람이 함께 작성한 타래가 아직 없습니다.', '상대도 자신의 마스토돈 아카이브를 가져오면 주고받은 답글이 이어져 이곳에 표시됩니다.')
     : st.threads.length
     ? st.threads.map(t => postHTML(S.posts.get(t.post.id) || t.post, {
-      threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`, noThreadBtn: true,
+      threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`, noThreadBtn: true, readBtn: t.rootId,
     })).join('')
     : emptyHTML('아직 가져온 기록이 없습니다.', '마스토돈 아카이브 파일을 업로드하면 지난 역극을 타래별로 모아 볼 수 있습니다.') +
       '<div class="empty-cta"><button type="button" class="btn btn-primary" data-act="open-import">마스토돈에서 가져오기</button></div>';
@@ -5058,9 +5257,9 @@ function renderSavedList() {
   if (!list) return;
   if (!st.loaded) { list.innerHTML = '<div class="loading">불러오는 중…</div>'; return; }
   list.innerHTML = st.threads.length
-    ? st.threads.map(t => postHTML(S.posts.get(t.post.id) || t.post, {
-      threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`, unsave: t.rootId, noThreadBtn: true,
-    })).join('')
+    ? st.threads.map(t => `<div class="sv-item">${t.title || t.memo ? `<div class="sv-note">${t.title ? `<h3>${esc(t.title)}</h3>` : ''}${t.memo ? `<p>${esc(t.memo)}</p>` : ''}</div>` : ''}${postHTML(S.posts.get(t.post.id) || t.post, {
+      threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`, unsave: t.rootId, noThreadBtn: true, noteBtn: t.rootId, readBtn: t.rootId, hasNote: !!(t.title || t.memo),
+    })}</div>`).join('')
     : st.saved && st.au !== 'all'
     ? emptyHTML(`‘${st.au === '0' ? '기본' : auName(+st.au)}’에 보관한 타래가 없습니다.`)
     : emptyHTML('보관한 타래가 없습니다.', '타래를 열고 위쪽의 ‘타래 보관’을 누르면 타래 전체를 이곳에 모아 둘 수 있습니다. 보관함은 나에게만 보입니다.');
@@ -5068,6 +5267,8 @@ function renderSavedList() {
   if (m) m.innerHTML = st.nextOffset ? '<button type="button" class="btn" data-act="more-saved">타래 더 보기</button>' : '';
 }
 async function unsaveFromList(rootId, btn) {
+  const t = S.sv && S.sv.threads.find(x => x.rootId === rootId);
+  if (t && (t.title || t.memo) && !(await confirmBox('보관을 해제하면 이 타래에 넣은 제목·메모도 지워집니다. 해제할까요?', '보관 해제'))) return;
   if (btn) btn.disabled = true;
   const ok = await setThreadSaved(rootId, false);
   if (btn) btn.disabled = false;
@@ -8391,6 +8592,8 @@ function onAct(act, el) {
     case 'more-saved': return loadSaved(false, el);
     case 'thread-save': return toggleThreadSave();
     case 'unsave-thread': return unsaveFromList(id, el);
+    case 'thread-note': return openThreadNote(id);
+    case 'read-book': return openReader(id);
     case 'clear-import': return clearMyImport();
     case 'run-import': return runImport(el);
     case 'theme-save': return saveTheme(el);

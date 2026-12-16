@@ -40,8 +40,11 @@ export async function decEvent(env, s, postId) {
  * 연표용: 그 구분에서 장소·날짜가 있는 타래(연도가 있는 것). members: 타래에 글을 쓴 멤버(봇·NPC 글은 빼고)
  * excerpt: 첫 글 앞부분(CW 글은 경고 문구만)
  */
-export async function threadEvents(env, au, viewerId) {
-  const rows = (await all(env, "SELECT id, au, event, content, cw, created_at, imported, visibility, mentions, user_id FROM posts WHERE au = ? AND event != '' AND deleted = 0 AND id = root_id ORDER BY id LIMIT 500", Number(au) || 0))
+export async function threadEvents(env, au, viewerId, opts) {
+  opts = opts || {};
+  // au가 'all'이면 모든 구분(장소 보기의 '모든 구분'). places면 연도 없이 장소만 있는 타래도
+  const every = au === 'all';
+  const rows = (await all(env, `SELECT id, au, event, content, cw, created_at, imported, visibility, mentions, user_id FROM posts WHERE ${every ? '' : 'au = ? AND '}event != '' AND deleted = 0 AND id = root_id ORDER BY id LIMIT 500`, ...(every ? [] : [Number(au) || 0])))
     .filter(r => !viewerId || !hiddenFor(r, viewerId)); // 남의 DM 타래는 빼고
   if (!rows.length) return [];
   const ids = rows.map(r => Number(r.id));
@@ -56,7 +59,8 @@ export async function threadEvents(env, au, viewerId) {
   for (const r of rows) {
     const id = Number(r.id);
     const ev = await decEvent(env, r.event, id);
-    if (!ev || ev.year == null) continue;
+    if (!ev) continue;
+    if (opts.places ? !String(ev.place || '').trim() : ev.year == null) continue; // 연표: 연도가 있는 것, 장소 보기: 장소가 있는 것
     const cw = await dec(env, r.cw, 'post:' + id + ':cw');
     const body = cw ? '' : await dec(env, r.content, 'post:' + id);
     const first = String(body || '').replace(/\*\*|__/g, '').split('\n').map(s => s.trim()).find(Boolean) || '';

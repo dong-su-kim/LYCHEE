@@ -5,6 +5,7 @@
 //   Cloudflare Workers는 실행 중에 문자열을 코드로 바꾸지 못하기 때문입니다. 끈 코드 플러그인은 meta 'plugins_off'.
 // - 카탈로그: index.json 목록(기본값은 설정 PLUGIN_CATALOG 하나, 화면에서 추가·삭제한 목록은 meta 'plugin_catalogs'. 예전 한 개짜리는 'plugin_catalog')
 import { threadEvents } from './events.js';
+import { forViewer, hiddenFor } from './npcs.js';
 import { q, first, all, batch, BUMP_REV, REV_NOW, setMetaStmt, delMetaStmt, takeRate, assertOpen } from './db.js';
 import { auth } from './accounts.js';
 import { enc, dec, b64enc, b64dec } from './crypto.js';
@@ -680,7 +681,13 @@ export function pluginCtx(c, id) {
       c.changed(Number(res[1][0].n));
     },
     /** 글 하나 읽기(지운 글은 내용 없이) */
-    async post(postId) { const r = await first(env, 'SELECT * FROM posts WHERE id = ?', Number(postId) || 0); return r ? rowToPost(env, r) : null; },
+    async post(postId) {
+      const r = await first(env, 'SELECT * FROM posts WHERE id = ?', Number(postId) || 0);
+      if (!r || (c.me && hiddenFor(r, c.me.id))) return null; // 바깥 계정하고만 나눈 남의 DM은 없는 글로
+      return forViewer(c, [await rowToPost(env, r)])[0];
+    },
+    /** 부른 사람이 쓴 글인지(NPC로 쓴 글 포함). ctx.post(id)로 받은 글에 씁니다 */
+    isMine(post) { return !!(c.me && post && (Number(post.userId) === c.me.id || (post.npc && post.npc.mine))); },
     /** 이 글을 두 사람 화면에서 다시 받게 합니다(투표 결과가 바뀌었을 때 등) */
     async touchPost(postId) {
       const res = await batch(env, [q(env, BUMP_REV), q(env, `UPDATE posts SET rev = ${REV_NOW} WHERE id = ?`, Number(postId) || 0)]);
@@ -691,6 +698,7 @@ export function pluginCtx(c, id) {
 
 /** 화면으로 보내는 글 목록에 켜진 코드 플러그인의 자료를 붙입니다. 플러그인 하나가 오류를 내도 그 플러그인만 건너뜁니다 */
 export async function decoratePosts(c, posts) {
+  forViewer(c, posts); // 받는 사람에 맞추기(내 NPC 글 표시, NPC 때문에 받는 알림)
   const hooks = CODE_PLUGINS.filter(p => p.server && typeof p.server.decoratePosts === 'function');
   if (!hooks.length || !posts || !posts.length) return posts;
   const off = offFromRows(await all(c.env, "SELECT k, v FROM meta WHERE k = 'plugins_off'"));

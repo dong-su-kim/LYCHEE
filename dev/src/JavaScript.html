@@ -198,7 +198,6 @@ const S = {
   npcs: new Map(),   // 함께 쓰는 NPC(GitHub판)
   npcsSig: '',
   oneOff: new Map(), // 이번 글만 쓴 NPC 이름(글쓴이 번호 → 모습)
-  npcBy: '',         // 내가 쓴 NPC 글의 표시
 };
 
 // ───────────── 작은 도우미 ─────────────
@@ -247,7 +246,7 @@ function setNpcs(list) {
 /** 이 구분의 글에 쓸 수 있는 NPC(지우지 않은 것, 모든 구분용이거나 그 구분용) */
 function npcsFor(au) { return Array.from(S.npcs.values()).filter(n => !n.deleted && (!n.au || n.au === (Number(au) || 0))); }
 /** 내가 쓴 글(NPC로 올린 글 포함): 수정·삭제는 쓴 사람만 */
-function isMine(p) { return !!(S.me && p && (p.userId === S.me.id || (p.npc && p.npc.by && p.npc.by === S.npcBy))); }
+function isMine(p) { return !!(S.me && p && (p.userId === S.me.id || (p.npc && p.npc.mine))); }
 function npcTagHTML(u) { return u && u.npc ? '<span class="bot-tag npc-tag" title="멤버가 NPC로 올린 글">NPC</span>' : ''; }
 function user(id) {
   if (id === BOT_ID) return botUser();
@@ -265,7 +264,7 @@ function byHandle(h) {
 function isMyBot(p) {
   if (p.userId !== BOT_ID || !S.me) return false;
   const parent = S.posts.get(p.replyToId);
-  return !!parent && parent.userId === S.me.id;
+  return !!parent && isMine(parent);
 }
 function others() { return Array.from(S.users.values()).filter(u => S.me && u.id !== S.me.id); }
 
@@ -1384,7 +1383,7 @@ function postNow(form, ctx, text, cw, items, npc, ev) {
   if (npc) {
     temp.npcPick = npc;
     temp.userId = npc.id ? NPC_BASE - npc.id : ONEOFF_BASE - id;
-    temp.npc = npc.id ? { id: npc.id, by: S.npcBy } : { id: 0, by: S.npcBy, name: npc.name, avatarUrl: npc.avatarUrl || '', color: npc.color || NPC_COLOR };
+    temp.npc = npc.id ? { id: npc.id, mine: true } : { id: 0, mine: true, name: npc.name, avatarUrl: npc.avatarUrl || '', color: npc.color || NPC_COLOR };
   }
   if (items && items.length) {
     // 올리는 동안에도 미리 보기로 보여 주고, 다 올라가면 주소만 서버로 보냅니다
@@ -6966,6 +6965,8 @@ function admUser(uid) {
 }
 /** 구분별 이름·이미지·색(구분 프로필이 있으면) */
 function admPersona(p) {
+  // NPC 글: 이번 글만 쓴 이름이면 그 이름, 함께 쓰는 NPC면 번호(관리 화면에는 NPC 목록이 없음)
+  if (p.npc) return { id: p.userId, handle: 'npc', displayName: p.npc.name || ('NPC ' + p.npc.id), avatarUrl: p.npc.avatarUrl || '', color: p.npc.color || NPC_COLOR };
   const base = admUser(p.userId);
   const a = p.au ? (ADM.st.aus || []).find(x => x.id === p.au) : null;
   const pr = a && a.profiles ? a.profiles[p.userId] : null;
@@ -7168,6 +7169,7 @@ function admPostHTML(p, inThread) {
   if (!inThread && p.replyToId) tags.push('답글');
   if (p.imported) tags.push(p.visibility === 'direct' ? '가져온 글(멘션한 사람만)' : '가져온 글');
   if (p.hidden) tags.push('숨김');
+  if (p.npcWriter) tags.push('NPC 글 · 쓴 멤버 @' + admUser(p.npcWriter).handle);
   const focus = inThread && ADM.thread && ADM.thread.focusId === p.id;
   const head = `<header class="post-head"><span class="name"><strong>${esc(u.displayName)}</strong><span class="handle">@${esc(u.handle)}</span></span>
       <time title="${esc(fullTime(p.createdAt))}">${esc(fullTime(p.createdAt))}</time></header>`;
@@ -8001,7 +8003,6 @@ function loadBootstrap(r, merge) {
   setAus(r.aus || []);
   S.npcsSig = '';
   setNpcs(r.npcs || []);
-  S.npcBy = (r.me && r.me.npcBy) || '';
   S.sched = r.sched || { wait: 0, fail: 0 };
   if (!merge) { S.lists = {}; S.auNew = new Set(); }
   if (r.cfg) Object.assign(CFG, r.cfg);

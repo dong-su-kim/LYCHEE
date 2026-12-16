@@ -534,7 +534,7 @@ export function pluginCtx(c, id) {
     randInt,
     now: () => Date.now(),
     /** 그 구분에서 장소·날짜(연도)가 있는 타래 첫 글 [{ postId, au, title, place, era, year, month, day, members, excerpt, at }] */
-    threadEvents: au => threadEvents(env, au),
+    threadEvents: au => threadEvents(env, au, c.me ? c.me.id : 0),
     /** 화면으로 가는 글에 이 플러그인의 자료를 붙입니다(post.ext.<id>) */
     setExt(post, data) { if (post && typeof post === 'object') { post.ext = post.ext || {}; post.ext[id] = data; } },
     kv: {

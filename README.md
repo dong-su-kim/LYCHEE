@@ -425,6 +425,9 @@ PLUGIN_CATALOG = "https://raw.githubusercontent.com/dong-su-kim/LYCHEE-PLUGIN/ma
 
 플러그인 형식, 서버와 화면에서 쓸 수 있는 기능, 카탈로그 게시 방법은 리치 플러그인 모음 저장소(https://github.com/dong-su-kim/LYCHEE-PLUGIN)의 `README.md`에 있습니다.
 
+- 주사위 판정과 결과에 따라 갈라지는 이야기를 묶은 '게임팩'은 시나리오 파일(`pack.json`) 하나로 만듭니다. 형식과 도구는 같은 설명서의 7장, 표준안은 `plugins/gp-north-gate`(북쪽 성문의 밤)입니다.
+- AI에게 플러그인이나 게임팩을 맡길 때 대화 처음에 붙여 넣는 표준 셋업 프롬프트는 같은 설명서의 8장에 있습니다.
+
 ## 8. 설정 변경
 
 설치 후 환경 변수는 두 곳에서 변경합니다.

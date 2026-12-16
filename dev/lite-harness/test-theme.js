@@ -216,6 +216,14 @@ async function setRange(page, name, value) {
   const myBad = await run('apiSaveMyTheme', [tok, { siteTitle: '가로채기', logoUrl: 'https://evil.example/x.png', fonts: [{ id: 'z', name: 'z', family: 'Z', kind: 'css', url: 'https://evil.example/z.css' }], preset: 'auto', type: { body: { font: 'u:z', size: 999 }, ui: {}, display: {} } }]);
   check('my theme: site fields ignored, only site fonts allowed, numbers clamped', myBad.ok && !('siteTitle' in myBad.value.myTheme) && !('fonts' in myBad.value.myTheme) &&
     myBad.value.myTheme.type.body.font === 'gowun-batang' && myBad.value.myTheme.type.body.size === 26, myBad.value);
+  // 화면 밝기·따로 정한 반대 밝기 색(틀린 값은 버림)
+  const pal = { bg: '#ebe2cf', surface: '#f8f2e5', ink: '#3a2e22', muted: '#7a6a58', accent: '#6b4a2b', rule: '#ddd0b6' };
+  const dk = { bg: '#15141c', surface: '#1c1b26', ink: '#ebe9f3', muted: '#a7a3be', accent: '#ffcc00', rule: '#2e2c3c' };
+  const mySch = await run('apiSaveMyTheme', [tok, { preset: 'custom', colors: pal, colors2: dk, scheme: 'system', type: {} }]);
+  check('my theme: light/dark colors and scheme kept', mySch.ok && mySch.value.myTheme.colors2.accent === '#ffcc00' && mySch.value.myTheme.scheme === 'system', mySch.value);
+  const mySchBad = await run('apiSaveMyTheme', [tok, { preset: 'custom', colors: pal, colors2: { bg: 'red' }, scheme: 'often', type: {} }]);
+  check('my theme: bad scheme / second colors dropped', mySchBad.ok && mySchBad.value.myTheme.colors2 === null && mySchBad.value.myTheme.scheme === '', mySchBad.value);
+  await run('apiSaveMyTheme', [tok, { siteTitle: '가로채기', logoUrl: 'https://evil.example/x.png', fonts: [{ id: 'z', name: 'z', family: 'Z', kind: 'css', url: 'https://evil.example/z.css' }], preset: 'auto', type: { body: { font: 'u:z', size: 999 }, ui: {}, display: {} } }]); // 앞의 상태로
   const myBadUrl = await run('apiSaveMyTheme', [tok, { bg: { url: 'javascript:alert(1)' } }]);
   check('my theme: bad background url rejected', !myBadUrl.ok, myBadUrl.message);
   const siteNow = (await run('apiPoll', [tok, 0, -1, null, -1])).value.theme;

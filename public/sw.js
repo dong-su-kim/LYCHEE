@@ -1,6 +1,6 @@
 // 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
-const CACHE = 'rp-2433aef2de';
-const SHELL = ['./', 'index.html', 'app.js?v=2433aef2de', 'style.css?v=2433aef2de', 'config.js?v=2433aef2de', 'app.webmanifest', 'icons/icon-192.png'];
+const CACHE = 'rp-16fbdb4b10';
+const SHELL = ['./', 'index.html', 'app.js?v=16fbdb4b10', 'style.css?v=16fbdb4b10', 'config.js?v=16fbdb4b10', 'app.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));

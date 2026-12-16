@@ -5113,7 +5113,7 @@ function isoDay(ts) { const d = new Date(ts); return `${d.getFullYear()}-${pad(d
 function renderImport(el) {
   el.innerHTML = `<div class="page">
     ${CFG.importFeed
-    ? '<p class="lead">마스토돈 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 글로 가져와 홈과 프로필에 원래 쓴 날짜 순서대로 넣습니다. ‘멘션한 사람만’ 공개한 글은 상대와 주고받은 멘션만 보입니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>'
+    ? '<p class="lead">마스토돈 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 글로 가져와 홈과 프로필에 원래 쓴 날짜 순서대로 넣습니다. ‘멘션한 사람만’ 공개한 글(DM)은 당사자(가져온 사람과 그 글에서 멘션된 멤버)에게만 보입니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>'
     : '<p class="lead">마스토돈 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 보관함으로 가져옵니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>'}
     <p class="lead">아카이브는 마스토돈 설정의 ‘가져오기 및 내보내기 → 데이터 내보내기’에서 요청해 받는 <b>.tar.gz</b> 파일입니다. 압축을 풀었다면 <b>outbox.json</b>과 <b>actor.json</b>을 함께 선택해도 됩니다. 파일은 이 브라우저 안에서만 읽고 선택한 글만 보내며, 사이트에는 암호화하여 저장합니다.</p>
     <label class="drop">
@@ -5548,7 +5548,7 @@ function renderImportOptions() {
       </fieldset>
       <fieldset class="fs"><legend>공개 범위</legend>
         <div class="checks">${Object.keys(VIS_LABEL).map(v => `<label class="check"><input type="checkbox" name="vis" value="${v}"${counts[v] ? '' : ' disabled'}${counts[v] && v !== 'direct' ? ' checked' : ''}><span>${VIS_LABEL[v]} <small>${nf(counts[v])}</small></span></label>`).join('')}</div>
-        ${CFG.importFeed ? '<p class="hint-line">‘멘션한 사람만’ 글은 상대와 주고받은 멘션만 홈과 프로필에 보이고, 다른 계정과 나눈 것은 보이지 않습니다. 상대와 나눈 멘션을 가져오려면 체크하세요.</p>' : ''}
+        ${CFG.importFeed ? '<p class="hint-line">‘멘션한 사람만’ 글(DM)은 당사자(나와 그 글에서 멘션된 멤버)에게만 보이고, 다른 계정하고만 나눈 것은 나만 봅니다. 상대와 나눈 DM을 가져오려면 체크하세요.</p>' : ''}
       </fieldset>
       <fieldset class="fs"><legend>함께 역극한 상대</legend>
         <select name="partner"><option value="">선택 안 함 (모두 가져오기)</option>${m.partners.map(pt => `<option value="${esc(pt.href)}">${esc(pt.acct)} (멘션 ${nf(pt.n)}번)</option>`).join('')}</select>

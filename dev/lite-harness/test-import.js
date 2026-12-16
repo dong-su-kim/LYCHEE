@@ -112,6 +112,12 @@ async function openImport(page, mobile) {
   check('one shared thread', items.length === 1);
   check('thread has 7 posts across both archives', (await A.textContent('#alist .post .post-meta')).includes('글 7개'), await A.textContent('#alist .post .post-meta'));
   check('no [타래 보기] button in archive list (clicking the post opens it)', !(await A.$('#alist [data-act="thread"].link-btn')));
+  await A.click('#alist .post [data-act="read-book"]');
+  await A.waitForSelector('.reader .rd-cover h1');
+  await A.waitForTimeout(300);
+  check('archive: [책으로 읽기] opens the book (cover, all 7 posts, page label)', (await A.$$('.reader .rd-post')).length === 7 && /글 7개/.test(await A.textContent('.rd-cover')) && /^1 \/ \d+$/.test((await A.textContent('.rd-page')).trim()), await A.textContent('.rd-page'));
+  await A.keyboard.press('Escape');
+  await A.waitForFunction(() => !document.querySelector('.reader'));
   check('summary counts all', (await A.textContent('#arch-sum')).includes('가져온 글 9개'), await A.textContent('#arch-sum'));
   await A.screenshot({ path: SHOTS + '/22-archive.png' });
   await A.click('[data-act="arch-filter"][data-filter="all"]');

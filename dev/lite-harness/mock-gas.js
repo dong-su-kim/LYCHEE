@@ -344,6 +344,14 @@
     getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TESTID/exec' }),
     getProjectTriggers: () => triggers.slice(),
     deleteTrigger: t => { triggers.splice(triggers.indexOf(t), 1); },
-    newTrigger: fn => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create: () => { const t = { getHandlerFunction: () => fn }; triggers.push(t); return t; } }) }) }) }),
+    newTrigger: fn => {
+      const make = extra => () => { const t = Object.assign({ getHandlerFunction: () => fn }, extra || {}); triggers.push(t); return t; };
+      return { timeBased: () => ({
+        everyDays: () => ({ atHour: () => ({ create: make() }) }),
+        at: d => ({ create: make({ at: +d }) }),          // 예약 글: 정한 시각 한 번
+        after: ms => ({ create: make({ at: Date.now() + ms }) }),
+      }) };
+    },
   };
+  MOCK.triggers = triggers;
 })(globalThis);

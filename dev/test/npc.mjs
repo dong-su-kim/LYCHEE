@@ -117,6 +117,9 @@ const botB = (await call('apiThread', tB, root.id)).posts.find(p => p.replyToId 
 const botA = (await call('apiThread', tA, root.id)).posts.find(p => p.replyToId === botCall.id && p.userId === -1);
 check('NPC로 부른 봇 답글: 남에게는 부른 멤버가 안 보이고, 부른 사람은 알림을 받음', botB && botB.mentions.indexOf(meA.id) < 0 && botA.mentions.indexOf(meA.id) >= 0
   && (await call('apiNotifications', tA, 0)).posts.some(p => p.id === botA.id), [botB && botB.mentions, botA && botA.mentions]);
+// NPC 글에 답하며 자동봇을 부르면, 부른 사람이 받는 봇 답글(응답)에도 NPC를 쓴 멤버가 드러나지 않음
+const botRe = await call('apiCreatePost', tB, '@bot [1d6]', np.id, 0, '');
+check('NPC 글에 답하며 부른 봇 답글: 응답의 mentions에 NPC 쓴 멤버 없음', botRe.bot && botRe.bot.mentions.indexOf(meA.id) < 0 && botRe.mentions.indexOf(meA.id) < 0, botRe.bot && botRe.bot.mentions);
 // 보관함의 '쓴 사람'에도 NPC로 쓴 멤버는 안 들어감
 await call('apiSaveThread', tB, root.id, true);
 const saved = await call('apiSavedThreads', tB, 0, 'saved');

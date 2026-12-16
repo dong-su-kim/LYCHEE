@@ -685,7 +685,8 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV_NOW}, ${REV_NOW}, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)`,
       bid, BOT_ID, encB, now + 1, id, rootId, mentionStr(botPub), au, encBcw, mentionStr(botHid), id));
       notify.forEach(uid => stmts.push(q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)', uid, bid, bid)));
-      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId, mentions: notify.slice().sort((a, b) => a - b), editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '' };
+      // 화면에는 보는 사람(나) 기준으로: 다른 멤버에게만 보이는 받는 사람(npc_to)은 보내지 않음
+      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId, mentions: botPub.concat(npcPick ? [me.id] : []).sort((a, b) => a - b), editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '' };
     }
   }
   const res = await batch(env, stmts);

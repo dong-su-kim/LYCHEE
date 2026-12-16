@@ -1932,7 +1932,7 @@ const VIEWS = {
   archive: { title: () => '보관함', nav: 'archive', render: renderArchive },
   import: { title: () => '마스토돈에서 가져오기', nav: 'archive', render: renderImport },
   theme: { title: () => '꾸미기', nav: 'theme', render: renderTheme },
-  siteadmin: { title: () => '사이트 관리', nav: 'siteadmin', render: renderSiteAdmin },
+  siteadmin: { title: () => '사이트 관리', nav: 'settings', render: renderSiteAdmin }, // 설정 안의 항목
   aus: { title: () => '구분', nav: 'aus', render: renderAus },
   scheduled: { title: () => '예약된 글', nav: 'more', render: renderScheduled },
   plugins: { title: () => '플러그인', nav: 'more', render: renderPlugins },
@@ -3503,12 +3503,13 @@ function profileFormUser(form) {
     avatarUrl: form.elements.avatarUrl.value.trim(),
   });
 }
-// 설정: 분류 목록 → 분류를 누르면 그 설정만. 구분·플러그인은 각자의 화면으로 바로 갑니다
+// 설정: 분류 목록 → 분류를 누르면 그 설정만. 사이트 관리·구분·플러그인은 각자의 화면으로 바로 갑니다
 const SETTINGS_SECS = [
   { id: 'profile', title: '프로필', icon: 'i-user', sub: () => '이름, 소개, 프로필 항목, 캐릭터 색, 이미지' },
   { id: 'notify', title: '알림', icon: 'i-bell', sub: () => (STATIC ? '앱 알림, 이메일, 알림 조건' : '이메일, 알림 조건') },
   { id: 'device', title: '이 기기', icon: 'i-device', sub: () => 'CW 펼치기, 빠른 시작, 홈 화면에 추가' },
   { id: 'site', title: '사이트', icon: 'i-link', sub: () => ['사이트 주소', CF ? '구글 도우미' : '', mediaOn() ? '이미지 저장 위치' : ''].filter(Boolean).join(', ') },
+  { id: 'siteadmin', title: '사이트 관리', icon: 'i-sliders', nav: 'siteadmin', sub: () => '사이트 이름·로고, 글꼴 추가, 기본 꾸미기' },
   { id: 'bot', title: '자동봇', icon: 'i-dice', show: () => !!CFG.bot, sub: () => '봇 아이디와 이름, 문구 목록' },
   { id: 'aus', title: '구분', icon: 'i-globe', nav: 'aus', sub: () => '구분별 이름·이미지·색' },
   { id: 'plugins', title: '플러그인', icon: 'i-puzzle', nav: 'plugins', show: () => !!CFG.plugins, sub: () => '자동봇 명령, 꾸미기 테마 추가' },
@@ -4869,7 +4870,6 @@ function renderMore(el) {
     <button type="button" data-nav="archive"><svg><use href="#i-books"/></svg>보관함</button>
     <button type="button" data-nav="backup"><svg><use href="#i-box"/></svg>백업</button>
     <button type="button" data-nav="theme"><svg><use href="#i-palette"/></svg>꾸미기</button>
-    <button type="button" data-nav="siteadmin"><svg><use href="#i-sliders"/></svg>사이트 관리</button>
     ${CFG.plugins ? '<button type="button" data-nav="plugins"><svg><use href="#i-puzzle"/></svg>플러그인</button>' : ''}
     <button type="button" data-act="${S.installEvt ? 'install-now' : 'install-help'}"><svg><use href="#i-home"/></svg>${S.installEvt ? '앱 설치' : '홈 화면에 추가'}</button>
     <button type="button" data-nav="settings"><svg><use href="#i-gear"/></svg>설정</button>

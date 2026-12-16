@@ -6416,7 +6416,8 @@ const THEME_DEFAULT = {
 const SAFE_URL = /^https:\/\/[^\s"'<>()\;{}`]+$/;
 const SAFE_LINK = /^https:\/\/[^\s"'<>\\`]+$/;
 const SAFE_FAMILY = /^[\p{L}\p{N} _-]{1,40}$/u;
-const clone = o => JSON.parse(JSON.stringify(o));
+// 값이 없으면(undefined) 그대로 돌려줌: JSON.stringify(undefined)는 글자가 아니라 JSON.parse가 멈춤
+const clone = o => (o === undefined ? undefined : JSON.parse(JSON.stringify(o)));
 
 function hexRgb(h) { const n = parseInt(String(h).slice(1), 16) || 0; return [n >> 16, (n >> 8) & 255, n & 255]; }
 function rgbHex(c) { return '#' + c.map(x => Math.round(Math.max(0, Math.min(255, x))).toString(16).padStart(2, '0')).join(''); }
@@ -6769,7 +6770,8 @@ function rememberBrand(logo, title) {
 // S.theme: 사이트 꾸미기(사이트 이름·로고·추가한 글꼴 + 기본 꾸미기, 두 사람 공용). 로그인 화면도 이것으로 그립니다.
 // S.mine: 내 꾸미기(색·배경·글꼴 고르기·글자 크기와 간격). 없으면(null) 사이트 기본 꾸미기를 씁니다.
 const LOOK_KEYS = ['preset', 'colors', 'colors2', 'scheme', 'bg', 'type'];
-function lookOf(t) { const o = {}; LOOK_KEYS.forEach(k => { o[k] = clone(t[k]); }); return o; }
+// 예전에 저장한 내 꾸미기에는 colors2·scheme이 없음 → null(정하지 않음: 명도 반전, 색의 밝기 그대로). 사이트 꾸미기 값이 섞여 들지 않게
+function lookOf(t) { const o = {}; LOOK_KEYS.forEach(k => { o[k] = t[k] === undefined ? null : clone(t[k]); }); return o; }
 /** 지금 화면에 입힐 꾸미기: 사이트 꾸미기 위에 내 꾸미기 */
 function shownTheme() { return S.token && S.mine ? Object.assign(clone(S.theme), lookOf(S.mine)) : S.theme; }
 function setMine(m) {

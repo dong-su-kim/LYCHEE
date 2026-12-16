@@ -139,6 +139,8 @@ CREATE TABLE IF NOT EXISTS thread_saves (
   user_id INTEGER NOT NULL,
   root_id INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
+  title TEXT NOT NULL DEFAULT '',  -- 보관한 사람만 보는 제목·메모(암호문)
+  memo TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (user_id, root_id)
 );
 CREATE INDEX IF NOT EXISTS thread_saves_time ON thread_saves (user_id, created_at);

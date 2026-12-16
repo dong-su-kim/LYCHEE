@@ -1,0 +1,178 @@
+// 장소 보기 플러그인(GitHub판): 장소만 있는 타래도, 같은 장소는 한 핀, 실제 장소 아님, 지도에서 찍기, 찾기(OpenStreetMap)·1초 간격, 지도 타일 규칙
+// 플러그인을 plugins/에 넣어 묶고 빈 DB로 띄운 뒤 돌리고, 끝나면 다시 비웁니다: node ui-places.js
+const { chromium } = require('/opt/npm-tools/node_modules/playwright');
+const nodeCrypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { execSync, spawnSync } = require('child_process');
+const BASE = 'http://127.0.0.1:8787/';
+const WORKER = '/home/claude/rp-cf/worker';
+const PDIR = path.join(WORKER, 'plugins');
+const SRC = '/home/claude/lychee-plugins/plugins';
+const SHOTS = __dirname + '/shots';
+const results = [];
+const check = (name, cond, extra) => { results.push(!!cond); console.log((cond ? '통과 ' : '실패 ') + name + (!cond && extra !== undefined ? '  ' + JSON.stringify(extra).slice(0, 400) : '')); };
+const api = (fn, ...args) => fetch(BASE + 'api', { method: 'POST', body: JSON.stringify({ fn, args }) }).then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.error); return j.value; });
+const pcall = (tok, fn, ...args) => api('apiPluginCall', tok, 'places', fn, args);
+const pfail = async (tok, fn, ...args) => { try { await pcall(tok, fn, ...args); return ''; } catch (e) { return e.message; } };
+const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).toString('base64'); return (await api('apiSignup', { handle, invite: 'lychee-test-invite-2026', salt, it: 600000, proof: nodeCrypto.pbkdf2Sync(pw, Buffer.from(salt, 'base64'), 600000, 32, 'sha256').toString('base64') })).token; };
+const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'README.md') fs.rmSync(path.join(PDIR, d), { recursive: true, force: true }); };
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+(async () => {
+  // ── 0) 서버 도우미(단위) ──
+  const S = await import(SRC + '/places/server.js');
+  const parsed = S.parseResults(JSON.stringify([{ display_name: '명동, 중구, 서울특별시, 대한민국', lat: '37.5636', lon: '126.9827', type: 'quarter' }, { lat: 'x', lon: 1 }, { display_name: '먼 곳', lat: '95', lon: '0' }]));
+  check('찾기 결과 읽기: 좌표가 맞는 것만', parsed.length === 1 && parsed[0].lat === 37.5636 && parsed[0].name.startsWith('명동') && parsed[0].kind === 'quarter', parsed);
+  check('찾기 결과가 JSON이 아니면 null', S.parseResults('<html>') === null && S.parseResults('{}') === null);
+  check('같은 장소: 띄어쓰기·대소문자 무시', S.normPlace('  서울   명동 ') === '서울 명동' && (await S.placeKey('Paris ')) === (await S.placeKey('paris')));
+  let bad = '';
+  try { S.cleanSpot({ lat: 91, lon: 0 }); } catch (e) { bad = e.message; }
+  check('좌표 검사', /위치/.test(bad) && S.cleanSpot({ lat: '37.1234567', lon: '127', label: ' 가 ' }).lat === 37.123457);
+
+  cleanPlugins();
+  fs.cpSync(SRC + '/places', path.join(PDIR, 'places'), { recursive: true });
+  fs.cpSync(SRC + '/timeline', path.join(PDIR, 'timeline'), { recursive: true });
+  const bld = spawnSync('node', ['tools/build-plugins.mjs'], { cwd: WORKER, encoding: 'utf8' });
+  if (bld.status !== 0) { console.log(bld.stderr); process.exit(1); }
+  execSync('bash ' + __dirname + '/reset.sh', { stdio: 'ignore' });
+  let code = 1;
+  try {
+    const tA = await signup('lothar', 'pw-lothar-1'), tB = await signup('elena', 'pw-elena-1');
+    await api('apiUpdateProfile', tA, { displayName: '로타르', bio: '', avatarUrl: '', headerUrl: '', color: '#8456c2' });
+    const AU = (await api('apiSaveAu', tA, { name: '제국 AU', chat: false })).id;
+    const p1 = await api('apiCreatePost', tA, '명동 거리에서 만났다.', 0, 0, '', null, null, { place: '서울 명동' });
+    const p2 = await api('apiCreatePost', tB, '다시 명동.', 0, 0, '', null, null, { place: '서울  명동', title: '두 번째 만남', year: 2024, month: 5 });
+    const p3 = await api('apiCreatePost', tA, '응접실의 오후.', 0, 0, '', null, null, { place: '라우에 저택 응접실', year: 1023 });
+    const p4 = await api('apiCreatePost', tB, '파리의 밤.', 0, AU, '', null, null, { place: 'Paris' });
+    await api('apiCreatePost', tA, '장소 없는 글', 0, 0, '');
+
+    // ── 1) 서버 ──
+    let L = await pcall(tA, 'list', 'all');
+    const byId = id => L.threads.find(t => t.postId === id);
+    check('장소만 있는 타래도(연도 없이) 모든 구분에서', L.threads.length === 4 && byId(p1.id) && byId(p1.id).year === null && byId(p4.id) && byId(p4.id).au === AU, L.threads.map(t => [t.postId, t.place, t.year]));
+    check('같은 장소 글자는 같은 키', byId(p1.id).key === byId(p2.id).key && byId(p1.id).key !== byId(p3.id).key);
+    check('구분을 고르면 그 구분만', (await pcall(tA, 'list', AU)).threads.map(t => t.postId).join() === String(p4.id));
+    check('연표에는 여전히 연도가 있는 타래만', (await api('apiPluginCall', tA, 'timeline', 'list', [0])).threads.map(t => t.postId).sort().join() === [p2.id, p3.id].sort().join());
+    check('없는 구분', /없는 구분/.test(await pfail(tA, 'list', 999)));
+    await pcall(tB, 'pin', '서울 명동', { lat: 37.5636, lon: 126.9827, label: '명동, 중구, 서울특별시' });
+    await pcall(tA, 'pin', '라우에 저택 응접실', 'none');
+    L = await pcall(tA, 'list', 'all');
+    check('위치 정하기(멤버 누구나): 같은 장소의 타래 모두에', L.spots[byId(p2.id).key] && L.spots[byId(p2.id).key].lat === 37.5636 && L.spots[byId(p3.id).key].none === true, L.spots);
+    check('틀린 좌표는 거절', /위치/.test(await pfail(tA, 'pin', 'Paris', { lat: 'x', lon: 2 })));
+    check('찾기: 두 글자 이상', /두 글자/.test(await pfail(tA, 'search', ' 가 ')));
+    // 시험 환경은 바깥 접속이 막혀 있어 연결 실패 안내가 나와야 함. 연달아 찾으면 1초 간격
+    const t0 = Date.now();
+    const e1 = await pfail(tA, 'search', '서울 명동');
+    const e2 = await pfail(tB, 'search', '부산 해운대');
+    const gap = Date.now() - t0;
+    check('지도 서비스에 닿지 않으면 안내', /연결하지 못했습니다|지도에서 직접/.test(e1), e1);
+    check('사이트 전체에서 1초에 1번까지(두 번째는 기다림)', gap >= 1000 && /연결하지 못했습니다/.test(e2), [gap, e2]);
+
+    // ── 2) 화면 ──
+    const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+    const errors = [];
+    const tiles = [];
+    const open = async (vp, mobile) => {
+      const ctx = await b.newContext({ viewport: vp, isMobile: !!mobile, hasTouch: !!mobile });
+      await ctx.addInitScript(t => localStorage.setItem('rp.token', t), tA);
+      await ctx.route('https://tile.openstreetmap.org/**', r => { tiles.push({ url: r.request().url(), referer: r.request().headers().referer || '' }); r.fulfill({ status: 200, contentType: 'image/png', body: PNG }); });
+      const P = await ctx.newPage();
+      P.on('pageerror', e => errors.push(String(e)));
+      P.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+      await P.goto(BASE);
+      await P.waitForSelector('#feed .post');
+      return P;
+    };
+    const P = await open({ width: 1100, height: 900 });
+    await P.evaluate(() => { location.hash = '#/extras'; });
+    await P.waitForFunction(() => /장소 보기/.test(document.querySelector('#view').textContent), null, { timeout: 8000 }).catch(() => {});
+    check('기타 기능에 ‘장소 보기’', /장소 보기/.test(await P.textContent('#view')) && /타래의 장소를 지도에/.test(await P.textContent('#view')));
+    await P.evaluate(() => { location.hash = '#/x/places/map'; });
+    await P.waitForSelector('.pm-pin');
+    await P.waitForTimeout(500);
+    check('지도에 핀 하나(명동, 타래 2개)', (await P.$$('.pm-pin')).length === 1 && (await P.getAttribute('.pm-pin', 'aria-label')) === '서울 명동: 타래 2개');
+    check('지도 타일: OpenStreetMap 주소, 사이트 주소를 출처로 보냄', tiles.length > 0 && tiles.every(t => /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/.test(t.url) && t.referer.startsWith('http://127.0.0.1:8787')), tiles.slice(0, 2));
+    check('지도에 OpenStreetMap 출처', /OpenStreetMap/.test(await P.textContent('.pm-attr')) && (await P.getAttribute('.pm-attr a', 'href')) === 'https://www.openstreetmap.org/copyright');
+    const side = await P.textContent('.pm-side');
+    check('목록: 지도에 아직 없는 장소(Paris)·있는 장소(명동)·실제 장소 아님(접힘)', /지도에 아직 없는 장소\s*1/.test(side) && /Paris/.test(side) && /지도에 있는 장소\s*1/.test(side) && /실제 장소가 아닌 것\s*1/.test(side), side.replace(/\s+/g, ' ').slice(0, 300));
+    check('요약', /지도에 1곳 · 장소가 있는 타래 4개/.test(await P.textContent('.pm-sum')));
+    // 핀 → 타래 목록 → 타래
+    await P.click('.pm-pin');
+    await P.waitForSelector('.pm-card');
+    const card = await P.textContent('.pm-card');
+    check('핀을 누르면 그 장소의 타래(최근 것부터, 연도·구분)', /서울 명동/.test(card) && /두 번째 만남/.test(card) && /2024년 5월/.test(card) && /명동 거리에서 만났다/.test(card) && (await P.$$('.pm-card .pm-thread')).length === 2, card.replace(/\s+/g, ' '));
+    await P.screenshot({ path: SHOTS + '/places-1-card.png' });
+    await P.click(`.pm-thread[data-open="${p1.id}"]`);
+    await P.waitForSelector(`#thread-list .post[data-id="${p1.id}"]`);
+    check('타래를 누르면 그 타래로', true);
+    await P.goBack();
+    await P.waitForSelector('.pm-pin');
+    // 지도에서 찍기(Paris)
+    await P.click('.pm-row [data-pick]');
+    await P.waitForSelector('.pm-pickbar:not([hidden])');
+    check('찍기: 안내 띠와 십자 표시', /‘Paris’의 위치를 지도에서 누르세요/.test(await P.textContent('.pm-pickbar')) && await P.$eval('.pm-map', e => e.classList.contains('is-picking')));
+    const box = await (await P.$('.pm-map')).boundingBox();
+    await P.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.4);
+    await P.waitForFunction(() => document.querySelectorAll('.pm-pin').length === 2, null, { timeout: 8000 }).catch(() => {});
+    L = await pcall(tB, 'list', 'all');
+    const paris = L.spots[L.threads.find(t => t.postId === p4.id).key];
+    check('지도를 누른 곳에 핀(상대에게도)', (await P.$$('.pm-pin')).length === 2 && paris && Number.isFinite(paris.lat) && !(await P.$eval('.pm-map', e => e.classList.contains('is-picking'))), paris);
+    // 끌기·확대
+    const before = await P.$eval('.pm-pin.is-sel', e => e.style.transform).catch(() => '');
+    await P.mouse.move(box.x + 200, box.y + 200); await P.mouse.down(); await P.mouse.move(box.x + 260, box.y + 240, { steps: 5 }); await P.mouse.up();
+    const after = await P.$eval('.pm-pin.is-sel', e => e.style.transform).catch(() => '');
+    check('끌어서 옮기면 핀도 함께', before && after && before !== after, [before, after]);
+    const tileZ = () => P.$eval('.pm-tiles img', i => Number(i.src.split('/').slice(-3)[0]));
+    const z0 = await tileZ();
+    await P.click('.pm-zoom [data-z="1"]');
+    check('확대 단추', (await tileZ()) === z0 + 1);
+    await P.click('.pm-zoom [data-z="fit"]');
+    // 지도에서 빼기·되돌리기
+    await P.click('.pm-pin.is-sel');
+    await P.click('.pm-go[data-go]');
+    await P.waitForSelector('.pm-card [data-unpin]');
+    await P.click('.pm-card [data-unpin]');
+    await P.waitForSelector('.confirm');
+    await P.click('.confirm [data-c="1"]');
+    await P.waitForFunction(() => document.querySelectorAll('.pm-pin').length === 1, null, { timeout: 8000 }).catch(() => {});
+    check('지도에서 빼면 다시 ‘아직 없는 장소’로', (await P.$$('.pm-pin')).length === 1 && /지도에 아직 없는 장소\s*1/.test(await P.textContent('.pm-side')));
+    await P.click('.pm-none summary');
+    await P.click('.pm-none [data-unpin]');
+    await P.waitForFunction(() => /지도에 아직 없는 장소\s*2/.test(document.querySelector('.pm-side').textContent), null, { timeout: 8000 }).catch(() => {});
+    check('실제 장소 아님 → 되돌리기', /지도에 아직 없는 장소\s*2/.test(await P.textContent('.pm-side')) && !(await P.$('.pm-none')));
+    // 찾기 창(바깥 접속이 막혀 안내)
+    await P.click('.pm-row [data-find]');
+    await P.waitForSelector('.pm-find .form-err, .pm-find .pm-cand', { timeout: 15000 });
+    check('찾기 창: 장소 글자로 바로 찾고, 실패하면 안내와 직접 찍기', (await P.inputValue('.pm-find [name=q]')).length > 0 && /연결하지 못했습니다/.test(await P.textContent('.pm-find')) && !!(await P.$('.pm-find [data-x="pick"]')) && /찾을 말만 보냅니다/.test(await P.textContent('.pm-find')));
+    await P.click('.pm-find [data-x="none"]');
+    await P.waitForFunction(() => /실제 장소가 아닌 것\s*1/.test(document.querySelector('.pm-side').textContent), null, { timeout: 8000 }).catch(() => {});
+    check('찾기 창에서 ‘실제 장소 아님’', /실제 장소가 아닌 것\s*1/.test(await P.textContent('.pm-side')));
+    // 구분 고르기
+    await P.selectOption('.pm-au select', String(AU));
+    await P.waitForFunction(() => /장소가 있는 타래 1개/.test((document.querySelector('.pm-sum') || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
+    check('구분을 고르면 그 구분의 장소만', /Paris/.test(await P.textContent('.pm-side')) && !/명동/.test(await P.textContent('.pm-side')));
+    await P.selectOption('.pm-au select', 'all');
+    await P.waitForFunction(() => /장소가 있는 타래 4개/.test((document.querySelector('.pm-sum') || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
+    check('모든 구분으로 되돌리기', /장소가 있는 타래 4개/.test(await P.textContent('.pm-sum')));
+    // 휴대폰
+    const M = await open({ width: 390, height: 844 }, true);
+    await M.evaluate(() => { location.hash = '#/x/places/map'; });
+    await M.waitForSelector('.pm-pin');
+    await M.waitForTimeout(400);
+    const over = await M.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+    check('휴대폰: 가로로 넘치지 않음', !over);
+    await M.screenshot({ path: SHOTS + '/places-2-mobile.png', fullPage: true });
+    check('스크립트 오류 없음', errors.length === 0, errors);
+    await b.close();
+    code = results.every(Boolean) ? 0 : 1;
+  } catch (e) {
+    console.error(e);
+  } finally {
+    cleanPlugins();
+    spawnSync('node', ['tools/build-plugins.mjs'], { cwd: WORKER });
+  }
+  const ok = results.filter(Boolean).length;
+  console.log(`${ok}/${results.length} 통과`);
+  process.exit(code);
+})();

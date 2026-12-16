@@ -440,18 +440,21 @@ export async function apiSaveThread(c, token, postId, on) {
  */
 export async function apiSavedThreads(c, token, offset, order, au) {
   const env = c.env;
-  const me = await auth(c, token, th => [q(env, `SELECT t.root_id AS saved, t.created_at AS at, p.root_id AS root FROM sessions s
+  const me = await auth(c, token, th => [q(env, `SELECT t.root_id AS saved, t.created_at AS at, t.title, t.memo, p.root_id AS root FROM sessions s
     JOIN thread_saves t ON t.user_id = s.user_id LEFT JOIN posts p ON p.id = t.root_id WHERE s.token_hash = ?`, th)]);
   const savedAt = new Map();
+  const noteOf = new Map(); // 타래 → 제목·메모(암호문)
   const fix = [];
   c.extra[0].forEach(r => {
     const root = Number(r.root) || 0;
     const at = Number(r.at) || 0;
     if (!root) { fix.push(q(env, 'DELETE FROM thread_saves WHERE user_id = ? AND root_id = ?', me.id, Number(r.saved))); return; } // 글이 없어짐
     if ((savedAt.get(root) || 0) < at) savedAt.set(root, at);
+    if ((r.title || r.memo) && !noteOf.has(root)) noteOf.set(root, { title: r.title || '', memo: r.memo || '' });
     if (root !== Number(r.saved)) {
+      // 제목·메모도 함께 옮깁니다
+      fix.push(q(env, 'INSERT OR IGNORE INTO thread_saves (user_id, root_id, created_at, title, memo) VALUES (?, ?, ?, ?, ?)', me.id, root, at, r.title || '', r.memo || ''));
       fix.push(q(env, 'DELETE FROM thread_saves WHERE user_id = ? AND root_id = ?', me.id, Number(r.saved)));
-      fix.push(q(env, 'INSERT OR IGNORE INTO thread_saves (user_id, root_id, created_at) VALUES (?, ?, ?)', me.id, root, at));
     }
   });
   if (fix.length) await batch(env, fix);
@@ -497,8 +500,44 @@ export async function apiSavedThreads(c, token, offset, order, au) {
   }
   const heads = await decoratePosts(c, await rowsToPosts(env, pageList.map(t => byId.get(t.rootId)).filter(Boolean)));
   const headOf = new Map(heads.map(p => [p.rootId, p]));
-  res.threads = pageList.filter(t => headOf.has(t.rootId)).map(t => Object.assign({ post: headOf.get(t.rootId) }, t));
+  res.threads = await Promise.all(pageList.filter(t => headOf.has(t.rootId)).map(async t => Object.assign({ post: headOf.get(t.rootId) }, t, await openNote(env, me.id, noteOf.get(t.rootId)))));
   return res;
+}
+
+// 보관한 타래의 제목·메모: 보관한 사람만 봅니다. 글처럼 암호화하고, 타래 첫 글이 바뀌어도(가져온 기록이 이어짐) 따라가도록 사람 기준으로 묶습니다
+const NOTE_TITLE_MAX = 60;
+const NOTE_MEMO_MAX = 1000;
+async function openNote(env, uid, n) {
+  if (!n) return { title: '', memo: '' };
+  const [title, memo] = await Promise.all([n.title ? dec(env, n.title, 'tsave:' + uid) : '', n.memo ? dec(env, n.memo, 'tsave:' + uid + ':memo') : '']);
+  return { title: String(title || ''), memo: String(memo || '') };
+}
+/** 타래 화면에 붙일 내 제목·메모(보관한 타래만) */
+export async function threadNote(env, uid, rootId) {
+  const r = await first(env, 'SELECT title, memo FROM thread_saves WHERE user_id = ? AND root_id = ?', uid, rootId);
+  return r ? openNote(env, uid, r) : null;
+}
+/** 보관한 타래에 제목·메모 넣기(보관하지 않은 타래면 함께 보관). 둘 다 비우면 지움 */
+export async function apiSaveThreadNote(c, token, postId, title, memo) {
+  postId = Number(postId) || 0;
+  const env = c.env;
+  title = cleanLine(title, NOTE_TITLE_MAX, '제목').trim();
+  memo = cleanText(memo, NOTE_MEMO_MAX, '메모').trim();
+  const me = await auth(c, token, th => [
+    q(env, 'SELECT id, root_id, deleted, imported, visibility, mentions, user_id FROM posts WHERE id = ?', postId),
+    q(env, 'SELECT COUNT(*) AS n FROM sessions s JOIN thread_saves t ON t.user_id = s.user_id WHERE s.token_hash = ?', th),
+  ]);
+  const r = c.extra[0][0];
+  if (!r || hiddenFor(r, me.id)) throw new Error('타래를 찾을 수 없습니다.');
+  const root = Number(r.root_id) || Number(r.id);
+  const [encT, encM] = await Promise.all([title ? enc(env, title, 'tsave:' + me.id) : '', memo ? enc(env, memo, 'tsave:' + me.id + ':memo') : '']);
+  const had = await first(env, 'SELECT 1 AS x FROM thread_saves WHERE user_id = ? AND root_id = ?', me.id, root);
+  if (!had && Number(c.extra[1][0].n) >= SAVE_MAX) throw new Error(`타래는 ${SAVE_MAX.toLocaleString('ko-KR')}개까지 보관할 수 있습니다. 보관함에서 오래된 타래를 정리해 주세요.`);
+  await batch(env, [
+    q(env, 'INSERT OR IGNORE INTO thread_saves (user_id, root_id, created_at) VALUES (?, ?, ?)', me.id, root, Date.now()),
+    q(env, 'UPDATE thread_saves SET title = ?, memo = ? WHERE user_id = ? AND root_id = ?', encT, encM, me.id, root),
+  ]);
+  return { rootId: root, on: true, title, memo };
 }
 
 /** 가져온 글 수(전체·내 것). 가져오기 화면에 보여 줌 */
@@ -526,7 +565,10 @@ export async function apiThread(c, token, postId) {
   const keep = rows.filter(r => !Number(r.deleted) || needed.has(Number(r.id)));
   const posts = await decoratePosts(c, await rowsToPosts(c.env, keep));
   const root = posts.find(p => p.id === rootId);
-  return { rootId, focusId: postId, posts, au: root ? root.au : Number(focus.au) || 0 };
+  const out = { rootId, focusId: postId, posts, au: root ? root.au : Number(focus.au) || 0 };
+  const note = await threadNote(c.env, c.me.id, rootId); // 내가 보관한 타래면 내 제목·메모
+  if (note) out.note = note;
+  return out;
 }
 
 // ───── 바뀐 것 받기 ─────

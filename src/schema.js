@@ -6,6 +6,10 @@ import SCHEMA from '../migrations/0001_init.sql';
 const UPGRADES = [
   "ALTER TABLE posts ADD COLUMN media TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE users ADD COLUMN fields TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE posts ADD COLUMN likes TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE posts ADD COLUMN npc INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE posts ADD COLUMN npc_enc TEXT',
+  "ALTER TABLE posts ADD COLUMN event TEXT NOT NULL DEFAULT ''",
 ];
 
 let DONE = false;

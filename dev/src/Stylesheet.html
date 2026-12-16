@@ -253,8 +253,9 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 }
 .composer textarea:focus { box-shadow: none; }
 .composer textarea::placeholder { color: var(--faint); }
-.composer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding-left: 56px; }
-.composer-foot .foot-gap { margin-right: auto; } /* CW·도구는 왼쪽, 글자 수·보내기는 오른쪽 */
+.composer-foot { display: flex; align-items: center; gap: 12px; padding-left: 56px; }
+/* CW·도구는 왼쪽(폭이 모자라면 여러 줄로), 글자 수·보내기는 오른쪽. 도구가 늘어도 왼쪽이 잘리지 않습니다 */
+.foot-tools { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .count { font-size: 0.8333rem; color: var(--faint); font-variant-numeric: tabular-nums; }
 .count.warn { color: #c07a00; }
 .count.over { color: var(--danger); font-weight: 600; }
@@ -395,6 +396,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
     height: max(160px, calc(var(--vvh, 100vh) * .55)) !important; max-height: none;
   }
   .thread-dock .composer-foot { padding: 4px 0 0; gap: 8px; }
+  .thread-dock .foot-tools { gap: 6px 8px; }
   .thread-dock .count:empty { display: none; }
   .thread-dock .ac { top: auto; bottom: 100%; } /* 멘션 고르기는 위로 펼침 */
   .grow-btn {
@@ -405,8 +407,6 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
   .grow-btn svg { width: 14px; height: 14px; }
   .grow-btn[aria-pressed="true"] { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 35%, var(--rule)); }
   .grow-btn[aria-pressed="true"] svg { transform: rotate(180deg); }
-  .thread-dock .composer-foot .foot-gap { display: none; }
-  .thread-dock .grow-btn { margin-right: auto; } /* CW·크게 보기는 왼쪽, 글자 수·보내기는 오른쪽 */
 }
 .compact { pointer-events: none; padding: 12px 0 4px; }
 .compact .post-actions { display: none; }
@@ -748,7 +748,6 @@ button.persona-chip { cursor: pointer; }
   .thread-dock .persona-chip .link-btn { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .persona-chip, .composer-row > .av { transition: none; } }
-.au-pick + .foot-gap { margin-right: 0; }
 .au-pick span { white-space: nowrap; }
 .composer-foot .btn { flex: none; white-space: nowrap; }
 .thread-au {
@@ -1031,6 +1030,14 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
 .msg-name .bot-tag { vertical-align: 1px; margin-left: 2px; }
 /* 장소·날짜(타래 첫 글, GitHub판) */
 .ev-btn { display: inline-flex; align-items: center; gap: 4px; }
+/* 좁은 휴대폰: 장소·날짜·예약은 아이콘만(이름은 화면 읽기 프로그램과 마우스를 올릴 때) */
+@media (max-width: 400px) {
+  .foot-tools .ev-btn .t, .foot-tools .sched-btn .t, .foot-tools .grow-btn .t {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .foot-tools .ev-btn, .foot-tools .sched-btn, .foot-tools .grow-btn { padding: 0 8px; }
+  .foot-tools { gap: 8px; }
+}
 .ev-btn svg { width: 15px; height: 15px; }
 .ev-field { display: grid; gap: 8px; margin: 0 0 6px; padding: 10px; border-radius: 10px; background: var(--sunk); }
 .ev-field[hidden] { display: none; }

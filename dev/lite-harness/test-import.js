@@ -111,6 +111,7 @@ async function openImport(page, mobile) {
   const items = await A.$$('#alist .post');
   check('one shared thread', items.length === 1);
   check('thread has 7 posts across both archives', (await A.textContent('#alist .post .post-meta')).includes('글 7개'), await A.textContent('#alist .post .post-meta'));
+  check('no [타래 보기] button in archive list (clicking the post opens it)', !(await A.$('#alist [data-act="thread"].link-btn')));
   check('summary counts all', (await A.textContent('#arch-sum')).includes('가져온 글 9개'), await A.textContent('#arch-sum'));
   await A.screenshot({ path: SHOTS + '/22-archive.png' });
   await A.click('[data-act="arch-filter"][data-filter="all"]');

@@ -553,11 +553,13 @@ function openLightbox(items, start) {
   };
   const step = d => { i = (i + d + items.length) % items.length; show(); };
   const close = () => {
+    dropLayer(close);
     lb.remove();
     document.removeEventListener('keydown', onKey, true);
     document.body.style.overflow = $('#modal').hidden ? '' : 'hidden';
     if (back && back.focus) back.focus();
   };
+  pushLayer(close); // 휴대폰의 뒤로 가기로 닫힘
   const onKey = e => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
     else if (many && e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
@@ -828,7 +830,7 @@ function postHTML(p, ctx) {
         ${ctx.readBtn ? `<button type="button" class="link-btn" data-act="read-book" data-id="${ctx.readBtn}">책으로 읽기</button>` : ''}
         ${ctx.noteBtn ? `<button type="button" class="link-btn" data-act="thread-note" data-id="${ctx.noteBtn}">${ctx.hasNote ? '제목·메모 수정' : '제목·메모'}</button>` : ''}
         ${ctx.unsave ? `<button type="button" class="link-btn" data-act="unsave-thread" data-id="${ctx.unsave}">보관 해제</button>` : ''}
-        <span class="spacer"></span>
+        <span class="pa-end">
         ${likeBtnHTML(p)}
         ${bookmarkBtnHTML(p)}
         ${p.id ? `<button type="button" class="link-btn" data-act="share" data-id="${p.id}">공유</button>` : ''}
@@ -836,6 +838,7 @@ function postHTML(p, ctx) {
         ${isMyBot(p) ? `<button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${ctx.notif ? `<button type="button" class="link-btn" data-act="notif-hide" data-id="${p.id}">알림 삭제</button>` : ''}
         ${ctx.todo ? `<button type="button" class="todo-x" data-act="todo-done" data-id="${p.id}" aria-label="대기열에서 빼기" title="대기열에서 빼기">×</button>` : ''}
+        </span>
       </footer>
     </div>
   </article>`;
@@ -1105,6 +1108,7 @@ function closeAuMenu(focusChip) {
   if (!auMenu) return;
   const m = auMenu;
   auMenu = null;
+  dropLayer(m.layer);
   m.el.remove();
   if (m.back) m.back.remove();
   document.removeEventListener('mousedown', m.outside, true);
@@ -1148,7 +1152,9 @@ function openChipMenu(chip, html, titleId, onClick, extraClass) {
     el.style.top = (below + h > window.innerHeight - 8 && r.top - h - 4 > 8 ? r.top - h - 4 : below) + 'px';
   };
   const outside = e => { if (!el.contains(e.target) && !chip.contains(e.target)) closeAuMenu(); };
-  auMenu = { el, back, chip, outside, place };
+  const layer = () => closeAuMenu(true);
+  auMenu = { el, back, chip, outside, place, layer };
+  pushLayer(layer); // 휴대폰의 뒤로 가기로 닫힘
   place();
   window.addEventListener('resize', place);
   document.addEventListener('mousedown', outside, true);
@@ -1792,6 +1798,7 @@ function openModal(html, onOpen, onClose) {
   const m = $('#modal');
   const card = $('.modal-card', m);
   card.innerHTML = html;
+  if (m.hidden) pushLayer(closeModal); // 휴대폰의 뒤로 가기로 닫힘(창 안 내용만 바뀌면 그대로)
   m.hidden = false;
   document.body.style.overflow = 'hidden';
   S.onModalClose = onClose || null;
@@ -1800,6 +1807,7 @@ function openModal(html, onOpen, onClose) {
 function closeModal() {
   const m = $('#modal');
   if (m.hidden) return;
+  dropLayer(closeModal);
   m.hidden = true;
   $('.modal-card', m).innerHTML = '';
   document.body.style.overflow = '';
@@ -1930,6 +1938,7 @@ function navKeyOf(view) { const d = view && VIEWS[view.name]; return !d ? '' : t
 function go(name, params, opts) {
   params = params || {};
   opts = opts || {};
+  if (S.view && isThemeEditor(S.view.name) && name !== S.view.name) S.themeForce = null; // 밝기 미리 보기 끝
   if (S.view && isThemeEditor(S.view.name) && name !== S.view.name && S.themeDirty) {
     S.themeDirty = false;
     S.followSite = false;
@@ -1939,6 +1948,8 @@ function go(name, params, opts) {
     applyTheme(shownTheme()); // 사이트 관리에서는 기본 꾸미기를 보여 주므로 나가면 내 꾸미기로
   }
   const hadView = !!S.view;
+  const prevView = S.view;
+  if (STATIC && S.navD == null) { try { S.navD = history.state && history.state.rp ? history.state.d || 0 : 0; } catch (e) { S.navD = 0; } } // 새로 고침: 이 칸의 번호 그대로
   if (S.view) {
     S.scroll[viewKey(S.view)] = window.scrollY;
     if (opts.root) S.stack = [];
@@ -1947,11 +1958,15 @@ function go(name, params, opts) {
   S.view = { name, params };
   document.documentElement.dataset.view = name;
   if (STATIC && !opts.noHistory) {
-    // 따로 올린 사이트에서는 주소 뒤에 #/post/123 같은 표시를 붙여 뒤로 가기·알림 열기에 씁니다
+    // 따로 올린 사이트에서는 주소 뒤에 #/post/123 같은 표시를 붙이고, 옮긴 화면마다(하단 탭 포함) 기록을 한 칸씩 쌓습니다(아래 뒤로 가기)
     try {
       const h = routeHash(name, params);
-      if (opts.root || opts.replace || !hadView) history.replaceState({ rp: S.stack.length }, '', h);
-      else history.pushState({ rp: S.stack.length }, '', h);
+      const push = prevView && !opts.replace && !opts.histReplace && !sameScreen(prevView.name, prevView.params, name, params);
+      if (push) S.navD = (S.navD || 0) + 1;
+      // b: 이 칸 바로 아래 칸의 화면(쌓을 때만). 화면 위 ← 단추가 주소 기록을 따라 뒤로 갈지 정할 때 씁니다
+      const below = push ? routeHash(prevView.name, prevView.params) : (opts.replace || opts.histReplace) ? '' : ((history.state && history.state.b) || '');
+      const st = { rp: 1, n: name, p: params, d: S.navD || 0, b: below };
+      if (push) history.pushState(st, '', h); else history.replaceState(st, '', h);
     } catch (e) { /* noop */ }
   }
   if (name !== 'thread') S.thread = null;
@@ -1969,14 +1984,80 @@ function go(name, params, opts) {
   v.render(el, params);
   window.scrollTo(0, opts.restore ? (S.scroll[viewKey(S.view)] || 0) : 0);
 }
+/** 화면 위의 ← 단추: 앞 화면(없으면 홈). 따로 올린 사이트에서는 주소 기록도 함께 한 칸 뒤로 */
 function back() {
-  if (STATIC && S.stack.length && history.state && history.state.rp) { history.back(); return; } // popstate가 이어 받음
-  doBack();
+  // 아래 칸이 앞 화면이면 주소 기록도 함께 뒤로(popstate가 이어 받음). 바로 연 글·새로 고침처럼 기록이 다르면 화면만 앞으로
+  const top = S.stack[S.stack.length - 1];
+  const st = STATIC && history.state;
+  if (top && st && st.rp && st.b && st.b === routeHash(top.name, top.params)) { history.back(); return; }
+  if (S.stack.length) doBack(); else go('home', {}, { root: true });
+}
+
+// ── 휴대폰의 뒤로 가기(브라우저 뒤로·앞으로) ──
+// 따로 올린 사이트·설치한 앱에서는 눌러서 옮긴 화면(하단 탭 포함)마다, 눌러서 연 창(이미지 크게 보기·책으로 읽기·목록 창·글쓰기 같은 창)마다
+// 주소 기록을 한 칸씩 쌓습니다. 뒤로 가기는 창을 먼저 닫고, 그다음 앞 화면으로 갑니다. 첫 화면에서 누르면 앱을 닫습니다.
+// 뒤로 가기는 이미 쌓인 칸을 되짚기만 하므로, 사용자 조작 없이 쌓은 칸을 건너뛰는 브라우저 규칙(크롬의 기록 조작 방지)에 걸리지 않습니다.
+// 창을 단추로 닫으면 그 칸은 지금 화면 칸으로 남고, 뒤로 가기로 같은 화면 칸에 오면 한 칸 더 갑니다
+const layers = [];
+let popping = false;
+/** 같은 화면인지: 주소(#/…)로 비교(타래 화면은 열린 뒤 params에 rootId 등을 더하므로 params 그대로는 비교하지 않음) */
+function sameScreen(n1, p1, n2, p2) { return n1 === n2 && routeHash(n1, p1 || {}) === routeHash(n2, p2 || {}); }
+function navState(l, below) {
+  const st = { rp: 1, n: S.view.name, p: S.view.params || {}, d: S.navD || 0, b: below != null ? below : (history.state && history.state.b) || '' };
+  if (l) st.l = l;
+  return st;
+}
+function pushLayer(close) {
+  layers.push(close);
+  // 사용자가 눌러서 연 창만 기록에 남깁니다(저절로 뜬 창까지 쌓으면 브라우저가 건너뛸 수 있음)
+  const ua = navigator.userActivation;
+  if (!STATIC || popping || !S.view || (ua && !ua.isActive)) return;
+  try { S.navD = (S.navD || 0) + 1; history.pushState(navState(layers.length), '', location.href); } catch (e) { /* noop */ }
+}
+function dropLayer(close) {
+  const i = layers.lastIndexOf(close);
+  if (i < 0) return;
+  layers.splice(i, 1);
+  if (!STATIC || popping) return;
+  const st = history.state;
+  if (st && st.rp && (st.l || 0) > layers.length) { try { history.replaceState(Object.assign({}, st, { l: layers.length }), '', location.href); } catch (e) { /* noop */ } }
+}
+/** 주소 기록의 한 칸(화면)으로: 뒤로면 앱이 기억하는 앞 화면(스크롤 그대로), 앞으로면 새로 */
+function openNavState(st, isBack) {
+  const p = st.p || {};
+  if (!VIEWS[st.n] || (st.n === 'profile' && !S.users.has(p.uid))) { go('home', {}, { root: true, noHistory: true }); return; }
+  if (isBack) {
+    const prev = S.stack[S.stack.length - 1];
+    if (prev && sameScreen(prev.name, prev.params, st.n, p)) { S.stack.pop(); go(prev.name, prev.params, { replace: true, restore: true, noHistory: true }); }
+    else go(st.n, p, { root: true, noHistory: true });
+  } else go(st.n, p, { noHistory: true });
+}
+function onNavPop(st) {
+  const isBack = (st.d || 0) < (S.navD || 0);
+  S.navD = st.d || 0;
+  popping = true;
+  let closed = false;
+  try {
+    const want = st.l || 0;
+    while (layers.length > want) {
+      const c = layers[layers.length - 1];
+      try { c(); } catch (e) { /* 이미 닫힘 */ }
+      if (layers[layers.length - 1] === c) layers.pop();
+      closed = true;
+    }
+    if (!want && !$('#modal').hidden) { closeModal(); closed = true; }
+  } finally { popping = false; }
+  if (S.view && sameScreen(st.n, st.p, S.view.name, S.view.params)) {
+    // 창을 단추로 닫고 남은 같은 화면 칸: 그 방향으로 한 칸 더
+    if (!closed) { if (isBack) history.back(); else history.forward(); }
+    return;
+  }
+  openNavState(st, isBack);
 }
 function doBack() {
   const prev = S.stack.pop();
   if (!prev) return go('home', {}, { root: true });
-  go(prev.name, prev.params, { replace: true, restore: true, noHistory: true });
+  go(prev.name, prev.params, { replace: true, restore: true }); // 주소(#/…)도 앞 화면으로
 }
 function routeHash(name, params) {
   if (name === 'thread') return '#/post/' + params.id;
@@ -2002,7 +2083,7 @@ function openHash(h, opts) {
   // 설정의 한 분류를 주소로 바로 열면 뒤로 가기가 분류 목록으로 가도록 목록을 먼저 깝니다
   if (r[0] === 'settings' && r[1].section && !(S.view && S.view.name === 'settings' && !S.view.params.section)) {
     go('settings', {}, opts);
-    go('settings', r[1]);
+    go('settings', r[1], opts && (opts.noHistory || opts.histReplace) ? { noHistory: opts.noHistory, histReplace: opts.histReplace } : undefined);
     return true;
   }
   go(r[0], r[1], opts);
@@ -2281,7 +2362,7 @@ function noteOf(rootId) {
 }
 function openThreadNote(rootId) {
   const n = noteOf(rootId);
-  openModal(modalHead('제목·메모') + `<form class="stack" id="note-form" novalidate>
+  openModal(modalHead('제목·메모') + `<form class="stack modal-body" id="note-form" novalidate>
       <p class="hint-line">보관한 타래에 붙이는 제목과 메모입니다. 나에게만 보입니다.</p>
       <label>제목 <input name="title" maxlength="60" value="${esc(n.title)}" placeholder="예: 북쪽 성문의 겨울" autocomplete="off"></label>
       <label>메모 <textarea class="field" name="memo" rows="5" maxlength="1000" placeholder="이 타래에 대해 남겨 둘 말">${esc(n.memo)}</textarea></label>
@@ -2397,6 +2478,7 @@ async function openReader(rootId) {
   };
   const go = n => { page = Math.min(pages - 1, Math.max(0, n)); paint(); };
   const close = () => {
+    dropLayer(close);
     document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', onResize);
     el.remove();
@@ -2414,6 +2496,7 @@ async function openReader(rootId) {
   const onResize = () => { clearTimeout(rt); rt = setTimeout(() => layout(), 120); };
   document.addEventListener('keydown', onKey, true);
   window.addEventListener('resize', onResize);
+  pushLayer(close); // 휴대폰의 뒤로 가기로 닫힘
   el.addEventListener('click', e => {
     e.stopPropagation(); // 책 안의 멘션 등을 눌러도 뒤의 화면이 바뀌지 않게
     const b = e.target.closest('button');
@@ -5998,7 +6081,7 @@ function presetColors(key) {
 }
 const COLOR_FIELDS = [['bg', '배경'], ['surface', '글 영역'], ['ink', '글자'], ['muted', '흐린 글자'], ['accent', '강조(버튼·링크)'], ['rule', '구분선']];
 const THEME_DEFAULT = {
-  v: 1, preset: 'auto', colors: null, siteTitle: '', showTitle: true, logoUrl: '', icons: null,
+  v: 1, preset: 'auto', colors: null, colors2: null, scheme: '', siteTitle: '', showTitle: true, logoUrl: '', icons: null,
   bg: { url: '', fit: 'cover', fixed: true, dim: 0, panel: 100 },
   fonts: [],
   type: { body: { font: 'gowun-batang', size: 16.5, line: 1.75, track: 0 }, ui: { font: 'ibm-plex', size: 15, track: 0 }, display: { font: 'gowun-batang' } },
@@ -6022,6 +6105,94 @@ function normHex(v) {
   if (/^#[0-9a-f]{3}$/.test(v)) v = '#' + v.slice(1).split('').map(c => c + c).join('');
   return /^#[0-9a-f]{6}$/.test(v) ? v : '#888888';
 }
+// ── 밝은 화면·어두운 화면 ──
+// 꾸미기의 색(colors)은 한쪽 밝기의 색이고, 다른 쪽(colors2)은 따로 정하지 않으면 명도를 뒤집어 만듭니다.
+// 명도는 사람 눈에 고르게 보이는 OKLCH로 뒤집고(색상·채도는 그대로), 흐린 글자·강조는 글 영역 위에서 읽힐 만큼 대비(4.5)를 맞춥니다
+const srgbLin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+const linSrgb = v => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+function hexLch(hex) {
+  const [r, g, b] = hexRgb(normHex(hex)).map(srgbLin);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const q = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * q;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * q;
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * q, Math.hypot(A, B), Math.atan2(B, A)];
+}
+function lchHex(L, C, h) {
+  L = Math.max(0, Math.min(1, L));
+  const rgb = c => {
+    const A = c * Math.cos(h), B = c * Math.sin(h);
+    const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+    const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+    const q = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3;
+    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * q, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * q, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * q];
+  };
+  let x = rgb(C);
+  for (let i = 0; i < 24 && !x.every(v => v >= -0.0005 && v <= 1.0005); i++) x = rgb(C *= 0.85); // 화면에 낼 수 없는 색은 채도를 줄여서
+  return rgbHex(x.map(v => linSrgb(Math.max(0, Math.min(1, v)))));
+}
+function contrastHex(a, b) { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+// 밝은 바탕(명도 0.97) ↔ 어두운 바탕(0.2), 진한 글자(0.25) ↔ 밝은 글자(0.93)를 잇는 직선으로 뒤집습니다
+const toDarkL = L => Math.max(0.12, Math.min(0.97, 0.2 + (0.97 - L) * 1.014));
+const toLightL = L => Math.max(0.15, Math.min(1, 0.97 - (L - 0.2) / 1.014));
+/** 색 조합을 반대 밝기(to: 'dark'|'light')로 */
+function invertPalette(p, to) {
+  const f = to === 'dark' ? toDarkL : toLightL;
+  const lc = {};
+  COLOR_FIELDS.forEach(([k]) => { lc[k] = hexLch(p[k]); });
+  // 흰색·검정처럼 색기가 없는 칸은 바탕의 색기를 빌려 와 혼자 회색으로 뜨지 않게
+  const tint = k => (lc[k][1] < 0.012 ? [lc.bg[1], lc.bg[2]] : [lc[k][1], lc[k][2]]);
+  const o = {};
+  const bgL = f(lc.bg[0]);
+  o.bg = lchHex(bgL, lc.bg[1], lc.bg[2]);
+  // 글 영역은 어느 밝기에서든 바탕보다 조금 밝게(떠 있는 느낌 그대로), 구분선은 글 영역과의 차이를 그대로
+  const sL = Math.min(1, bgL + Math.max(0.02, Math.abs(lc.surface[0] - lc.bg[0])));
+  o.surface = lchHex(sL, ...tint('surface'));
+  const dr = Math.max(0.05, Math.abs(lc.surface[0] - lc.rule[0]));
+  o.rule = lchHex(to === 'dark' ? sL + dr : sL - dr, ...tint('rule'));
+  o.ink = lchHex(f(lc.ink[0]), lc.ink[1], lc.ink[2]);
+  ['muted', 'accent'].forEach(k => {
+    let L = f(lc[k][0]);
+    let c = lchHex(L, lc[k][1], lc[k][2]);
+    for (let i = 0; i < 50 && contrastHex(c, o.surface) < 4.5; i++) c = lchHex(L += to === 'dark' ? 0.015 : -0.015, lc[k][1], lc[k][2]);
+    o[k] = c;
+  });
+  return o;
+}
+const MQ_DARK = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+const deviceDark = () => !!(MQ_DARK && MQ_DARK.matches);
+/** 리치 기본 색(Stylesheet의 :root와 같은 값). ‘늘 밝게·늘 어둡게’에서 기기 설정과 다르게 보일 때 씁니다 */
+const BUILTIN_LOOK = {
+  light: { bg: '#f7f1f0', surface: '#ffffff', ink: '#2a1f21', muted: '#7b6a6d', accent: '#b93f47', rule: '#ece2e1', sunk: '#faf6f5', faint: '#a8989b', 'accent-ink': '#ffffff', danger: '#a3122a' },
+  dark: { bg: '#1b1516', surface: '#241c1e', ink: '#f2e9e9', muted: '#b9a8aa', accent: '#f2998a', rule: '#3a2f31', sunk: '#2b2325', faint: '#806f72', 'accent-ink': '#1b1516', danger: '#ff7d93' },
+};
+const SCHEMES = ['system', 'light', 'dark'];
+function paletteDark(c) { return luminance(normHex(c.bg)) < 0.2; }
+/** 화면 밝기: 'system'(기기 설정 따라가기)·'light'·'dark'. 예전 꾸미기(값 없음)는 리치 기본이면 기기 설정, 고른 색이면 그 색의 밝기 그대로 */
+function themeScheme(t) {
+  if (t && SCHEMES.indexOf(t.scheme) >= 0) return t.scheme;
+  return !t || t.preset === 'auto' || !t.colors ? 'system' : paletteDark(t.colors) ? 'dark' : 'light';
+}
+/** 밝은 화면·어두운 화면 색. set은 직접(또는 고른 조합으로) 정한 쪽, 아니면 명도 반전 */
+function themePalettes(t) {
+  if (!t || t.preset === 'auto' || !t.colors) return { light: BUILTIN_LOOK.light, dark: BUILTIN_LOOK.dark, builtin: true, base: '', set: { light: true, dark: true } };
+  const base = paletteDark(t.colors) ? 'dark' : 'light';
+  const other = base === 'dark' ? 'light' : 'dark';
+  const o = { builtin: false, base, set: {} };
+  o[base] = t.colors;
+  o[other] = t.colors2 || invertPalette(t.colors, other);
+  o.set[base] = true;
+  o.set[other] = !!t.colors2;
+  return o;
+}
+/** 지금 쓸 밝기(꾸미기 화면에서는 고르고 있는 쪽을 미리 보기) */
+function themeMode(t) {
+  if (S.themeForce) return S.themeForce;
+  const sc = themeScheme(t);
+  return sc === 'system' ? (deviceDark() ? 'dark' : 'light') : sc;
+}
+
 /** 로그인 화면 제목: 기본 이름(리치)일 때만 영문 이름을 붙여요. 사이트 이름을 바꾸면 그 이름이 그대로 나와요 */
 function authTitle(t) { return t === '리치' ? '리치-LYCHEE' : t; }
 function siteTitle() { return (S.themeShown && S.themeShown.siteTitle) || CFG.title; }
@@ -6088,11 +6259,18 @@ function applyTheme(t) {
   t = t || THEME_DEFAULT;
   S.themeShown = t;
   const st = document.documentElement.style;
-  if (t.preset === 'auto' || !t.colors) {
-    COLOR_VARS.forEach(v => st.removeProperty(v));
+  const mode = themeMode(t);
+  const pals = themePalettes(t);
+  document.documentElement.dataset.scheme = mode;
+  if (pals.builtin && mode === (deviceDark() ? 'dark' : 'light')) {
+    COLOR_VARS.forEach(v => st.removeProperty(v)); // 리치 기본을 기기와 같은 밝기로: Stylesheet가 알아서
+  } else if (pals.builtin) {
+    const b = BUILTIN_LOOK[mode];
+    Object.keys(b).forEach(k => st.setProperty('--' + k, b[k]));
+    st.setProperty('color-scheme', mode);
   } else {
-    const c = t.colors;
-    const dark = luminance(c.bg) < 0.2;
+    const c = pals[mode];
+    const dark = mode === 'dark';
     COLOR_FIELDS.forEach(([k]) => st.setProperty('--' + k, normHex(c[k])));
     st.setProperty('--sunk', mixHex(c.surface, c.ink, 0.045));
     st.setProperty('--faint', mixHex(c.muted, c.surface, 0.35));
@@ -6189,7 +6367,7 @@ function absUrl(u) { try { return u ? new URL(u, location.href).href : ''; } cat
 /** 홈 화면 아이콘 배경: 사이트 기본 꾸미기의 배경색(자동이면 밝은 바탕) */
 function iconBg(t) {
   const c = t && t.preset !== 'auto' && t.colors ? normHex(t.colors.bg) : '';
-  return /^#[0-9a-f]{6}$/.test(c) ? c : '#f7f1f0';
+  return /^#[0-9a-f]{6}$/.test(c) ? c : '#f7f1f0'; // 기준 색의 바탕(어두운 색으로 꾸몄으면 아이콘도 어둡게)
 }
 function loadImageSrc(src) {
   return new Promise((resolve, reject) => {
@@ -6264,7 +6442,7 @@ function rememberBrand(logo, title) {
 // ───────────── 사이트 꾸미기와 내 꾸미기 ─────────────
 // S.theme: 사이트 꾸미기(사이트 이름·로고·추가한 글꼴 + 기본 꾸미기, 두 사람 공용). 로그인 화면도 이것으로 그립니다.
 // S.mine: 내 꾸미기(색·배경·글꼴 고르기·글자 크기와 간격). 없으면(null) 사이트 기본 꾸미기를 씁니다.
-const LOOK_KEYS = ['preset', 'colors', 'bg', 'type'];
+const LOOK_KEYS = ['preset', 'colors', 'colors2', 'scheme', 'bg', 'type'];
 function lookOf(t) { const o = {}; LOOK_KEYS.forEach(k => { o[k] = clone(t[k]); }); return o; }
 /** 지금 화면에 입힐 꾸미기: 사이트 꾸미기 위에 내 꾸미기 */
 function shownTheme() { return S.token && S.mine ? Object.assign(clone(S.theme), lookOf(S.mine)) : S.theme; }
@@ -6300,14 +6478,14 @@ function receiveTheme(theme, v, mine) {
     if (JSON.stringify(S.mine) !== beforeMine) toast('다른 기기에서 내 꾸미기가 변경되었습니다. 지금 저장하면 내 변경 사항으로 덮어씁니다.');
     return;
   }
-  if (editing) { S.themeDraft = editorBase(); applyTheme(S.themeDraft); renderThemeForm(); return; }
+  if (editing) { S.themeDraft = editorBase(); syncPalTab(S.themeDraft); applyTheme(S.themeDraft); renderThemeForm(); return; }
   applyTheme(shownTheme());
 }
 
 /** 내보내기(웹 페이지 로그)에 지금 꾸미기를 입힙니다 */
 function exportLook() {
   const t = S.themeShown || THEME_DEFAULT;
-  const c = t.preset !== 'auto' && t.colors ? t.colors : PRESETS.lilac.colors;
+  const c = t.preset !== 'auto' && t.colors ? themePalettes(t)[themeMode(t)] : PRESETS.lilac.colors;
   const ty = t.type || THEME_DEFAULT.type;
   const links = [];
   const faces = [];
@@ -6387,7 +6565,9 @@ function renderThemeEditor(el, mode) {
   S.themeDraft = editorBase();
   S.themeDirty = false;
   S.followSite = false;
-  if (mode === 'site') applyTheme(S.themeDraft); // 사이트 관리에서는 기본 꾸미기를 보여 줍니다
+  // 밝은·어두운 화면 중 고치는 쪽(처음엔 지금 보이는 쪽). 꾸미기 화면에 있는 동안 그쪽을 미리 보여 줍니다
+  syncPalTab(S.themeDraft);
+  applyTheme(S.themeDraft); // 사이트 관리에서는 기본 꾸미기를 보여 줍니다
   const site = mode === 'site';
   el.innerHTML = `<div class="page theme-head">
       ${site
@@ -6463,11 +6643,52 @@ function imgField(name, kind, url, cls, hint) {
     </div>`;
 }
 
+const MODE_NAME = { light: '밝은 화면', dark: '어두운 화면' };
+/** 밝은 화면 색·어두운 화면 색 탭(자동 = 반대쪽을 명도 반전해 만든 색) */
+function palTabsHTML(d) {
+  const pals = themePalettes(d);
+  return `<div class="seg pal-tabs" role="tablist" aria-label="고칠 색">${['light', 'dark'].map(m => `<button type="button" role="tab" id="pal-tab-${m}" data-pal-tab="${m}" aria-selected="${S.themeTab === m}" aria-controls="pal-grid">${MODE_NAME[m]} 색${!pals.builtin && !pals.set[m] ? ' <small>자동</small>' : ''}</button>`).join('')}</div>`;
+}
+function palNoteHTML(d) {
+  const pals = themePalettes(d);
+  const x = S.themeTab, y = x === 'dark' ? 'light' : 'dark';
+  let t;
+  if (pals.builtin) t = '리치 기본 색입니다. 색을 하나라도 바꾸면 내 색 조합이 되고, 반대쪽 밝기는 명도를 뒤집어 자동으로 만듭니다.';
+  else if (!pals.set[x]) t = `${MODE_NAME[y]} 색의 명도를 뒤집어 자동으로 만든 색입니다. 여기서 색을 바꾸면 ${MODE_NAME[x]} 색을 따로 정합니다.`;
+  else if (!pals.set[y]) t = `${MODE_NAME[y]} 색은 이 색의 명도를 뒤집어 자동으로 만듭니다. 따로 정하려면 위에서 ‘${MODE_NAME[y]} 색’을 눌러 고르세요.`;
+  else t = `밝은 화면·어두운 화면 색을 각각 따로 정했습니다. <button type="button" class="link-btn" data-act="pal-auto">${MODE_NAME[x]} 색을 자동(명도 반전)으로</button>`;
+  const sc = themeScheme(d);
+  const unused = sc !== 'system' && sc !== x ? ` ‘${sc === 'light' ? '늘 밝게' : '늘 어둡게'}’에서는 ${MODE_NAME[x]} 색을 쓰지 않습니다.` : '';
+  return `<p class="hint-line pal-note" id="pal-note">${t}${unused}</p>`;
+}
+/** 색을 바꾼 뒤 탭의 ‘자동’ 표시와 안내만 다시(색 고르는 창이 닫히지 않게 칸은 그대로) */
+function refreshPalNote() {
+  const d = S.themeDraft;
+  const tabs = $('.pal-tabs'), note = $('#pal-note');
+  if (tabs) tabs.outerHTML = palTabsHTML(d);
+  if (note) note.outerHTML = palNoteHTML(d);
+}
+/** 고치는 꾸미기가 통째로 바뀌면(기본값·되돌리기·불러오기·저장) 그 꾸미기가 실제로 보일 밝기의 탭으로 */
+function syncPalTab(t) {
+  S.themeForce = null;
+  S.themeTab = themeMode(t);
+  S.themeForce = S.themeTab;
+}
+/** 밝기 탭 바꾸기: 그쪽 색을 보여 주고 미리 보기도 그 밝기로 */
+function setPalTab(m) {
+  S.themeTab = m;
+  S.themeForce = m;
+  applyTheme(S.themeDraft);
+  renderThemeForm();
+}
+
 function renderThemeForm() {
   const page = $('#theme-page');
   if (!page) return;
   const d = S.themeDraft;
-  const pal = d.preset === 'auto' || !d.colors ? currentPalette() : d.colors;
+  // 화면 밝기를 직접 고르기 전(값 없음)에는 고른 색 조합의 밝기 그대로(리치 기본만 기기 설정). 기기 설정 따라가기는 눌러서 켭니다
+  const scheme = themeScheme(d);
+  const pal = themePalettes(d)[S.themeTab] || currentPalette();
   const sample = {
     id: 0, userId: S.me ? S.me.id : admSampleUid(), createdAt: now(), replyToId: 0, rootId: 0, mentions: [], editedAt: 0,
     content: "디자인 시안과 타이포그래피 흐름을 확인하기 위한 임시 텍스트입니다! \"여백과 자간, 줄간격(line-height)이 적절한지\" 먼저 살펴보세요; A/B 테스트용 v2.4_beta#01 값도 함께 넣어 둡니다. 주의: 실제 서비스 문구가 아니며, 가격(₩19,900 / $14.99)이나 날짜(2026-12-16) 같은 표기 형태만 가늠하는 용도입니다.\n반응형 화면에서 긴 문자열(example.com)과 특수기호(©, ®, ™, §, •, ·, …, →, ←)가 줄바꿈을 깨뜨리지 않는지 확인하세요! 괄호 [대괄호], {중괄호}, <꺾쇠>, 따옴표 '홑따옴표'와 \"겹따옴표\"가 섞여 있을 때 폰트 렌더링과 말줄임표(...) 처리도 함께 체크할 수 있습니다.",
@@ -6496,15 +6717,19 @@ function renderThemeForm() {
       <p class="hint-line">로그인 화면과, 꾸미기를 따로 정하지 않은 사람에게 보입니다.</p>` : ''}
       <h3>색</h3>
       <div class="presets" role="group" aria-label="색 조합">
-        <button type="button" class="preset" data-preset="auto" aria-pressed="${d.preset === 'auto'}"><span class="preset-sw auto"></span>기기 설정 따라가기</button>
+        <button type="button" class="preset" data-preset="auto" aria-pressed="${d.preset === 'auto'}"><span class="preset-sw auto"></span>리치 기본</button>
         ${Object.keys(PRESETS).map(k => {
           const c = PRESETS[k].colors;
           return `<button type="button" class="preset" data-preset="${k}" aria-pressed="${d.preset === k}"><span class="preset-sw" style="--a:${c.bg};--b:${c.surface};--k:${c.accent}"></span>${PRESETS[k].name}</button>`;
         }).join('')}
         ${pluginPresets().map(t => `<button type="button" class="preset" data-preset="${esc(t.key)}" aria-pressed="${d.preset === t.key}" title="플러그인: ${esc(t.plugin)}"><span class="preset-sw" style="--a:${t.colors.bg};--b:${t.colors.surface};--k:${t.colors.accent}"></span>${esc(t.name)}</button>`).join('')}
       </div>
-      <div class="color-grid">${COLOR_FIELDS.map(([k, label]) => `<label class="color-field"><input type="color" name="c-${k}" value="${normHex(pal[k])}"><span>${label}</span><code data-code="${k}">${normHex(pal[k])}</code></label>`).join('')}</div>
-      <p class="hint-line">‘기기 설정 따라가기’는 휴대폰·컴퓨터가 어두운 모드이면 어둡게, 아니면 밝게 표시합니다. 색을 하나라도 변경하면 선택한 색으로 고정됩니다.</p>
+      <div class="scheme-row"><span class="scheme-label" id="scheme-label">화면 밝기</span>
+        <div class="seg seg-sm seg-3" role="group" aria-labelledby="scheme-label">${[['system', '기기 설정 따라가기'], ['light', '늘 밝게'], ['dark', '늘 어둡게']].map(([v, l]) => `<button type="button" data-set-scheme="${v}" aria-pressed="${scheme === v}">${l}</button>`).join('')}</div></div>
+      <p class="hint-line">‘기기 설정 따라가기’를 고르면 휴대폰·컴퓨터가 어두운 모드일 때 어두운 화면 색으로, 아니면 밝은 화면 색으로 바뀝니다. 색 조합을 고르면 처음에는 그 조합의 밝기로 표시합니다.</p>
+      ${palTabsHTML(d)}
+      <div class="color-grid" id="pal-grid" role="tabpanel" aria-labelledby="pal-tab-${S.themeTab}">${COLOR_FIELDS.map(([k, label]) => `<label class="color-field"><input type="color" name="c-${k}" value="${normHex(pal[k])}"><span>${label}</span><code data-code="${k}">${normHex(pal[k])}</code></label>`).join('')}</div>
+      ${palNoteHTML(d)}
 
       <h3>배경 이미지</h3>
       ${imgField('bg-url', 'background', d.bg.url, 'prev-header bg-prev', '또는 이미지 주소 (https://…)')}
@@ -6581,12 +6806,28 @@ function bindThemeForm(form) {
     if (t.name === 'font-src' || t.name === 'font-family') return;
     if (/^c-/.test(t.name || '')) {
       const d = S.themeDraft;
+      const pals = themePalettes(d);
+      const edited = {};
+      COLOR_FIELDS.forEach(([k]) => { edited[k] = normHex(form.elements['c-' + k].value); });
+      // 고치는 쪽 색만 바꿉니다. 리치 기본에서 시작하면 이 색이 기준이 되고 반대쪽은 명도 반전
+      if (pals.builtin) { d.colors = edited; d.colors2 = null; }
+      else if (S.themeTab === pals.base) d.colors = edited;
+      else d.colors2 = edited;
       d.preset = 'custom';
-      d.colors = {};
-      COLOR_FIELDS.forEach(([k]) => { d.colors[k] = normHex(form.elements['c-' + k].value); });
       const code = form.querySelector(`[data-code="${t.name.slice(2)}"]`);
       if (code) code.textContent = normHex(t.value);
       $$('.preset', form).forEach(b => b.setAttribute('aria-pressed', 'false'));
+      const now = themePalettes(d);
+      if (!now.set[S.themeTab] && now.base) { // 기준 색의 바탕을 반대 밝기로 바꿈: 그 밝기 탭으로 옮겨 보여 줌
+        S.themeTab = now.base;
+        S.themeForce = now.base;
+        toast(`바탕색에 맞춰 ${MODE_NAME[now.base]} 색으로 옮겼습니다.`);
+        readThemeForm(form);
+        themeChanged();
+        renderThemeForm();
+        return;
+      }
+      refreshPalNote();
     }
     if (t.type === 'range') {
       const out = form.querySelector(`output[data-for="${t.name}"]`);
@@ -6611,8 +6852,39 @@ function bindThemeForm(form) {
       const d = S.themeDraft;
       d.preset = p.dataset.preset;
       d.colors = d.preset === 'auto' ? null : clone(presetColors(d.preset) || PRESETS.lilac.colors);
+      d.colors2 = null; // 반대쪽 밝기는 명도 반전(필요하면 따로 정함)
+      if (d.colors) {
+        const m = paletteDark(d.colors) ? 'dark' : 'light';
+        if (d.scheme === 'light' || d.scheme === 'dark') d.scheme = m; // ‘늘 밝게’에서 어두운 조합을 고르면 ‘늘 어둡게’로
+        S.themeTab = m;
+      } else if (themeScheme(d) !== 'system') S.themeTab = themeScheme(d);
+      S.themeForce = S.themeTab;
       themeChanged();
       renderThemeForm();
+      return;
+    }
+    const sc = e.target.closest('[data-set-scheme]');
+    if (sc) {
+      const d = S.themeDraft;
+      d.scheme = sc.dataset.setScheme;
+      if (d.scheme !== 'system') S.themeTab = d.scheme;
+      else S.themeTab = deviceDark() ? 'dark' : 'light';
+      S.themeForce = S.themeTab;
+      themeChanged();
+      renderThemeForm();
+      return;
+    }
+    const tab = e.target.closest('[data-pal-tab]');
+    if (tab) { if (tab.dataset.palTab !== S.themeTab) setPalTab(tab.dataset.palTab); return; }
+    if (e.target.closest('[data-act="pal-auto"]')) {
+      const d = S.themeDraft;
+      const pals = themePalettes(d);
+      if (!pals.builtin && d.colors2) {
+        if (S.themeTab === pals.base) d.colors = d.colors2; // 반대쪽을 기준으로 삼고 이쪽을 자동으로
+        d.colors2 = null;
+        themeChanged();
+        renderThemeForm();
+      }
       return;
     }
     const clr = e.target.closest('[data-theme-clear]');
@@ -6677,6 +6949,7 @@ async function uploadThemeImage(inp, form) {
 function themeReset(next, markDirty) {
   S.themeDraft = next;
   S.themeDirty = !!markDirty;
+  syncPalTab(next);
   applyTheme(next);
   renderThemeForm();
 }
@@ -6697,6 +6970,7 @@ async function saveTheme(btn) {
       S.themeV = r.themeV;
       S.themeDraft = clone(r.theme);
       S.themeDirty = false;
+      syncPalTab(S.themeDraft);
       applyTheme(S.themeDraft);
       renderThemeForm();
       toast(ADM.on ? '사이트 꾸미기를 저장했습니다. 두 사람의 화면에도 곧 적용됩니다.' : '사이트 관리를 저장했습니다. 상대 화면에도 곧 적용됩니다.');
@@ -6709,6 +6983,7 @@ async function saveTheme(btn) {
     S.themeDirty = false;
     S.followSite = false;
     S.themeDraft = editorBase();
+    syncPalTab(S.themeDraft);
     applyTheme(shownTheme());
     renderThemeForm();
     toast(S.mine ? '꾸미기를 저장했습니다.' : '사이트 기본 꾸미기를 사용합니다.');
@@ -6751,6 +7026,12 @@ function normalizeTheme(raw) {
       COLOR_FIELDS.forEach(([k]) => { out.colors[k] = hex(c[k]); });
     } else out.preset = 'auto';
   }
+  const c2 = t.colors2 || {};
+  if (out.colors && COLOR_FIELDS.every(([k]) => hex(c2[k]))) {
+    out.colors2 = {};
+    COLOR_FIELDS.forEach(([k]) => { out.colors2[k] = hex(c2[k]); });
+  }
+  out.scheme = SCHEMES.indexOf(t.scheme) >= 0 ? t.scheme : '';
   out.siteTitle = String(t.siteTitle || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 30);
   out.showTitle = t.showTitle !== false;
   out.logoUrl = url(t.logoUrl);
@@ -6798,6 +7079,7 @@ function loadThemeText(text) {
     return;
   }
   S.themeDraft = S.themeMode === 'site' ? theme : Object.assign(clone(S.theme), lookOf(theme));
+  syncPalTab(S.themeDraft);
   themeChanged();
   renderThemeForm();
   $('#theme-code').value = themeCode(S.themeDraft);
@@ -7774,9 +8056,15 @@ function initPwa() {
     if (pub) { showPublic(pub); return; }
     if (!$('#public').hidden) return;
     if (!S.me) return;
-    closeModal();
-    if (S.stack.length) doBack();
-    else if (!openHash(location.hash, { root: true, noHistory: true })) go('home', {}, { root: true, noHistory: true });
+    const st = history.state;
+    if (st && st.rp) { onNavPop(st); return; }
+    // 주소의 #/…를 바꿔 연 경우(링크·알림): 그 화면을 새로 열고 이 칸에 표시. 주소는 이미 맞으므로 건드리지 않습니다
+    popping = true;
+    try { while (layers.length) { const c = layers[layers.length - 1]; try { c(); } catch (e) { /* noop */ } if (layers[layers.length - 1] === c) layers.pop(); } closeModal(); } finally { popping = false; }
+    const below = S.view ? routeHash(S.view.name, S.view.params) : '';
+    if (!openHash(location.hash, { noHistory: true })) go('home', {}, { root: true, noHistory: true });
+    S.navD = (S.navD || 0) + 1;
+    try { history.replaceState(navState(0, below), '', location.href); } catch (e) { /* noop */ }
   });
 }
 async function installNow() {
@@ -8270,8 +8558,7 @@ async function boot(isNew, refresh) {
   CFG.openPost = 0;
   if (isNew) go('settings', { onboarding: true }, { root: true });
   else {
-    go('home', {}, { root: true });
-    if (hash && hash !== '#/') { openHash(hash); S.notifOpen = { hash, at: Date.now() }; } // 알림·주소로 바로 들어온 글
+    openBootHash(hash);
     takePendingOpen();
   }
   schedulePoll(500);
@@ -8349,9 +8636,18 @@ function showFromSnap(s) {
   renderPresence();
   S.stack = [];
   S.view = null;
-  go('home', {}, { root: true });
-  if (hash && hash !== '#/') { openHash(hash); S.notifOpen = { hash, at: Date.now() }; }
+  openBootHash(hash);
   takePendingOpen();
+}
+/** 처음 열 때: 홈을 깔고, 알림·주소로 바로 들어온 글이면 그 위에 엽니다(뒤로 가기 → 홈).
+ *  새로 고침이면 이 칸 그대로 그 화면만(기록 칸이 늘지 않게) */
+function openBootHash(hash) {
+  const deep = !!(hash && hash !== '#/');
+  const reload = STATIC && !!(history.state && history.state.rp);
+  go('home', {}, { root: true, noHistory: deep && reload });
+  if (!deep) return;
+  if (!openHash(hash, reload ? { histReplace: true } : {})) go('home', {}, { root: true });
+  S.notifOpen = { hash, at: Date.now() };
 }
 
 function showAuth() {
@@ -8645,6 +8941,11 @@ async function start() {
   bindAuth();
   setStrands();
   if (STATIC) initPwa();
+  // 기기의 밝게·어둡게가 바뀌면(‘기기 설정 따라가기’) 내 색 조합도 그 밝기로
+  if (MQ_DARK) {
+    const onScheme = () => { if (S.themeShown) applyTheme(S.themeShown); };
+    if (MQ_DARK.addEventListener) MQ_DARK.addEventListener('change', onScheme); else if (MQ_DARK.addListener) MQ_DARK.addListener(onScheme);
+  }
   if (!GAS && !API_OK) {
     $('#boot').innerHTML = '<div style="text-align:center;padding:24px;max-width:420px"><p><b>config.js</b>에 서버 주소(Cloudflare Worker 주소 또는 Apps Script 웹 앱 주소 …/exec)를 입력해 주세요.</p></div>';
     return;

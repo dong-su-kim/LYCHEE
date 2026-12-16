@@ -3309,7 +3309,7 @@ const THEME_COLOR_KEYS = ['bg', 'surface', 'ink', 'muted', 'accent', 'rule'];
 
 function themeDefault_() {
   return {
-    v: 1, preset: 'auto', colors: null,
+    v: 1, preset: 'auto', colors: null, colors2: null, scheme: '',
     siteTitle: '', showTitle: true, logoUrl: '', icons: null,
     bg: { url: '', fit: 'cover', fixed: true, dim: 0, panel: 100 },
     fonts: [],
@@ -3377,6 +3377,14 @@ function sanitizeTheme_(t) {
       out.preset = 'auto';
     }
   }
+  // 다른 밝기(어두운 화면 ↔ 밝은 화면)용으로 따로 정한 색. 없으면 화면이 colors를 명도 반전해 만듭니다
+  const c2 = t.colors2 || {};
+  if (out.colors && THEME_COLOR_KEYS.every(function (k) { return hex(c2[k]); })) {
+    out.colors2 = {};
+    THEME_COLOR_KEYS.forEach(function (k) { out.colors2[k] = hex(c2[k]); });
+  }
+  // 화면 밝기: 기기 설정 따라가기·늘 밝게·늘 어둡게(비어 있으면 예전처럼 고른 색 그대로)
+  out.scheme = ['system', 'light', 'dark'].indexOf(t.scheme) >= 0 ? t.scheme : '';
   out.siteTitle = cleanLine_(t.siteTitle, 30, '사이트 이름');
   out.showTitle = t.showTitle !== false;
   out.logoUrl = cssUrl_(t.logoUrl, '로고 주소');
@@ -3434,7 +3442,7 @@ function themeV_() {
 
 // 내 꾸미기: 색·배경·글꼴 고르기·글자 크기와 간격만, 사람마다 따로(속성 THEME_<번호>). 없으면 사이트 기본 꾸미기.
 // 사이트 이름·로고·추가한 글꼴은 사이트 꾸미기(THEME)를 따르며, 글꼴은 사이트에 추가한 것만 고를 수 있습니다.
-const LOOK_KEYS = ['preset', 'colors', 'bg', 'type'];
+const LOOK_KEYS = ['preset', 'colors', 'colors2', 'scheme', 'bg', 'type'];
 function sanitizeLook_(t, fonts) {
   const src = {};
   Object.keys(t && typeof t === 'object' ? t : {}).forEach(function (k) { src[k] = t[k]; });

@@ -12,7 +12,7 @@ import { BOT_ID, BOT_META_SQL, botFromRows, publicBot, callsBot, runCommands } f
 import { PLUGINS_SQL, pluginsFromRows, botExtras, botPrepare, botCommit, publicPlugins, publicCode, decoratePosts } from './plugins.js';
 import { parseTheme, parseLook, MY_THEME_SQL } from './theme.js';
 import { cleanMedia, trackedKeys, encMedia, decMedia, checkOwned, attachStmt, dropMedia, dropPostMedia, mediaInfo } from './media.js';
-import { NPCS_SQL, publicNpcs, npcPost, npcTag, cleanNpcPick, encOneOff, npcMentionUids, npcUseProblem } from './npcs.js';
+import { NPCS_SQL, publicNpcs, npcPost, cleanNpcPick, encOneOff, npcMentionUids, npcUseProblem, hiddenRecipients, forViewer, hiddenFor, VISIBLE_SQL } from './npcs.js';
 import { schedCounts } from './sched.js';
 import { cleanEvent, encEvent, decEvent, setEventStmt } from './events.js';
 
@@ -45,6 +45,7 @@ export async function rowToPost(env, r) {
   if (media.length) p.media = media; // 사진이 있을 때만(대부분의 글은 없음)
   if (r.likes && !deleted) { const lk = parseMentions(r.likes); if (lk.length) p.likes = lk; } // 마음을 찍은 멤버(있을 때만)
   if (Number(r.npc)) await npcPost(env, r, p); // NPC 글: 글쓴이를 NPC로(쓴 멤버는 보내지 않음)
+  if (r.npc_to && !deleted) hiddenRecipients(p, parseMentions(r.npc_to)); // NPC 때문에 알림을 받는 멤버(그 멤버에게만 mentions로)
   if (r.event && !deleted && p.rootId === id) { const ev = await decEvent(env, r.event, id); if (ev) p.event = ev; } // 타래 첫 글의 장소·날짜
   const v = Number(r.pub) || 0;
   p.pub = v > 0 && !deleted;
@@ -158,10 +159,9 @@ export async function apiBootstrap(c, token, client) {
   const M = metaMap(meta);
   const remember = rememberSiteStmt(c, client, M.site_url);
   if (remember) { await remember.run(); M.site_url = (await first(env, "SELECT v FROM meta WHERE k = 'site_url'") || {}).v; }
-  const [me, users, ausOut, pg, bot, media, npcs, npcBy] = await Promise.all([publicUser(env, c.me), publicUsers(env, c.users), publicAus(env, aus), page(c, rows), botFromRows(env, botRows), mediaInfo(env, M.media_store),
-    publicNpcs(env, npcRows), npcTag(env, c.me.id)]);
+  const [me, users, ausOut, pg, bot, media, npcs] = await Promise.all([publicUser(env, c.me), publicUsers(env, c.users), publicAus(env, aus), page(c, rows), botFromRows(env, botRows), mediaInfo(env, M.media_store),
+    publicNpcs(env, npcRows)]);
   const sched = await schedCounts(env, c.me.id).catch(() => ({ wait: 0, fail: 0 }));
-  me.npcBy = npcBy; // 내가 쓴 NPC 글을 알아보는 표시
   const theme = parseTheme(M.theme);
   return {
     me, users, aus: ausOut, npcs, sched, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
@@ -339,9 +339,9 @@ export async function apiMentionDoneAll(c, token) {
 /** 마음 찍기·취소. 멤버 모두에게 보입니다(글 아래 ♥ 수와 이름) */
 export async function apiLike(c, token, postId, on) {
   postId = Number(postId) || 0;
-  const me = await auth(c, token, [q(c.env, 'SELECT id, deleted FROM posts WHERE id = ?', postId)]);
+  const me = await auth(c, token, [q(c.env, 'SELECT id, deleted, imported, visibility, mentions, user_id FROM posts WHERE id = ?', postId)]);
   const row = c.extra[0][0];
-  if (!row || Number(row.deleted)) throw new Error('글을 찾을 수 없습니다.');
+  if (!row || Number(row.deleted) || hiddenFor(row, me.id)) throw new Error('글을 찾을 수 없습니다.');
   const tag = ',' + me.id + ',';
   const set = on
     ? `CASE WHEN instr(likes, ?2) > 0 THEN likes WHEN likes = '' THEN ?2 ELSE likes || ?3 END`
@@ -375,7 +375,7 @@ const BOOKMARK_MAX = 5000;
 export async function apiBookmark(c, token, postId, on) {
   postId = Number(postId) || 0;
   const me = await auth(c, token, th => [
-    q(c.env, 'SELECT id, deleted FROM posts WHERE id = ?', postId),
+    q(c.env, 'SELECT id, deleted, imported, visibility, mentions, user_id FROM posts WHERE id = ?', postId),
     q(c.env, 'SELECT COUNT(*) AS n FROM sessions s JOIN bookmarks b ON b.user_id = s.user_id WHERE s.token_hash = ?', th),
   ]);
   if (!on) {
@@ -383,7 +383,7 @@ export async function apiBookmark(c, token, postId, on) {
     return { id: postId, on: false };
   }
   const r = c.extra[0][0];
-  if (!r || Number(r.deleted)) throw new Error('글을 찾을 수 없습니다.');
+  if (!r || Number(r.deleted) || hiddenFor(r, me.id)) throw new Error('글을 찾을 수 없습니다.');
   if (Number(c.extra[1][0].n) >= BOOKMARK_MAX) throw new Error('북마크는 ' + BOOKMARK_MAX.toLocaleString('ko-KR') + '개까지 가능합니다.');
   await q(c.env, 'INSERT OR IGNORE INTO bookmarks (user_id, post_id, created_at) VALUES (?, ?, ?)', me.id, postId, Date.now()).run();
   return { id: postId, on: true };
@@ -419,11 +419,11 @@ export async function apiSaveThread(c, token, postId, on) {
   postId = Number(postId) || 0;
   const env = c.env;
   const me = await auth(c, token, th => [
-    q(env, 'SELECT id, root_id, deleted FROM posts WHERE id = ?', postId),
+    q(env, 'SELECT id, root_id, deleted, imported, visibility, mentions, user_id FROM posts WHERE id = ?', postId),
     q(env, 'SELECT COUNT(*) AS n FROM sessions s JOIN thread_saves t ON t.user_id = s.user_id WHERE s.token_hash = ?', th),
   ]);
   const r = c.extra[0][0];
-  if (!r) throw new Error('타래를 찾을 수 없습니다.');
+  if (!r || (on && hiddenFor(r, me.id))) throw new Error('타래를 찾을 수 없습니다.');
   const root = Number(r.root_id) || Number(r.id);
   // 예전 첫 글 번호로 보관해 둔 것도 함께 지웁니다
   await q(env, 'DELETE FROM thread_saves WHERE user_id = ? AND (root_id = ? OR root_id IN (SELECT id FROM posts WHERE root_id = ?))', me.id, root, root).run();
@@ -460,8 +460,9 @@ export async function apiSavedThreads(c, token, offset, order, au) {
     const g = roots.slice(i, i + 90);
     const marks = g.map(() => '?').join(',');
     const [st, heads] = await batch(env, [
-      q(env, `SELECT root_id, COUNT(*) AS n, MIN(created_at) AS a, MAX(created_at) AS b, GROUP_CONCAT(DISTINCT user_id) AS u
-        FROM posts WHERE root_id IN (${marks}) AND deleted = 0 GROUP BY root_id`, ...g),
+      // 쓴 사람: NPC로 쓴 글은 빼고(쓴 멤버가 드러나지 않게), 바깥 계정하고만 나눈 남의 DM도 빼고
+      q(env, `SELECT root_id, COUNT(*) AS n, MIN(created_at) AS a, MAX(created_at) AS b, GROUP_CONCAT(DISTINCT CASE WHEN npc = 0 THEN user_id END) AS u
+        FROM posts WHERE root_id IN (${marks}) AND deleted = 0 AND ${VISIBLE_SQL('')} GROUP BY root_id`, ...g, me.id),
       q(env, `SELECT id, au FROM posts WHERE id IN (${marks})`, ...g),
     ]);
     const auOf = new Map(heads.map(h => [Number(h.id), Number(h.au) || 0]));
@@ -491,7 +492,7 @@ export async function apiSavedThreads(c, token, offset, order, au) {
   const byId = new Map(rows.map(r => [Number(r.id), r]));
   for (const t of pageList) {
     const r = byId.get(t.rootId);
-    if (!r || Number(r.deleted)) byId.set(t.rootId, await first(env, 'SELECT * FROM posts WHERE root_id = ? AND deleted = 0 ORDER BY created_at, id LIMIT 1', t.rootId));
+    if (!r || Number(r.deleted) || hiddenFor(r, me.id)) byId.set(t.rootId, await first(env, `SELECT * FROM posts WHERE root_id = ? AND deleted = 0 AND ${VISIBLE_SQL('')} ORDER BY created_at, id LIMIT 1`, t.rootId, me.id));
   }
   const heads = await decoratePosts(c, await rowsToPosts(env, pageList.map(t => byId.get(t.rootId)).filter(Boolean)));
   const headOf = new Map(heads.map(p => [p.rootId, p]));
@@ -510,7 +511,7 @@ export async function apiImportCount(c, token) {
 export async function apiThread(c, token, postId) {
   postId = Number(postId) || 0;
   await auth(c, token, [q(c.env, 'SELECT * FROM posts WHERE root_id = (SELECT root_id FROM posts WHERE id = ?) ORDER BY created_at, id', postId)]);
-  const rows = c.extra[0];
+  const rows = c.extra[0].filter(r => !hiddenFor(r, c.me.id)); // 바깥 계정하고만 나눈 남의 DM은 빼고
   const focus = rows.find(r => Number(r.id) === postId);
   if (!focus) throw new Error('글을 찾을 수 없습니다.');
   const rootId = Number(focus.root_id) || postId;
@@ -554,8 +555,9 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
     return out;
   }
   // 새 글: 브라우저가 마지막으로 받은 뒤에 만들어진 글(crev). 나머지는 고친·지운 글
-  const fresh = rows.filter(r => Number(r.crev) > sinceRev && Number(r.id) < ARCHIVE_BASE);
-  const upd = rows.filter(r => !(Number(r.crev) > sinceRev && Number(r.id) < ARCHIVE_BASE));
+  const seen = rows.filter(r => !hiddenFor(r, c.me.id)); // 바깥 계정하고만 나눈 남의 DM은 보내지 않음
+  const fresh = seen.filter(r => Number(r.crev) > sinceRev && Number(r.id) < ARCHIVE_BASE);
+  const upd = seen.filter(r => !(Number(r.crev) > sinceRev && Number(r.id) < ARCHIVE_BASE));
   const [posts, updated, users, aus, bot, npcs] = await Promise.all([
     rowsToPosts(env, fresh.sort((a, b) => a.id - b.id)), rowsToPosts(env, upd),
     publicUsers(env, c.users), (async () => publicAus(env, (await liveAusStmt(env).all()).results || []))(),
@@ -609,7 +611,7 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
   // 봇 명령이 있을 수 있는 글: [명령], 또는 줄 앞·띄어쓰기 뒤의 :이름±값(TRPG 시트의 스테이터스 바꾸기)
   const maybeBot = content.indexOf('[') >= 0 || /(^|\s)[:：][^\s:：]/.test(content);
   const stmts0 = [
-    q(env, 'SELECT id, user_id, root_id, au, deleted, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid FROM posts p WHERE id = ?', replyToId),
+    q(env, 'SELECT id, user_id, root_id, au, deleted, npc, imported, visibility, mentions, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid, (SELECT npc FROM posts WHERE id = p.reply_to) AS parent_npc FROM posts p WHERE id = ?', replyToId),
     ...(maybeBot ? [q(env, BOT_META_SQL), q(env, PLUGINS_SQL)] : []),
     ...(needNpcs ? [q(env, NPCS_SQL), q(env, "SELECT v FROM meta WHERE k = 'bot_handle'")] : []),
   ];
@@ -623,10 +625,10 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
   let au = 0;
   if (replyToId) {
     const r = c.extra[0][0];
-    if (!r || Number(r.deleted)) throw new Error('답글을 달 글이 없거나 삭제되었습니다.');
-    parent = { id: Number(r.id), userId: Number(r.user_id), rootId: Number(r.root_id) || Number(r.id), au: Number(r.au) || 0 };
+    if (!r || Number(r.deleted) || hiddenFor(r, me.id)) throw new Error('답글을 달 글이 없거나 삭제되었습니다.');
+    parent = { id: Number(r.id), userId: Number(r.user_id), rootId: Number(r.root_id) || Number(r.id), au: Number(r.au) || 0, npc: Number(r.npc) || 0 };
     // 봇 답글에 이어 쓰면, 봇을 부른 사람에게 답글을 단 것으로 봅니다(알림이 그 사람에게 가도록)
-    if (parent.userId === BOT_ID) parent.userId = Number(r.parent_uid) || 0;
+    if (parent.userId === BOT_ID) { parent.userId = Number(r.parent_uid) || 0; parent.npc = Number(r.parent_npc) || 0; }
     au = parent.au;
   } else {
     au = await auId(env, auIdArg);
@@ -636,7 +638,12 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
   const rootId = parent ? parent.rootId : id;
   const npcBad = npcUseProblem(npcPick, npcRows, au);
   if (npcBad) throw new Error(`이 NPC는 ‘${(await auNameOf(env, npcBad.au)) || '다른 구분'}’ 구분의 글에서만 쓸 수 있습니다.`);
-  const mentions = withNpcMentions(mentionIds(content, c.users, me.id, parent), await npcMentionUids(env, content, npcRows, parent ? rootId : 0, c.users, botHandle), me.id);
+  // 알림 받는 멤버: mentions(모두에게 보임)와, NPC 때문에 받는 멤버(npcTo: 그 멤버에게만 보임)를 나눕니다.
+  // NPC 글에 단 답글의 원글 쓴 멤버, @NPC로 부른 멤버가 npcTo라서 NPC를 쓴 사람이 드러나지 않습니다
+  const mentions = mentionIds(content, c.users, me.id, parent && !parent.npc ? parent : null);
+  const npcTo = withNpcMentions(parent && parent.npc && parent.userId > 0 ? [parent.userId] : [], await npcMentionUids(env, content, npcRows, parent ? rootId : 0, c.users, botHandle), me.id)
+    .filter(uid => mentions.indexOf(uid) < 0);
+  const notifyAll = mentions.concat(npcTo).sort((a, b) => a - b);
   const now = Date.now();
   const [encContent, encCw, encM, encNpc, encEv] = await Promise.all([enc(env, content, 'post:' + id), enc(env, cw, 'post:' + id + ':cw'), encMedia(env, media, id),
     npcPick && !npcPick.id ? encOneOff(env, npcPick, id) : null, encEvent(env, event, id)]);
@@ -644,11 +651,11 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
   const stmts = [
     q(env, BUMP_REV),
     // 답글이면 넣는 순간 원글이 아직 있는지 한 번 더 확인합니다
-    q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, au, cw, rev, crev, media, npc, npc_enc, event)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV_NOW}, ${REV_NOW}, ?, ?, ?, ?
+    q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, au, cw, rev, crev, media, npc, npc_enc, event, npc_to)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV_NOW}, ${REV_NOW}, ?, ?, ?, ?, ?
       WHERE ? = 0 OR EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0) RETURNING rev`,
-    id, me.id, encContent, now, replyToId, rootId, mentionStr(mentions), au, encCw, encM, npcCol, encNpc, encEv, replyToId, replyToId),
-    ...mentions.map(uid => q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)', uid, id, id)),
+    id, me.id, encContent, now, replyToId, rootId, mentionStr(mentions), au, encCw, encM, npcCol, encNpc, encEv, mentionStr(npcTo), replyToId, replyToId),
+    ...notifyAll.map(uid => q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)', uid, id, id)),
   ];
   if (keys.length) stmts.push(attachStmt(env, keys, me.id, id, mediaFrom));
   // 자동봇: 이 글이 봇을 불렀고 명령이 있으면, 결과를 서버에서 뽑아 바로 답글로 붙입니다(같은 묶음이라 글이 들어갈 때만 들어감)
@@ -668,13 +675,16 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
       const bid = await nextSeq(env, 'post_seq');
       const text = lines.join('\n').slice(0, c.conf.maxPost);
       // 봇의 답글은 봇을 부른 사람과 그 글에서 멘션된 사람의 알림창에 들어갑니다(앱 알림·이메일은 보내지 않음)
-      const notify = [me.id].concat(mentions.filter(uid => uid !== me.id && uid > 0));
+      // NPC로 부른 봇이면 부른 사람은 그 사람에게만 보이게(npc_to)
+      const botPub = (npcPick ? [] : [me.id]).concat(mentions.filter(uid => uid !== me.id && uid > 0)).sort((a, b) => a - b);
+      const botHid = (npcPick ? [me.id] : []).concat(npcTo).filter(uid => botPub.indexOf(uid) < 0).sort((a, b) => a - b);
+      const notify = botPub.concat(botHid);
       const [encB, encBcw] = await Promise.all([enc(env, text, 'post:' + bid), enc(env, cw, 'post:' + bid + ':cw')]);
-      stmts.push(q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, au, cw, rev, crev)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV_NOW}, ${REV_NOW} WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)`,
-      bid, BOT_ID, encB, now + 1, id, rootId, mentionStr(notify), au, encBcw, id));
+      stmts.push(q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, au, cw, rev, crev, npc_to)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV_NOW}, ${REV_NOW}, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)`,
+      bid, BOT_ID, encB, now + 1, id, rootId, mentionStr(botPub), au, encBcw, mentionStr(botHid), id));
       notify.forEach(uid => stmts.push(q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)', uid, bid, bid)));
-      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId, mentions: notify, editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '' };
+      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId, mentions: notify.slice().sort((a, b) => a - b), editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '' };
     }
   }
   const res = await batch(env, stmts);
@@ -689,17 +699,20 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
   if (npcPick) {
     // NPC 글: 앱 알림에도 NPC 이름으로
     await npcPost(env, { npc: npcCol, npc_enc: encNpc, user_id: me.id }, post);
+    post.npc.mine = true;
     const nr = npcPick.id ? npcRows.find(x => Number(x.id) === npcPick.id) : null;
     post.npcName = npcPick.id ? ((await publicNpcs(env, nr ? [nr] : []))[0] || {}).name || 'NPC' : npcPick.name;
   }
-  c.changed(Number(res[0][0].n), { newPost: post }); // 알림은 사람이 쓴 글로만
-  if (post.npcName) { c.newPost = Object.assign({}, post); delete post.npcName; }
+  // 앱 알림은 숨은 받는 사람(npcTo)까지
+  c.changed(Number(res[0][0].n), { newPost: Object.assign({}, post, { mentions: notifyAll }) }); // 알림은 사람이 쓴 글로만
+  delete post.npcName;
   if (botPost) post.bot = botPost;
   return post;
 }
 
-const POST_AND_PARENT = 'SELECT p.*, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid, ' +
-  '(SELECT user_id FROM posts WHERE id = (SELECT reply_to FROM posts WHERE id = p.reply_to)) AS gparent_uid FROM posts p WHERE p.id = ?';
+const POST_AND_PARENT = 'SELECT p.*, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid, (SELECT npc FROM posts WHERE id = p.reply_to) AS parent_npc, ' +
+  '(SELECT user_id FROM posts WHERE id = (SELECT reply_to FROM posts WHERE id = p.reply_to)) AS gparent_uid, ' +
+  '(SELECT npc FROM posts WHERE id = (SELECT reply_to FROM posts WHERE id = p.reply_to)) AS gparent_npc FROM posts p WHERE p.id = ?';
 
 export async function apiEditPost(c, token, postId, content, cw, mediaArg, eventArg) {
   const env = c.env;
@@ -721,26 +734,29 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg, event
   const added = newKeys.filter(k => oldKeys.indexOf(k) < 0);
   const removed = oldKeys.filter(k => newKeys.indexOf(k) < 0);
   if (added.length) await checkOwned(env, added, me.id, postId);
-  const parent = r.parent_uid != null ? { userId: Number(r.parent_uid) === BOT_ID ? Number(r.gparent_uid) || 0 : Number(r.parent_uid) } : null;
+  const viaBot = Number(r.parent_uid) === BOT_ID;
+  const parent = r.parent_uid != null ? { userId: viaBot ? Number(r.gparent_uid) || 0 : Number(r.parent_uid), npc: Number(viaBot ? r.gparent_npc : r.parent_npc) || 0 } : null;
   let npcMent = [];
   if (!archived && content.indexOf('@') >= 0) {
     const [npcRows, bh] = await batch(env, [q(env, NPCS_SQL), q(env, "SELECT v FROM meta WHERE k = 'bot_handle'")]);
     npcMent = await npcMentionUids(env, content, npcRows, Number(r.root_id) || postId, c.users, (bh[0] || {}).v || 'bot');
   }
-  const mentions = withNpcMentions(mentionIds(content, c.users, me.id, parent), npcMent, me.id);
+  const mentions = mentionIds(content, c.users, me.id, parent && !parent.npc ? parent : null);
+  const npcTo = withNpcMentions(parent && parent.npc && parent.userId > 0 ? [parent.userId] : [], npcMent, me.id).filter(uid => mentions.indexOf(uid) < 0);
+  const notifyAll = mentions.concat(npcTo);
   const now = Date.now();
   const [encContent, encCw, encM] = await Promise.all([enc(env, content, 'post:' + postId), enc(env, cw, 'post:' + postId + ':cw'), keep ? '' : encMedia(env, media, postId)]);
   const stmts = [
     q(env, BUMP_REV),
     keep
-      ? q(env, `UPDATE posts SET content = ?, cw = ?, mentions = ?, edited_at = ?, rev = ${REV_NOW} WHERE id = ? AND user_id = ? AND deleted = 0 RETURNING id`,
-        encContent, encCw, mentionStr(mentions), now, postId, me.id)
-      : q(env, `UPDATE posts SET content = ?, cw = ?, mentions = ?, edited_at = ?, media = ?, rev = ${REV_NOW} WHERE id = ? AND user_id = ? AND deleted = 0 RETURNING id`,
-        encContent, encCw, mentionStr(mentions), now, encM, postId, me.id),
+      ? q(env, `UPDATE posts SET content = ?, cw = ?, mentions = ?, npc_to = ?, edited_at = ?, rev = ${REV_NOW} WHERE id = ? AND user_id = ? AND deleted = 0 RETURNING id`,
+        encContent, encCw, mentionStr(mentions), archived ? String(r.npc_to || '') : mentionStr(npcTo), now, postId, me.id)
+      : q(env, `UPDATE posts SET content = ?, cw = ?, mentions = ?, npc_to = ?, edited_at = ?, media = ?, rev = ${REV_NOW} WHERE id = ? AND user_id = ? AND deleted = 0 RETURNING id`,
+        encContent, encCw, mentionStr(mentions), archived ? String(r.npc_to || '') : mentionStr(npcTo), now, encM, postId, me.id),
   ];
   if (!archived) {
     stmts.push(q(env, 'DELETE FROM mentions WHERE post_id = ?', postId));
-    mentions.forEach(uid => stmts.push(q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)', uid, postId, postId)));
+    notifyAll.forEach(uid => stmts.push(q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)', uid, postId, postId)));
   }
   if (added.length) stmts.push(attachStmt(env, added, me.id, postId));
   // 장소·날짜(타래 첫 글): 보내지 않으면 그대로, false면 지움
@@ -755,7 +771,7 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg, event
   Object.assign(p, { content, cw, mentions, editedAt: now });
   if (media.length) p.media = media; else delete p.media;
   if (ev !== undefined) { if (ev) p.event = ev; else delete p.event; }
-  return p;
+  return forViewer(c, [p])[0];
 }
 
 /** 타래 첫 글의 장소·날짜만 바꾸기(멤버 누구나, 연표에서). event가 false나 빈 값이면 지움 */
@@ -763,16 +779,16 @@ export async function apiSetPostEvent(c, token, postId, eventArg) {
   const env = c.env;
   postId = Number(postId) || 0;
   const ev = cleanEvent(eventArg === undefined || eventArg === null ? false : eventArg);
-  await auth(c, token, [q(env, 'SELECT * FROM posts WHERE id = ?', postId)]);
+  const me = await auth(c, token, [q(env, 'SELECT * FROM posts WHERE id = ?', postId)]);
   const r = c.extra[0][0];
-  if (!r || Number(r.deleted)) throw new Error('글을 찾을 수 없습니다.');
+  if (!r || Number(r.deleted) || hiddenFor(r, me.id)) throw new Error('글을 찾을 수 없습니다.');
   if ((Number(r.root_id) || postId) !== postId) throw new Error('장소·날짜는 타래의 첫 글에만 넣을 수 있습니다.');
   const res = await batch(env, [q(env, BUMP_REV), setEventStmt(env, postId, await encEvent(env, ev, postId), REV_NOW)]);
   if (!res[1].length) throw new Error('글을 찾을 수 없습니다.');
   c.changed(Number(res[0][0].n));
   const p = await rowToPost(env, Object.assign({}, r, { event: await encEvent(env, ev, postId) }));
   if (!ev) delete p.event;
-  return p;
+  return forViewer(c, [p])[0];
 }
 
 /** 글 지우기(내용·CW·멘션·사진 목록 비우기, 공개 링크 끄기, 알림·북마크에서 빼기). BUMP_REV 뒤에 이어 붙입니다. 관리 계정도 씀 */

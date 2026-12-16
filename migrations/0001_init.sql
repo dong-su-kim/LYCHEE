@@ -2,7 +2,7 @@
 -- 글 번호: 사이트 글 1부터, 마스토돈에서 가져온 글 1000001부터(시트 버전과 같은 번호)
 -- 번호표: rev(무언가 바뀔 때마다 1씩), post_seq(사이트 글), import_seq(가져온 글), user_seq, au_seq, theme_v(꾸미기 버전)
 CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER NOT NULL);
-INSERT OR IGNORE INTO counters (k, n) VALUES ('rev', 0), ('post_seq', 0), ('import_seq', 1000000), ('user_seq', 0), ('au_seq', 0), ('theme_v', 0);
+INSERT OR IGNORE INTO counters (k, n) VALUES ('rev', 0), ('post_seq', 0), ('import_seq', 1000000), ('user_seq', 0), ('au_seq', 0), ('npc_seq', 0), ('sched_seq', 0), ('theme_v', 0);
 -- 사이트 전체 값: theme(꾸미기 JSON), site_url, vapid(앱 알림 키), masto_actors 등
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 
@@ -50,7 +50,11 @@ CREATE TABLE IF NOT EXISTS posts (
   source_mentions TEXT,
   visibility TEXT,
   source_enc TEXT,                         -- 가져온 글: 원래 주소(암호문)
-  media TEXT NOT NULL DEFAULT ''           -- 붙인 사진 목록(암호문 JSON). 사진 파일 자체는 암호화하지 않음
+  media TEXT NOT NULL DEFAULT '',          -- 붙인 사진 목록(암호문 JSON). 사진 파일 자체는 암호화하지 않음
+  likes TEXT NOT NULL DEFAULT '',          -- 마음을 찍은 멤버 ,1,2,
+  npc INTEGER NOT NULL DEFAULT 0,          -- NPC로 올린 글: 함께 쓰는 NPC 번호, 이번 글만 쓴 이름이면 -1(user_id는 쓴 멤버 그대로)
+  npc_enc TEXT,                            -- 이번 글만 쓴 NPC 이름·이미지·색(암호문 JSON)
+  event TEXT NOT NULL DEFAULT ''           -- 타래 첫 글의 장소·날짜(사건, 암호문 JSON). 연표에 올라감
 );
 CREATE INDEX IF NOT EXISTS posts_root ON posts (root_id, created_at);
 CREATE INDEX IF NOT EXISTS posts_rev ON posts (rev);
@@ -74,6 +78,50 @@ CREATE TABLE IF NOT EXISTS notif_hidden (
   user_id INTEGER NOT NULL,
   post_id INTEGER NOT NULL,
   PRIMARY KEY (user_id, post_id)
+);
+
+-- 답하지 않은 멘션 대기열에서 직접 뺀 것(알림창의 알림은 그대로)
+CREATE TABLE IF NOT EXISTS mention_done (
+  user_id INTEGER NOT NULL,
+  post_id INTEGER NOT NULL,
+  PRIMARY KEY (user_id, post_id)
+);
+
+-- NPC 목록(멤버 모두가 함께 씀). data: 이름·이미지·색·소개(암호문 JSON). au가 0이 아니면 그 구분의 글에서만
+CREATE TABLE IF NOT EXISTS npcs (
+  id INTEGER PRIMARY KEY,
+  au INTEGER NOT NULL DEFAULT 0,
+  handle TEXT NOT NULL DEFAULT '',
+  handle_lc TEXT NOT NULL DEFAULT '',
+  data TEXT NOT NULL,
+  created_by INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
+);
+
+-- 예약 글: 정한 시각에 작업용 Durable Object가 올립니다. data: 본문·CW·사진·NPC(암호문 JSON). 사진은 media_files.post_id = -예약번호로 붙여 둠
+-- state: wait(기다림) · busy(올리는 중) · fail(못 올림, error에 까닭)
+CREATE TABLE IF NOT EXISTS scheduled (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  reply_to INTEGER NOT NULL DEFAULT 0,
+  au INTEGER NOT NULL DEFAULT 0,
+  data TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'wait',
+  error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS scheduled_due ON scheduled (state, at);
+CREATE INDEX IF NOT EXISTS scheduled_user ON scheduled (user_id, at);
+
+-- 마스토돈 아카이브의 좋아요(likes.json): 원래 주소의 HMAC 색인. 상대 글을 나중에 가져와도 타래를 이을 때 마음으로 바꿉니다
+CREATE TABLE IF NOT EXISTS import_likes (
+  user_id INTEGER NOT NULL,
+  source_uri TEXT NOT NULL,
+  PRIMARY KEY (user_id, source_uri)
 );
 
 -- 북마크(사람마다)

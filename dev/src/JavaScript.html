@@ -41,6 +41,7 @@ const K = {
   mine: 'rp.myTheme',
   notifRead: uid => 'rp.notifRead.' + uid,
   notifHide: uid => 'rp.notifHide.' + uid,
+  notifTab: 'rp.notifTab',
   draft: key => 'rp.draft.' + key,
 };
 
@@ -194,6 +195,10 @@ const S = {
   polling: false,
   pollFails: 0,
   onModalClose: null,
+  npcs: new Map(),   // 함께 쓰는 NPC(GitHub판)
+  npcsSig: '',
+  oneOff: new Map(), // 이번 글만 쓴 NPC 이름(글쓴이 번호 → 모습)
+  npcBy: '',         // 내가 쓴 NPC 글의 표시
 };
 
 // ───────────── 작은 도우미 ─────────────
@@ -222,14 +227,38 @@ function setBot(b) {
   S.bot = b;
   return true;
 }
+// NPC(GitHub판): 회원이 아닌 이름으로 올린 글. 글쓴이 번호는 함께 쓰는 NPC n이면 -1000-n, 이번 글만 쓴 이름이면 -10억-글 번호
+const NPC_BASE = -1000, ONEOFF_BASE = -1e9;
+const npcOn = () => !!CFG.npc;
+const NPC_COLOR = '#7a7f8c';
+function npcUser(id) {
+  const blank = { id, handle: '', displayName: 'NPC', color: NPC_COLOR, avatarUrl: '', headerUrl: '', bio: '', npc: true };
+  if (id <= ONEOFF_BASE) return S.oneOff.get(id) || blank;
+  const n = S.npcs.get(NPC_BASE - id);
+  return n ? { id, handle: n.handle, displayName: n.name, color: n.color || NPC_COLOR, avatarUrl: n.avatarUrl, headerUrl: '', bio: n.bio || '', npc: true, npcId: n.id, npcAu: n.au || 0, gone: !!n.deleted } : blank;
+}
+function setNpcs(list) {
+  const sig = JSON.stringify(list || []);
+  if (sig === S.npcsSig) return false;
+  S.npcsSig = sig;
+  S.npcs = new Map((list || []).map(n => [n.id, n]));
+  return true;
+}
+/** 이 구분의 글에 쓸 수 있는 NPC(지우지 않은 것, 모든 구분용이거나 그 구분용) */
+function npcsFor(au) { return Array.from(S.npcs.values()).filter(n => !n.deleted && (!n.au || n.au === (Number(au) || 0))); }
+/** 내가 쓴 글(NPC로 올린 글 포함): 수정·삭제는 쓴 사람만 */
+function isMine(p) { return !!(S.me && p && (p.userId === S.me.id || (p.npc && p.npc.by && p.npc.by === S.npcBy))); }
+function npcTagHTML(u) { return u && u.npc ? '<span class="bot-tag npc-tag" title="멤버가 NPC로 올린 글">NPC</span>' : ''; }
 function user(id) {
   if (id === BOT_ID) return botUser();
+  if (id <= NPC_BASE) return npcUser(id);
   return S.users.get(id) || { id, handle: 'unknown', displayName: '알 수 없음', color: '#8a879c', avatarUrl: '', bio: '' };
 }
 function byHandle(h) {
   h = h.toLowerCase();
   for (const u of S.users.values()) if (u.handle.toLowerCase() === h) return u;
   if (CFG.bot && S.bot && S.bot.handle.toLowerCase() === h) return S.bot;
+  for (const n of S.npcs.values()) if (!n.deleted && n.handle && n.handle.toLowerCase() === h) return npcUser(NPC_BASE - n.id);
   return null;
 }
 /** 내가 부른 봇의 답글(내가 지울 수 있음) */
@@ -756,7 +785,7 @@ function postHTML(p, ctx) {
     return `<article class="post is-deleted" data-id="${p.id}" style="--c:${c}">
       <div class="post-av">${avatar(u)}</div><div class="post-main"><p class="gone">삭제된 글입니다.</p></div></article>`;
   }
-  const mine = S.me && p.userId === S.me.id;
+  const mine = isMine(p);
   const toMe = S.me && !mine && p.mentions && p.mentions.indexOf(S.me.id) >= 0;
   let replyLine = '';
   if (p.replyToId && ctx.prevId !== p.replyToId) {
@@ -784,9 +813,10 @@ function postHTML(p, ctx) {
     <div class="post-main">
       <header class="post-head">
         <button type="button" class="name" data-act="profile" data-uid="${u.id}"${auAttr}><strong>${esc(u.displayName)}</strong><span class="handle">@${esc(u.handle)}</span></button>
-        ${botTag(u)}${auTag}<time data-ts="${p.createdAt}" title="${fullTime(p.createdAt)}">${relTime(p.createdAt)}</time>
+        ${botTag(u)}${npcTagHTML(u)}${auTag}<time data-ts="${p.createdAt}" title="${fullTime(p.createdAt)}">${relTime(p.createdAt)}</time>
       </header>
       ${replyLine}
+      ${p.event && (p.rootId || p.id) === p.id ? postEventHTML(p.event) : ''}
       ${postBodyHTML(p, ctx)}
       ${ctx.metaLine ? `<p class="post-meta">${esc(ctx.metaLine)}</p>` : ''}
       <footer class="post-actions">
@@ -797,11 +827,13 @@ function postHTML(p, ctx) {
         ${p.imported && !CFG.importFeed ? `<span class="edited" title="${esc(p.sourceUri || '')}">마스토돈에서 가져옴</span>` : ''}
         ${ctx.unsave ? `<button type="button" class="link-btn" data-act="unsave-thread" data-id="${ctx.unsave}">보관 해제</button>` : ''}
         <span class="spacer"></span>
+        ${likeBtnHTML(p)}
         ${bookmarkBtnHTML(p)}
         ${p.id ? `<button type="button" class="link-btn" data-act="share" data-id="${p.id}">공유</button>` : ''}
         ${mine ? `<button type="button" class="link-btn" data-act="edit" data-id="${p.id}">수정</button><button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${isMyBot(p) ? `<button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${ctx.notif ? `<button type="button" class="link-btn" data-act="notif-hide" data-id="${p.id}">알림 삭제</button>` : ''}
+        ${ctx.todo ? `<button type="button" class="todo-x" data-act="todo-done" data-id="${p.id}" aria-label="대기열에서 빼기" title="대기열에서 빼기">×</button>` : ''}
       </footer>
     </div>
   </article>`;
@@ -936,11 +968,15 @@ function feedCtx(list) {
   if (list.id === 'feed') return { hideAu: S.homeAu !== 'all' };
   if (list.id === 'plist') return { hideAu: !!(S.prof && S.prof.au != null) };
   if (list.id === 'nlist') return { notif: true };
+  if (list.id === 'qlist') return { todo: true };
   return {};
 }
 
 function ingest(posts) {
   (posts || []).forEach(p => {
+    if (p.npc && !p.npc.id && p.userId <= ONEOFF_BASE) {
+      S.oneOff.set(p.userId, { id: p.userId, handle: '', displayName: p.npc.name || 'NPC', color: p.npc.color || NPC_COLOR, avatarUrl: p.npc.avatarUrl || '', headerUrl: '', bio: '', npc: true, oneOff: true });
+    }
     const old = S.posts.get(p.id);
     S.posts.set(p.id, p);
     if (!old && p.replyToId && !p.deleted) S.kids.set(p.replyToId, (S.kids.get(p.replyToId) || 0) + 1);
@@ -977,11 +1013,18 @@ function composerHTML(key, o) {
   const au = o.au || 0;
   const pick = !!(o.auPick && S.aus.size);
   const chip = S.aus.size || au ? personaChipHTML(au, pick, !o.noEdit) : '';
+  // 장소·날짜(사건): 새 타래와 첫 글 수정에서만
+  const evOk = !!(CFG.postEvent && (o.auPick || o.eventOk));
   return `<form class="composer" data-key="${esc(key)}" data-au="${au}" novalidate>
     <div class="composer-row">${avatar(persona(S.me.id, au))}
       <div class="composer-field">
         ${pick ? `<input type="hidden" name="au" value="${au}">` : ''}${chip}
         ${o.replyHTML || ''}
+        ${npcOn() && !o.noEdit ? '<div class="npc-pick" hidden></div>' : ''}
+        ${CFG.schedule && !o.noEdit ? `<div class="sched-field" hidden><label class="sched-at"><span>올릴 시각</span><input type="datetime-local" name="schedAt" step="60"></label>
+          <span class="sched-quick"><button type="button" class="chip-btn" data-sched-q="60">1시간 뒤</button><button type="button" class="chip-btn" data-sched-q="t9">내일 오전 9시</button><button type="button" class="chip-btn" data-sched-q="t21">내일 오후 9시</button></span>
+          <button type="button" class="link-btn sched-list-link" data-nav="scheduled">예약된 글${schedCountText()}</button></div>` : ''}
+        ${evOk ? eventFieldHTML(o.event) : ''}
         <div class="cw-field"${cwOn ? '' : ' hidden'}><input name="cw" maxlength="100" value="${esc(cwVal)}" placeholder="내용 경고 문구 (예: 유혈 묘사, 스포일러)" aria-label="내용 경고(CW) 문구" autocomplete="off"></div>
         <textarea name="content" rows="${o.rows || 2}" placeholder="${esc(o.placeholder || '')}" aria-label="${esc(o.placeholder || '글 내용')}">${esc(value)}</textarea>
         ${mediaOn() ? '<div class="media-tray" hidden></div>' : ''}
@@ -990,6 +1033,9 @@ function composerHTML(key, o) {
     </div>
     <div class="composer-foot">
       <button type="button" class="cw-btn" data-cw-toggle aria-pressed="${cwOn}" title="내용 경고(CW): 경고 문구만 보이고 본문은 접힙니다.(이미지 포함)">CW</button>
+      ${evOk ? `<button type="button" class="cw-btn ev-btn" data-ev-toggle aria-pressed="${!!o.event}" title="장소·날짜: 타래 첫 글 위에 보이고, 연도까지 적으면 연표에 올라갑니다."><svg aria-hidden="true"><use href="#i-pin"/></svg>장소·날짜</button>` : ''}
+      ${CFG.schedule && !o.noEdit ? '<button type="button" class="cw-btn sched-btn" data-sched-toggle aria-pressed="false" title="예약: 정한 시각에 올라갑니다."><svg aria-hidden="true"><use href="#i-clock"/></svg>예약</button>' : ''}
+      ${npcOn() && !o.noEdit ? '<button type="button" class="cw-btn npc-btn" data-npc-toggle aria-haspopup="dialog" aria-expanded="false" aria-pressed="false" title="NPC로 올리기: 회원이 아닌 이름으로 올리고, 쓴 사람은 보이지 않습니다.">NPC</button>' : ''}
       ${mediaToolHTML()}
       ${pluginToolsHTML()}
       ${o.grow ? '<button type="button" class="grow-btn" data-grow aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>크게 보기</span></button>' : ''}
@@ -1064,14 +1110,24 @@ function closeAuMenu(focusChip) {
   if (focusChip) m.chip.focus();
 }
 function openAuMenu(chip, cur, onPick) {
+  openChipMenu(chip, auMenuHTML(cur), 'au-menu-title', (e, el) => {
+    const o = e.target.closest('[data-au-opt]');
+    if (o) { closeAuMenu(true); onPick(Number(o.dataset.auOpt) || 0); return; }
+    const ed = e.target.closest('[data-au-edit]');
+    if (ed) { editAuProfile(Number(ed.dataset.auEdit) || 0); return; }
+    if (e.target.closest('[data-au-manage]')) { closeAuMenu(); closeModal(); navTo('aus'); }
+  });
+}
+/** 작성창의 작은 목록 창(구분 고르기·NPC 고르기). 휴대폰은 아래에서 올라오는 목록 */
+function openChipMenu(chip, html, titleId, onClick, extraClass) {
   closeAuMenu();
   const el = document.createElement('div');
-  el.className = 'au-menu';
+  el.className = 'au-menu' + (extraClass ? ' ' + extraClass : '');
   el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-labelledby', 'au-menu-title');
-  el.innerHTML = auMenuHTML(cur);
+  el.setAttribute('aria-labelledby', titleId);
+  el.innerHTML = html;
   let back = null;
-  if (narrow()) { // 휴대폰: 아래에서 올라오는 목록
+  if (narrow()) {
     back = document.createElement('div');
     back.className = 'au-menu-back';
     back.addEventListener('click', () => closeAuMenu(true));
@@ -1095,18 +1151,14 @@ function openAuMenu(chip, cur, onPick) {
   document.addEventListener('mousedown', outside, true);
   chip.setAttribute('aria-expanded', 'true');
   const opts = () => $$('.au-opt, .au-menu-acts button', el);
-  el.addEventListener('click', e => {
-    const o = e.target.closest('[data-au-opt]');
-    if (o) { closeAuMenu(true); onPick(Number(o.dataset.auOpt) || 0); return; }
-    const ed = e.target.closest('[data-au-edit]');
-    if (ed) { editAuProfile(Number(ed.dataset.auEdit) || 0); return; }
-    if (e.target.closest('[data-au-manage]')) { closeAuMenu(); closeModal(); navTo('aus'); }
-  });
+  el.addEventListener('click', e => onClick(e, el));
   el.addEventListener('keydown', e => {
     const list = opts();
     const i = list.indexOf(document.activeElement);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAuMenu(true); return; }
+    if (el.querySelector('form')) return; // 안에 입력 칸이 있으면 Tab·화살표는 그대로
     if (e.key === 'Tab') { closeAuMenu(); return; }
+    if (!list.length) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const n = list.length;
@@ -1118,6 +1170,7 @@ function openAuMenu(chip, cur, onPick) {
   });
   const sel = $(`.au-opt[aria-selected="true"]`, el) || $('.au-opt', el);
   if (sel) sel.focus({ preventScroll: true });
+  return el;
 }
 
 function bindComposer(form, ctx) {
@@ -1179,6 +1232,67 @@ function bindComposer(form, ctx) {
     const sel = form.elements.au;
     return sel ? Number(sel.value) || 0 : 0;
   };
+  // 장소·날짜: [장소·날짜]를 누르면 칸이 열림. 닫으면 넣지 않음(수정에서는 지움)
+  const evBtn = $('[data-ev-toggle]', form);
+  const evField = $('.ev-field', form);
+  ctx.eventOk = !!evField;
+  ctx.eventNow = () => (evField && !evField.hidden ? readEventField(form) : null);
+  ctx.setEv = on => {
+    if (!evField) return;
+    evField.hidden = !on;
+    evBtn.setAttribute('aria-pressed', String(on));
+    if (!on && !ctx.editId) evField.querySelectorAll('input, select').forEach(x => { x.value = x.tagName === 'SELECT' ? '0' : ''; });
+  };
+  if (evBtn) evBtn.addEventListener('click', () => { ctx.setEv(evField.hidden); if (!evField.hidden) form.elements.evPlace.focus(); else ta.focus(); });
+  // 예약: [예약]을 누르면 시각 칸이 열리고, 올리기 단추가 '예약'으로
+  const schedBtn = $('[data-sched-toggle]', form);
+  const schedField = $('.sched-field', form);
+  const submitBtn = $('[type=submit]', form);
+  const submitLabel = submitBtn.textContent;
+  ctx.schedAt = () => (schedField && !schedField.hidden ? localInputTime(form.elements.schedAt.value) : 0);
+  ctx.setSched = on => {
+    if (!schedField) return;
+    schedField.hidden = !on;
+    schedBtn.setAttribute('aria-pressed', String(on));
+    submitBtn.textContent = on ? '예약' : submitLabel;
+    if (on) {
+      const inp = form.elements.schedAt;
+      inp.min = toLocalInput(Date.now() + 60000);
+      if (!inp.value || localInputTime(inp.value) < Date.now() + 60000) inp.value = toLocalInput(roundUp(Date.now() + 3600e3, 5));
+      const link = $('.sched-list-link', schedField);
+      if (link) link.textContent = '예약된 글' + schedCountText();
+    }
+  };
+  if (schedBtn) {
+    schedBtn.addEventListener('click', () => { ctx.setSched(schedField.hidden); if (!schedField.hidden) form.elements.schedAt.focus(); else ta.focus(); });
+    schedField.addEventListener('click', e => {
+      const q = e.target.closest('[data-sched-q]');
+      if (!q) return;
+      const d = new Date();
+      if (q.dataset.schedQ === '60') { form.elements.schedAt.value = toLocalInput(roundUp(Date.now() + 3600e3, 5)); return; }
+      d.setDate(d.getDate() + 1);
+      d.setHours(q.dataset.schedQ === 't9' ? 9 : 21, 0, 0, 0);
+      form.elements.schedAt.value = toLocalInput(d.getTime());
+    });
+  }
+  // NPC로 올리기: 작성창 위에 'OO(으)로 올립니다' 줄, 프로필 이미지도 NPC로
+  ctx.npc = null;
+  const npcBtn = $('[data-npc-toggle]', form);
+  ctx.setNpc = pick => {
+    if (!npcBtn) return;
+    ctx.npc = pick || null;
+    npcBtn.setAttribute('aria-pressed', String(!!pick));
+    const u = pick ? npcPickUser(pick) : persona(S.me.id, ctx.auNow());
+    const av = $('.composer-row > .av', form);
+    if (av) av.outerHTML = avatar(u);
+    const line = $('.npc-pick', form);
+    line.hidden = !pick;
+    line.style.setProperty('--c', u.color);
+    line.innerHTML = pick ? `${avatar(u, 'sm')}<span class="np-main"><span class="np-line"><strong>${esc(u.displayName)}</strong>${npcTagHTML(u)}${u.handle ? `<span class="handle">@${esc(u.handle)}</span>` : ''}</span>` +
+      `<span class="np-sub">${pick.id ? '이 NPC로 올립니다. 쓴 사람은 보이지 않습니다.' : '이번 글에만 쓰는 이름입니다. 쓴 사람은 보이지 않습니다.'}</span></span>` +
+      '<button type="button" class="link-btn" data-npc-clear>내 이름으로</button>' : '';
+    form.classList.toggle('as-npc', !!pick);
+  };
   // 모습 줄을 눌러 구분 고르기. 바꾸면 줄과 프로필 이미지 테두리가 캐릭터 색으로 잠깐 물듭니다
   const setAu = au => {
     const was = ctx.auNow();
@@ -1188,6 +1302,10 @@ function bindComposer(form, ctx) {
     chip.outerHTML = personaChipHTML(au, true, true);
     const av = $('.composer-row > .av', form);
     if (av) av.outerHTML = avatar(persona(S.me.id, au));
+    if (ctx.npc) {
+      // 그 구분에서 쓸 수 없는 NPC면 내 이름으로 되돌림
+      if (ctx.npc.id && !npcsFor(au).some(n => n.id === ctx.npc.id)) { ctx.setNpc(null); toast('고른 NPC는 이 구분에서 쓸 수 없어 내 이름으로 바꿨습니다.'); } else ctx.setNpc(ctx.npc);
+    }
     if (au === was) return;
     const me = persona(S.me.id, au);
     const live = $('[data-au-live]', form);
@@ -1207,6 +1325,13 @@ function bindComposer(form, ctx) {
     }
     const ed = e.target.closest('[data-au-edit]');
     if (ed) editAuProfile(Number(ed.dataset.auEdit) || 0);
+    const nb = e.target.closest('[data-npc-toggle]');
+    if (nb) {
+      if (auMenu && auMenu.chip === nb) { closeAuMenu(); return; }
+      openNpcMenu(nb, ctx);
+      return;
+    }
+    if (e.target.closest('[data-npc-clear]')) { ctx.setNpc(null); ta.focus(); }
   });
   form.addEventListener('keydown', e => {
     const chip = e.target.closest && e.target.closest('[data-au-chip]');
@@ -1246,7 +1371,7 @@ window.addEventListener('beforeunload', e => {
   e.preventDefault();
   e.returnValue = ''; // 보내는 중인 글이 있으면 창을 닫기 전에 물어봅니다
 });
-function postNow(form, ctx, text, cw, items) {
+function postNow(form, ctx, text, cw, items, npc, ev) {
   const replyTo = ctx.replyTo || 0;
   const parent = replyTo ? S.posts.get(replyTo) : null;
   const id = TEMP_BASE + (++TEMP_SEQ);
@@ -1255,6 +1380,12 @@ function postNow(form, ctx, text, cw, items) {
     rootId: parent ? (parent.rootId || parent.id) : id, mentions: [], editedAt: 0, deleted: false,
     au: parent ? (parent.au || 0) : ctx.auNow(), pub: false, pubKey: '', pending: true,
   };
+  if (ev && !replyTo) temp.event = ev;
+  if (npc) {
+    temp.npcPick = npc;
+    temp.userId = npc.id ? NPC_BASE - npc.id : ONEOFF_BASE - id;
+    temp.npc = npc.id ? { id: npc.id, by: S.npcBy } : { id: 0, by: S.npcBy, name: npc.name, avatarUrl: npc.avatarUrl || '', color: npc.color || NPC_COLOR };
+  }
   if (items && items.length) {
     // 올리는 동안에도 미리 보기로 보여 주고, 다 올라가면 주소만 서버로 보냅니다
     temp.media = items.map(x => ({ preview: x.preview, w: x.w, h: x.h }));
@@ -1273,7 +1404,10 @@ async function sendTemp(temp, ctx) {
     if (temp.mediaItems) {
       try { media = await Promise.all(temp.mediaItems.map(x => x.done)); } catch (e) { e.mediaFailed = true; throw e; }
     }
-    const p = await call('apiCreatePost', S.token, temp.content, replyTo, replyTo ? 0 : temp.au, temp.cw, media);
+    // 빈 칸은 보내지 않음(옛 서버와도 맞게): [본문, 답글 대상, 구분, CW, 사진, NPC, 장소·날짜]
+    const args = [temp.content, replyTo, replyTo ? 0 : temp.au, temp.cw, media || null, temp.npcPick || null, temp.event || null];
+    while (args.length > 4 && args[args.length - 1] == null) args.pop();
+    const p = await call('apiCreatePost', S.token, ...args);
     const bot = p.bot; // 봇을 불렀으면 서버가 뽑은 결과 답글
     delete p.bot;
     sendState.real.set(temp.id, p.id);
@@ -1285,6 +1419,7 @@ async function sendTemp(temp, ctx) {
     sendState.real.set(temp.id, replyTo || 0);
     dropTemp(temp);
     restoreDraft(ctx, temp.content, temp.cw, (temp.mediaItems || []).filter(x => x.state === 'ok'));
+    if (temp.npcPick && ctx.setNpc && !ctx.npc && ctx.form && document.body.contains(ctx.form)) ctx.setNpc(temp.npcPick);
     if (isAuthErr(e)) { expired(); return; }
     if (e && e.mediaFailed) toast('이미지를 업로드하지 못해 글을 올리지 않았습니다. ' + errMsg(e) + ' 작성하던 글은 입력창에 남아있습니다.');
     else toast('글이 올라가지 않았습니다. ' + errMsg(e) + ' 작성하던 글은 입력창에 남아있습니다.');
@@ -1334,6 +1469,11 @@ async function submitComposer(form, ctx) {
   if (S.locked) { toast(LOCK_TEXT); return; }
   const max = ctx.max || CFG.maxPost;
   if (text.length > max) { toast(`글은 ${max}자까지 작성 가능합니다.`); return; }
+  if (ctx.eventOk && ctx.eventNow) {
+    const bad = eventProblem(ctx.eventNow());
+    if (bad) { toast(bad); return; }
+  }
+  if (!ctx.editId && ctx.schedAt && ctx.schedAt()) return scheduleComposer(form, ctx, text, items);
   if (!ctx.editId) {
     const cw = ctx.cwNow();
     ta.value = '';
@@ -1346,7 +1486,11 @@ async function submitComposer(form, ctx) {
     }
     if (ctx.media) { ctx.media = []; renderTray(ctx); }
     ctx.refresh();
-    const temp = postNow(form, ctx, text, cw, items);
+    const npc = ctx.npc;
+    if (npc) ctx.setNpc(null); // NPC는 한 글씩(다음 글은 다시 내 이름으로)
+    const ev = ctx.eventNow ? ctx.eventNow() : null;
+    if (ctx.setEv) ctx.setEv(false);
+    const temp = postNow(form, ctx, text, cw, items, npc, ev);
     if (!ctx.replyTo && S.view && S.view.name === 'home' && !inHomeFilter(temp)) {
       toast(`‘${auName(temp.au) || '기본'}’에 올렸습니다. 지금 보고 있는 타임라인에는 보이지 않습니다.`);
     }
@@ -1359,7 +1503,7 @@ async function submitComposer(form, ctx) {
     // 수정: 이미지 목록도 함께(아직 올라가는 중이면 끝날 때까지 기다림). 이미지 기능이 없는 판에서는 보내지 않습니다
     const media = ctx.media ? await Promise.all(items.map(x => x.done)) : undefined;
     const p = ctx.editId
-      ? await call('apiEditPost', S.token, ctx.editId, text, cw, media)
+      ? await call('apiEditPost', S.token, ctx.editId, text, cw, media === undefined ? null : media, ...(ctx.eventOk ? [ctx.eventNow() || false] : []))
       : await call('apiCreatePost', S.token, text, ctx.replyTo || 0, ctx.replyTo ? 0 : ctx.auNow(), cw, media);
     ta.value = '';
     store.del(K.draft(ctx.key));
@@ -1383,6 +1527,215 @@ async function submitComposer(form, ctx) {
   }
 }
 
+// ───────────── 장소·날짜(타래 첫 글, GitHub판) ─────────────
+const PIN_SVG = '<svg aria-hidden="true"><use href="#i-pin"/></svg>';
+function eventFieldHTML(ev) {
+  const d = ev || { title: '', place: '', era: '', year: '', month: 0, day: 0 };
+  const months = ['월 없음'].concat(Array.from({ length: 12 }, (_, i) => `${i + 1}월`));
+  const days = ['일 없음'].concat(Array.from({ length: 31 }, (_, i) => `${i + 1}일`));
+  return `<div class="ev-field"${ev ? '' : ' hidden'}>
+    <div class="ev-row"><label class="ev-place"><span>장소</span><input name="evPlace" maxlength="40" value="${esc(d.place || '')}" placeholder="예: 라우에 저택 응접실" autocomplete="off"></label>
+      <label class="ev-title"><span>사건 이름 <small>비우면 글 첫 줄</small></span><input name="evTitle" maxlength="60" value="${esc(d.title || '')}" autocomplete="off"></label></div>
+    <div class="ev-row ev-date"><label class="ev-era"><span>수식어</span><input name="evEra" maxlength="12" value="${esc(d.era || '')}" placeholder="예: 제국력" autocomplete="off"></label>
+      <label class="ev-year"><span>연도</span><input name="evYear" type="number" step="1" inputmode="numeric" value="${d.year == null ? '' : esc(String(d.year))}"></label>
+      <label class="ev-month"><span class="sr-only">월</span><select name="evMonth">${months.map((m, i) => `<option value="${i}"${Number(d.month) === i ? ' selected' : ''}>${m}</option>`).join('')}</select></label>
+      <label class="ev-day"><span class="sr-only">일</span><select name="evDay">${days.map((m, i) => `<option value="${i}"${Number(d.day) === i ? ' selected' : ''}>${m}</option>`).join('')}</select></label></div>
+    <p class="hint-line">타래 첫 글 위에 보입니다. 연도까지 적으면 연표에 이 타래가 올라갑니다(타래에 글을 쓴 멤버 기준).</p>
+  </div>`;
+}
+function readEventField(form) {
+  const el = form.elements;
+  const ev = { title: el.evTitle.value.trim(), place: el.evPlace.value.trim(), era: el.evEra.value.trim(), year: el.evYear.value.trim() === '' ? '' : Number(el.evYear.value), month: Number(el.evMonth.value) || 0, day: Number(el.evDay.value) || 0 };
+  return ev.title || ev.place || ev.year !== '' || ev.era || ev.month || ev.day ? ev : null;
+}
+function eventProblem(ev) {
+  if (!ev) return '';
+  if (ev.year !== '' && !Number.isInteger(ev.year)) return '연도는 숫자로 입력해 주세요.';
+  if ((ev.month || ev.day || ev.era) && ev.year === '') return '날짜를 적으려면 연도를 입력해 주세요.';
+  if (ev.day && !ev.month) return '일을 적으려면 월도 골라 주세요.';
+  return '';
+}
+/** '제국력 1023년 3월 5일' */
+function eventWhen(ev) {
+  if (!ev || ev.year == null || ev.year === '') return '';
+  return `${ev.era ? ev.era + ' ' : ''}${ev.year}년${ev.month ? ` ${ev.month}월` : ''}${ev.month && ev.day ? ` ${ev.day}일` : ''}`;
+}
+function postEventHTML(ev) {
+  const bits = [ev.place, eventWhen(ev)].filter(Boolean);
+  if (!bits.length && !ev.title) return '';
+  return `<p class="post-event">${PIN_SVG}${ev.title ? `<strong>${esc(ev.title)}</strong>` : ''}${bits.length ? `<span>${esc(bits.join(' · '))}</span>` : ''}</p>`;
+}
+
+// ───────────── 예약 글(GitHub판) ─────────────
+const pad2 = n => String(n).padStart(2, '0');
+/** datetime-local 칸의 값(이 기기의 시간대) */
+function toLocalInput(ms) { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+function localInputTime(v) { const t = v ? new Date(v).getTime() : 0; return Number.isFinite(t) ? t : 0; }
+function roundUp(ms, min) { const step = min * 60000; return Math.ceil(ms / step) * step; }
+function schedCountText() { const n = (S.sched && (S.sched.wait + S.sched.fail)) || 0; return n ? ` ${nf(n)}` : ''; }
+function schedBadgeHTML() { const f = (S.sched && S.sched.fail) || 0; return f ? badgeHTML(f) : ''; }
+/** '12월 17일 (수) 오후 9:00' */
+function schedWhen(ms) {
+  const d = new Date(ms);
+  const h = d.getHours();
+  return `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]}) ${h < 12 ? '오전' : '오후'} ${h % 12 || 12}:${pad2(d.getMinutes())}`;
+}
+function schedLeft(ms) {
+  const m = Math.round((ms - Date.now()) / 60000);
+  if (m <= 0) return '곧';
+  if (m < 60) return `${m}분 뒤`;
+  if (m < 60 * 48) return `${Math.round(m / 60)}시간 뒤`;
+  return `${Math.round(m / 1440)}일 뒤`;
+}
+function setSchedCounts(c) {
+  if (!c) return;
+  const before = JSON.stringify(S.sched || {});
+  S.sched = { wait: Number(c.wait) || 0, fail: Number(c.fail) || 0 };
+  if (before === JSON.stringify(S.sched)) return;
+  $$('.sched-list-link').forEach(el => { el.textContent = '예약된 글' + schedCountText(); });
+  updateBadges();
+  if (S.view && S.view.name === 'more') renderMore($('#view'));
+  if (S.view && S.view.name === 'scheduled' && !S.schedBusy) loadScheduled();
+}
+async function scheduleComposer(form, ctx, text, items) {
+  const ta = form.elements.content;
+  const btn = $('[type=submit]', form);
+  const at = ctx.schedAt();
+  if (at < Date.now() + 55000) { toast('예약 시각은 지금부터 1분 뒤 이후로 정해 주세요.'); form.elements.schedAt.focus(); return; }
+  btn.disabled = true;
+  try {
+    const media = items.length ? await Promise.all(items.map(x => x.done)) : [];
+    const r = await call('apiSchedulePost', S.token, at, text, ctx.replyTo || 0, ctx.replyTo ? 0 : ctx.auNow(), ctx.cwNow(), media, ctx.npc || null, (ctx.eventNow && ctx.eventNow()) || null);
+    ta.value = '';
+    store.del(K.draft(ctx.key));
+    store.del(K.draft(ctx.key) + '.cw');
+    if (!ctx.keepCw) {
+      form.elements.cw.value = '';
+      $('.cw-field', form).hidden = true;
+      $('[data-cw-toggle]', form).setAttribute('aria-pressed', 'false');
+    }
+    if (ctx.media) { ctx.media = []; renderTray(ctx); }
+    if (ctx.setNpc) ctx.setNpc(null);
+    if (ctx.setEv) ctx.setEv(false);
+    ctx.setSched(false);
+    ctx.refresh();
+    setSchedCounts(r.counts);
+    if (form.closest('#modal')) closeModal();
+    toast(`${schedWhen(r.item.at)}에 올라갑니다. ‘예약된 글’에서 고치거나 취소할 수 있습니다.`);
+  } catch (e) {
+    handleErr(e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+function renderScheduled(el) {
+  el.innerHTML = `<div class="page sched-page">
+    <p class="lead">정한 시각에 올라갈 글입니다. 답글을 달 글이 그 사이에 삭제되면 올리지 않고 이곳에 남겨 알려 드립니다.</p>
+    <div id="sched-list"><div class="loading">불러오는 중…</div></div></div>`;
+  loadScheduled();
+}
+async function loadScheduled() {
+  const myView = S.view;
+  try {
+    const r = await call('apiScheduled', S.token);
+    if (S.view !== myView || !$('#sched-list')) return;
+    S.schedItems = r.items;
+    S.sched = r.counts;
+    paintScheduled();
+  } catch (e) {
+    if (S.view === myView && $('#sched-list')) $('#sched-list').innerHTML = emptyHTML(errMsg(e));
+    handleErr(e, true);
+  }
+}
+function schedItemHTML(it) {
+  const parent = it.replyTo ? S.posts.get(it.replyTo) : null;
+  const ctxBits = [];
+  if (it.replyTo) ctxBits.push(parent ? `<b>${esc(persona(parent.userId, parent.au).displayName)}</b>의 글에 답글` : '답글');
+  if (it.au && auName(it.au)) ctxBits.push(`<span class="au-tag">${esc(auName(it.au))}</span>`);
+  if (it.npc) ctxBits.push(`${esc(npcPickUser(it.npc).displayName)}${npcTagHTML({ npc: true })}`);
+  const fail = it.state === 'fail';
+  return `<article class="sched-item${fail ? ' is-fail' : ''}" data-sched="${it.id}">
+    <header class="sched-head"><time datetime="${new Date(it.at).toISOString()}">${esc(schedWhen(it.at))}</time>
+      ${fail ? '<span class="sched-state">올리지 못함</span>' : `<span class="sched-left">${esc(schedLeft(it.at))}</span>`}</header>
+    ${ctxBits.length ? `<p class="sched-ctx">${ctxBits.join(' · ')}</p>` : ''}
+    ${it.cw ? `<p class="sched-cw">CW: ${esc(it.cw)}</p>` : ''}
+    <div class="sched-body">${renderText(it.content)}</div>
+    ${it.media && it.media.length ? `<p class="sched-media">이미지 ${it.media.length}장</p>` : ''}
+    ${fail ? `<p class="sched-err" role="status">${esc(it.error || '올리지 못했습니다.')}</p>` : ''}
+    <footer class="sched-acts">
+      <button type="button" class="btn btn-sm" data-act="sched-edit" data-id="${it.id}">수정</button>
+      <button type="button" class="btn btn-sm" data-act="sched-now" data-id="${it.id}">지금 올리기</button>
+      ${fail && it.replyTo ? `<button type="button" class="btn btn-sm" data-act="sched-new" data-id="${it.id}">새 글로 올리기</button>` : ''}
+      <span class="spacer"></span>
+      <button type="button" class="link-btn" data-act="sched-cancel" data-id="${it.id}">예약 취소</button>
+    </footer>
+  </article>`;
+}
+function paintScheduled() {
+  const box = $('#sched-list');
+  if (!box) return;
+  const items = S.schedItems || [];
+  box.innerHTML = items.length ? items.map(schedItemHTML).join('')
+    : emptyHTML('예약된 글이 없습니다.', '작성창의 [예약]을 누르고 시각을 정하면, 그때 자동으로 올라갑니다.');
+  updateBadges();
+}
+async function schedAction(kind, id) {
+  const it = (S.schedItems || []).find(x => x.id === id);
+  if (!it) return;
+  if (kind === 'edit') return editScheduled(it);
+  if (kind === 'cancel' && !(await confirmBox('이 예약을 취소할까요? 쓴 글과 붙인 이미지가 사라집니다.', '예약 취소'))) return;
+  S.schedBusy = true;
+  try {
+    if (kind === 'cancel') {
+      const r = await call('apiCancelScheduled', S.token, id);
+      S.schedItems = S.schedItems.filter(x => x.id !== id);
+      S.sched = r.counts;
+      toast('예약을 취소했습니다.');
+    } else {
+      const r = await call('apiPublishScheduled', S.token, id, kind === 'new');
+      S.schedItems = S.schedItems.filter(x => x.id !== id);
+      S.sched = r.counts;
+      applyChanges([r.post], []);
+      toast('올렸습니다.');
+    }
+  } catch (e) {
+    handleErr(e);
+    await loadScheduled();
+    return;
+  } finally { S.schedBusy = false; }
+  paintScheduled();
+}
+function editScheduled(it) {
+  openModal(modalHead('예약 글 수정') + `<form class="stack modal-body" id="sched-form" novalidate>
+      <label>올릴 시각<input type="datetime-local" name="at" step="60" value="${toLocalInput(it.at > Date.now() + 60000 ? it.at : roundUp(Date.now() + 3600e3, 5))}" min="${toLocalInput(Date.now() + 60000)}"></label>
+      <label>CW <small>비워 두면 내용 경고 없이</small><input name="cw" maxlength="100" value="${esc(it.cw)}" autocomplete="off"></label>
+      <label>내용<textarea name="content" rows="6" maxlength="${CFG.maxPost}">${esc(it.content)}</textarea></label>
+      ${it.media && it.media.length ? `<p class="hint-line">붙인 이미지 ${it.media.length}장은 그대로 올라갑니다.</p>` : ''}
+      <p class="form-err" role="alert"></p>
+      <div class="row"><button type="submit" class="btn btn-primary">저장</button></div>
+    </form>`, card => {
+    const form = $('#sched-form', card);
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = $('[type=submit]', form);
+      const err = $('.form-err', form);
+      err.textContent = '';
+      btn.disabled = true;
+      try {
+        const r = await call('apiEditScheduled', S.token, it.id, localInputTime(form.elements.at.value), form.elements.content.value, form.elements.cw.value);
+        S.schedItems = (S.schedItems || []).map(x => (x.id === it.id ? r.item : x)).sort((a, b) => a.at - b.at || a.id - b.id);
+        S.sched = r.counts;
+        closeModal();
+        paintScheduled();
+        toast(`${schedWhen(r.item.at)}에 올라갑니다.`);
+      } catch (ex) {
+        if (isAuthErr(ex)) return expired();
+        err.textContent = errMsg(ex);
+      } finally { btn.disabled = false; }
+    });
+  });
+}
+
 // 멘션 자동완성
 function acUpdate(ta, box, au) {
   const before = ta.value.slice(0, ta.selectionStart);
@@ -1390,6 +1743,7 @@ function acUpdate(ta, box, au) {
   if (!m) { box.hidden = true; return; }
   const q = m[1].toLowerCase();
   const list = Array.from(S.users.values()).map(u => persona(u.id, au || 0)).concat(CFG.bot && S.bot ? [S.bot] : [])
+    .concat(npcOn() ? npcsFor(au).filter(n => n.handle).map(n => npcUser(NPC_BASE - n.id)) : [])
     .filter(u => !q || u.handle.toLowerCase().indexOf(q) === 0 || u.displayName.toLowerCase().indexOf(q) >= 0)
     .slice(0, 6);
   if (!list.length) { box.hidden = true; return; }
@@ -1508,7 +1862,8 @@ function openEdit(id) {
   const p = S.posts.get(id);
   if (!p) return;
   const sp = splitCw(p);
-  openModal(modalHead('글 수정') + composerHTML('edit.' + id, { value: sp.body, cw: sp.cw, submitLabel: '수정', rows: 4, au: p.au || 0, noEdit: true }), card => {
+  const isRoot = (p.rootId || p.id) === p.id;
+  openModal(modalHead('글 수정') + composerHTML('edit.' + id, { value: sp.body, cw: sp.cw, submitLabel: '수정', rows: 4, au: p.au || 0, noEdit: true, eventOk: isRoot, event: p.event || null }), card => {
     const form = $('.composer', card);
     const ctx = { key: 'edit.' + id, editId: id, rootId: p.rootId, au: p.au || 0, max: p.imported ? CFG.importMax : CFG.maxPost, onDone: () => { closeModal(); toast('수정했습니다.'); } };
     bindComposer(form, ctx);
@@ -1557,6 +1912,7 @@ const VIEWS = {
   theme: { title: () => '꾸미기', nav: 'theme', render: renderTheme },
   siteadmin: { title: () => '사이트 관리', nav: 'siteadmin', render: renderSiteAdmin },
   aus: { title: () => '구분', nav: 'aus', render: renderAus },
+  scheduled: { title: () => '예약된 글', nav: 'more', render: renderScheduled },
   plugins: { title: () => '플러그인', nav: 'more', render: renderPlugins },
   // 코드 플러그인이 더한 메뉴 모음(설정 목록처럼)
   extras: { title: () => '기타 기능', nav: 'extras', render: renderExtras },
@@ -1630,7 +1986,7 @@ function routeHash(name, params) {
 function parseHash(h) {
   const x = String(h || '').match(/^#\/x\/([a-z0-9][a-z0-9-]{1,38}[a-z0-9])\/([a-z0-9][a-z0-9-]{0,29})(?:\/(\d{1,9}))?(?:\/([A-Za-z0-9_-]{1,40}))?\/?$/);
   if (x) { const prm = { pl: x[1], page: x[2] }; if (x[3] != null) prm.au = +x[3]; if (x[4]) prm.id = x[4]; return ['plugin', prm]; }
-  const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|siteadmin|more|aus|plugins|extras)(?:\/(\d+|[a-z]+))?\/?$/);
+  const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|siteadmin|more|aus|plugins|extras|scheduled)(?:\/(\d+|[a-z]+))?\/?$/);
   if (!m) return null;
   if (m[1] === 'post') return m[2] ? ['thread', { id: +m[2] }] : null;
   if (m[1] === 'user') return m[2] && S.users.has(+m[2]) ? ['profile', { uid: +m[2] }] : null;
@@ -2010,7 +2366,7 @@ function chatGroupHTML(g) {
   const msgs = g.items.map((it, i) => msgHTML(it.p, it.prevId, i === g.items.length - 1, mine)).join('');
   return `<div class="msg-group ${mine ? 'mine' : 'theirs'}" style="--c:${esc(u.color)}">
     ${mine ? '' : `<button type="button" class="msg-av" data-act="profile" data-uid="${u.id}"${auAttr} aria-label="${esc(u.displayName)} 프로필">${avatar(u, 'sm')}</button>`}
-    <div class="msg-col">${mine ? '' : `<div class="msg-name">${esc(u.displayName)}${botTag(u) ? ' ' + botTag(u) : ''}</div>`}${msgs}</div>
+    <div class="msg-col">${mine ? '' : `<div class="msg-name">${esc(u.displayName)}${botTag(u) ? ' ' + botTag(u) : ''}${npcTagHTML(u) ? ' ' + npcTagHTML(u) : ''}</div>`}${msgs}</div>
   </div>`;
 }
 function msgHTML(p, prevId, last, mine) {
@@ -2040,13 +2396,14 @@ function msgHTML(p, prevId, last, mine) {
   if (last) meta.push(time);
   return `<div class="${cls.join(' ')}" data-id="${p.id}">
     ${quote}
+    ${p.event && (p.rootId || p.id) === p.id ? postEventHTML(p.event) : ''}
     <div class="bubble">${postBodyHTML(p, { inThread: true })}</div>
     ${meta.length ? `<div class="msg-meta">${meta.join('')}</div>` : ''}
     <div class="msg-acts">
       <button type="button" class="link-btn" data-act="reply" data-id="${p.id}">답글</button>
       ${bookmarkBtnHTML(p)}
       <button type="button" class="link-btn" data-act="share" data-id="${p.id}">공유</button>
-      ${mine ? `<button type="button" class="link-btn" data-act="edit" data-id="${p.id}">수정</button><button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
+      ${isMine(p) ? `<button type="button" class="link-btn" data-act="edit" data-id="${p.id}">수정</button><button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
       ${isMyBot(p) ? `<button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
     </div>
   </div>`;
@@ -2307,22 +2664,32 @@ async function clearNotifs() {
     toast('알림을 모두 삭제했습니다.');
   } catch (e) { handleErr(e); }
 }
+// 알림: [알림](멘션·답글, 쓴 시각 순, 가져온 글 포함)과 [답하지 않은 멘션](같은 타래에 그 뒤로 글을 쓰거나 마음을 찍거나 ×로 빼면 사라짐)
+const notifTab = () => (CFG.unanswered && store.get(K.notifTab) === 'todo' ? 'todo' : 'all');
 function renderNotifs(el) {
-  el.innerHTML = '<div class="list-tools"><button type="button" class="btn btn-sm" data-act="notif-clear">알림 모두 삭제</button></div>' +
-    '<div class="feed" id="nlist"><div class="loading">불러오는 중…</div></div><div class="feed-more" id="nmore"></div>';
+  const tab = notifTab();
+  el.innerHTML = (CFG.unanswered ? `<div class="notif-tabs" role="tablist" aria-label="알림 종류">
+      <button type="button" role="tab" data-act="notif-tab" data-tab="all" aria-selected="${tab === 'all'}">알림</button>
+      <button type="button" role="tab" data-act="notif-tab" data-tab="todo" aria-selected="${tab === 'todo'}">답하지 않은 멘션 <span class="notif-todo-n" id="todo-n"></span></button>
+    </div>` : '') +
+    `<div class="list-tools">${tab === 'todo' ? '<span class="hint-line">같은 타래에 그 뒤로 글을 쓰거나, 마음을 찍거나, ×로 빼면 사라집니다.</span><button type="button" class="btn btn-sm" data-act="todo-clear">모두 비우기</button>' : '<button type="button" class="btn btn-sm" data-act="notif-clear">알림 모두 삭제</button>'}</div>` +
+    `<div class="feed" id="${tab === 'todo' ? 'qlist' : 'nlist'}"><div class="loading">불러오는 중…</div></div><div class="feed-more" id="${tab === 'todo' ? 'qmore' : 'nmore'}"></div>`;
   const myView = S.view;
-  S.notif = { ids: [], hasMore: false, cursor: 0 };
   markNotifsRead(0);
+  if (tab === 'todo') { loadTodo(myView); return; }
+  S.notif = { ids: [], hasMore: false, cursor: 0 };
   const meId = S.me.id;
   const prov = cachedIds(p => p.userId !== meId && p.id < ARCH_BASE() && (p.mentions || []).indexOf(meId) >= 0 && !isNotifHidden(p.id));
   if (prov.length) { S.notif.ids = prov; renderNotifList(); listLoading('#nlist', true); }
+  if (CFG.unanswered) refreshTodoCount();
   call('apiNotifications', S.token, 0).then(r => {
     if (S.view !== myView) return;
     ingest(r.posts);
     Object.assign(S.notif, { ids: r.posts.map(p => p.id), hasMore: r.hasMore, cursor: r.cursor });
     listLoading('#nlist', false);
     renderNotifList();
-    markNotifsRead(r.posts.length ? r.posts[0].id : 0);
+    // 읽음 표시는 사이트 글 번호로만(가져온 글은 번호가 따로라 섞지 않음)
+    markNotifsRead(Math.max(0, ...r.posts.filter(p => p.id < ARCH_BASE()).map(p => p.id)));
   }).catch(e => {
     if (S.view === myView) { if (prov.length) listLoading('#nlist', false); else $('#nlist').innerHTML = emptyHTML(errMsg(e)); }
     handleErr(e, true);
@@ -2334,6 +2701,114 @@ function renderNotifList() {
   if (m) m.innerHTML = S.notif.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="notif">이전 알림 더 보기</button>' : '';
   const t = $('.list-tools [data-act="notif-clear"]');
   if (t) t.hidden = !S.notif.ids.length;
+}
+function setNotifTab(tab) {
+  store.set(K.notifTab, tab === 'todo' ? 'todo' : 'all');
+  if (S.view && S.view.name === 'notifs') renderNotifs($('#view'));
+}
+function paintTodoCount() {
+  const n = S.todo ? S.todo.total : 0;
+  $$('#todo-n').forEach(e => { e.textContent = n ? nf(n) : ''; });
+}
+async function refreshTodoCount() {
+  try {
+    const r = await call('apiUnanswered', S.token, 0);
+    S.todo = Object.assign(S.todo || { ids: [] }, { total: r.total });
+    paintTodoCount();
+  } catch (e) { /* 다음에 */ }
+}
+function loadTodo(myView) {
+  S.todo = { ids: [], hasMore: false, cursor: 0, total: S.todo ? S.todo.total : 0 };
+  paintTodoCount();
+  call('apiUnanswered', S.token, 0).then(r => {
+    if (S.view !== myView) return;
+    ingest(r.posts);
+    Object.assign(S.todo, { ids: r.posts.map(p => p.id), hasMore: r.hasMore, cursor: r.cursor, total: r.total });
+    renderTodoList();
+  }).catch(e => {
+    if (S.view === myView && $('#qlist')) $('#qlist').innerHTML = emptyHTML(errMsg(e));
+    handleErr(e, true);
+  });
+}
+function renderTodoList() {
+  paintTodoCount();
+  if (!$('#qlist')) return;
+  renderIdList('#qlist', S.todo.ids, '답하지 않은 멘션이 없습니다.', '받은 멘션에 답글을 달거나 마음을 찍으면 이곳에서 사라집니다.');
+  const m = $('#qmore');
+  if (m) m.innerHTML = S.todo.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="todo">더 보기</button>' : '';
+  const t = $('.list-tools [data-act="todo-clear"]');
+  if (t) t.hidden = !S.todo.ids.length;
+}
+async function todoDone(id) {
+  if (!S.todo) return;
+  const at = S.todo.ids.indexOf(id);
+  if (at < 0) return;
+  S.todo.ids.splice(at, 1);
+  S.todo.total = Math.max(0, S.todo.total - 1);
+  renderTodoList();
+  try {
+    await call('apiMentionDone', S.token, id);
+    toast('대기열에서 뺐습니다.');
+  } catch (e) {
+    if (S.todo) { S.todo.ids.splice(at, 0, id); S.todo.total++; renderTodoList(); }
+    handleErr(e);
+  }
+}
+async function todoClear() {
+  if (!S.todo || !S.todo.total) return;
+  if (!(await confirmBox(`답하지 않은 멘션 ${nf(S.todo.total)}개를 모두 대기열에서 뺄까요? 알림과 글은 그대로 남습니다.`, '모두 비우기'))) return;
+  try {
+    await call('apiMentionDoneAll', S.token);
+    S.todo = { ids: [], hasMore: false, cursor: 0, total: 0 };
+    renderTodoList();
+    toast('대기열을 비웠습니다.');
+  } catch (e) { handleErr(e); }
+}
+/** 내가 새 글을 쓰면 같은 타래의 그 전 멘션은 대기열에서 빠짐(화면에서 바로) */
+function todoAfterMyPost(p) {
+  if (!S.todo || !p || !isMine(p)) return;
+  const before = S.todo.ids.length;
+  S.todo.ids = S.todo.ids.filter(id => { const q = S.posts.get(id); return !(q && q.rootId === p.rootId && q.createdAt < p.createdAt); });
+  const gone = before - S.todo.ids.length;
+  if (gone) { S.todo.total = Math.max(0, S.todo.total - gone); renderTodoList(); }
+}
+
+// ───────────── 마음 ─────────────
+// 멤버 모두에게 보이는 마음(♥). 글 아래 수와, 마우스를 올리면 누가 찍었는지
+function likeNames(p) { return (p.likes || []).map(uid => persona(uid, p.au).displayName).join(', '); }
+function likeBtnHTML(p) {
+  if (!CFG.likes || !S.me || !p.id || p.pending || p.deleted || (p.id >= ARCH_BASE() && !CFG.importFeed)) return '';
+  const n = (p.likes || []).length;
+  const on = (p.likes || []).indexOf(S.me.id) >= 0;
+  const who = n ? `${likeNames(p)} 님이 마음을 찍었습니다` : '';
+  return `<button type="button" class="link-btn like-btn" data-act="like" data-id="${p.id}" aria-pressed="${on}" aria-label="${on ? '마음 취소' : '마음 찍기'}${n ? ` (${n}명: ${esc(likeNames(p))})` : ''}"${who ? ` title="${esc(who)}"` : ''}><svg aria-hidden="true"><use href="#i-heart"/></svg>${n ? `<span>${n}</span>` : ''}</button>`;
+}
+function paintLike(id) {
+  const p = S.posts.get(id);
+  if (!p) return;
+  $$(`[data-act="like"][data-id="${id}"]`).forEach(b => { b.outerHTML = likeBtnHTML(p); });
+  // 대기열: 마음을 찍으면 빠짐
+  if (S.todo && (p.likes || []).indexOf(S.me.id) >= 0 && S.todo.ids.indexOf(id) >= 0) { removeId(S.todo.ids, id); S.todo.total = Math.max(0, S.todo.total - 1); renderTodoList(); }
+}
+async function toggleLike(id, want) {
+  const p = S.posts.get(id);
+  if (!p || !CFG.likes) return null;
+  const had = (p.likes || []).slice();
+  const on = want == null ? had.indexOf(S.me.id) < 0 : !!want;
+  p.likes = on ? Array.from(new Set(had.concat(S.me.id))) : had.filter(x => x !== S.me.id);
+  if (!p.likes.length) delete p.likes;
+  paintLike(id);
+  try {
+    const r = await call('apiLike', S.token, id, on);
+    const cur = S.posts.get(id);
+    if (cur) { if (r.likes.length) cur.likes = r.likes; else delete cur.likes; paintLike(id); }
+    return r.likes;
+  } catch (e) {
+    const cur = S.posts.get(id);
+    if (cur) { if (had.length) cur.likes = had; else delete cur.likes; paintLike(id); }
+    handleErr(e);
+    return null;
+  }
 }
 
 // ───────────── 북마크 ─────────────
@@ -2382,7 +2857,7 @@ function renderBmList() {
   if (m) m.innerHTML = S.bm.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="bm">이전 북마크 더 보기</button>' : '';
 }
 async function loadMoreList(kind, btn) {
-  const st = kind === 'prof' ? S.prof : kind === 'bm' ? S.bm : S.notif;
+  const st = kind === 'prof' ? S.prof : kind === 'bm' ? S.bm : kind === 'todo' ? S.todo : S.notif;
   if (!st || st.loading) return;
   st.loading = true;
   btn.disabled = true;
@@ -2390,13 +2865,14 @@ async function loadMoreList(kind, btn) {
   try {
     if (kind === 'prof') { await fetchProf(false); renderProfList(); return; }
     const r = kind === 'bm' ? await call('apiBookmarks', S.token, st.cursor)
-      : await call('apiNotifications', S.token, st.cursor);
+      : kind === 'todo' ? await call('apiUnanswered', S.token, st.cursor)
+        : await call('apiNotifications', S.token, st.cursor);
     ingest(r.posts);
-    if (kind === 'bm') r.posts.forEach(p => { if (st.ids.indexOf(p.id) < 0) st.ids.push(p.id); });
-    else r.posts.forEach(p => addSorted(st.ids, p.id));
+    // 알림·대기열은 서버가 쓴 시각 순으로 줌(가져온 글이 원래 날짜 자리에 섞임)
+    r.posts.forEach(p => { if (st.ids.indexOf(p.id) < 0) st.ids.push(p.id); });
     st.hasMore = r.hasMore;
     st.cursor = r.cursor;
-    if (kind === 'bm') renderBmList(); else renderNotifList();
+    if (kind === 'todo') { st.total = r.total; renderTodoList(); } else if (kind === 'bm') renderBmList(); else renderNotifList();
   } catch (e) {
     handleErr(e);
   } finally {
@@ -2681,6 +3157,14 @@ function pluginApi(id) {
     updateMenu: () => updatePluginBadges(),
     /** 사이트 이름(꾸미기에서 정한 것) */
     siteTitle: () => siteTitle(),
+    /** 타래 첫 글의 장소·날짜 바꾸기(멤버 누구나). ev가 false면 지움. 끝나면 바뀐 글 */
+    setPostEvent: async (pid, ev) => { const p = await call('apiSetPostEvent', S.token, Number(pid), ev || false); applyChanges([], [p]); return p; },
+    /** 글(타래) 열기 */
+    openPost: pid => go('thread', { id: Number(pid) }),
+    /** 마음(멤버 모두에게 보이는 ♥)이 있는 판인지 */
+    likesOn: () => !!CFG.likes,
+    /** 마음 찍기(on true)·취소(false)·바꾸기(없음). 끝나면 마음을 찍은 멤버 번호 목록(실패하면 null) */
+    like: (id, on) => toggleLike(Number(id), on),
     /** 자동봇: { handle, name }(글에서 @handle로 부름) */
     bot: () => { const b = botUser(); return { handle: b.handle, name: b.displayName }; },
     /** 글쓰기 칸(textarea)이 올릴 구분(새 글은 고른 구분, 답글·이어 쓰기는 타래의 구분) */
@@ -2704,8 +3188,8 @@ function pluginApi(id) {
     cwOpen: pid => !!(S.cwOpenAll || S.cwOpen.has(Number(pid))),
     setCwOpen: (pid, on) => { if (on) S.cwOpen.add(Number(pid)); else S.cwOpen.delete(Number(pid)); },
     /** 내가 쓴 글인지, 내가 지울 수 있는 글인지(내 봇이 쓴 글 포함) */
-    isMine: p => !!(S.me && p && Number(p.userId) === S.me.id),
-    canDelete: p => !!(S.me && p && (Number(p.userId) === S.me.id || isMyBot(p))),
+    isMine: p => isMine(p),
+    canDelete: p => !!(S.me && p && (isMine(p) || isMyBot(p))),
     isBookmarked: pid => !!(S.bookmarks && S.bookmarks.has(Number(pid))),
     /** 북마크 넣기·빼기. 끝나면 북마크했는지(true·false) */
     bookmark: async pid => { await toggleBookmark(Number(pid)); return !!(S.bookmarks && S.bookmarks.has(Number(pid))); },
@@ -3344,6 +3828,208 @@ function bindBotForm(form) {
   });
 }
 /** 봇 이름·사진을 눌렀을 때: 프로필 대신 사용법 */
+// ───── NPC(GitHub판) ─────
+function npcPickUser(pick) {
+  if (pick.id) return npcUser(NPC_BASE - pick.id);
+  return { id: 0, handle: '', displayName: pick.name, color: pick.color || NPC_COLOR, avatarUrl: pick.avatarUrl || '', headerUrl: '', bio: '', npc: true, oneOff: true };
+}
+const NPC_CHECK = '<svg class="ao-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function npcMenuHTML(ctx) {
+  const au = ctx.auNow();
+  const cur = ctx.npc;
+  const me = persona(S.me.id, au);
+  const list = npcsFor(au);
+  const pen = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+  const people = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5M15.5 5.6a3 3 0 010 5.8M17.5 14.4c1.7.6 2.8 2.2 3 4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  const opt = (key, u, sub, sel) => `<button type="button" class="au-opt" role="option" data-npc-opt="${key}" aria-selected="${sel}" style="--c:${esc(u.color)}">${avatar(u)}<span class="ao-main"><strong>${esc(u.displayName)}</strong><span>${esc(sub)}</span></span>${NPC_CHECK}</button>`;
+  return `<div class="au-menu-head" id="npc-menu-title"><b>누구로 올릴까요?</b><span>NPC로 올리면 쓴 사람은 보이지 않습니다.</span></div>
+    <div role="listbox" aria-labelledby="npc-menu-title" class="npc-opts">
+      ${opt('me', me, '내 이름으로', !cur)}
+      ${list.map(n => opt(n.id, npcUser(NPC_BASE - n.id), (n.handle ? '@' + n.handle : '멘션 아이디 없음') + (n.au ? ' · ' + auLabel(n.au) + ' 전용' : ''), !!(cur && cur.id === n.id))).join('')}
+      ${cur && !cur.id ? opt('once', npcPickUser(cur), '이번 글만', true) : ''}
+    </div>
+    ${list.length ? '' : '<p class="hint-line npc-empty">아직 함께 쓰는 NPC가 없습니다. ‘NPC 관리’에서 만들거나, 이번 글에만 쓸 이름을 정하세요.</p>'}
+    <div class="au-menu-acts">
+      <button type="button" data-npc-once>${pen}이번 글만 다른 이름</button>
+      <button type="button" data-act="npc-manage">${people}NPC 관리</button>
+    </div>`;
+}
+function openNpcMenu(btn, ctx) {
+  const el = openChipMenu(btn, npcMenuHTML(ctx), 'npc-menu-title', e => {
+    const o = e.target.closest('[data-npc-opt]');
+    if (o) {
+      const k = o.dataset.npcOpt;
+      closeAuMenu();
+      if (k === 'me') ctx.setNpc(null); else if (k !== 'once') ctx.setNpc({ id: Number(k) });
+      ctx.form.elements.content.focus();
+      return;
+    }
+    if (e.target.closest('[data-npc-once]')) { showOneOffForm(el, ctx); return; }
+    if (e.target.closest('[data-once-cancel]')) { closeAuMenu(true); }
+  }, 'npc-menu');
+}
+/** 이번 글만 쓸 이름: 목록 창 안에서 바로(작성창이 모달 안이어도 그대로) */
+function showOneOffForm(el, ctx) {
+  const cur = ctx.npc && !ctx.npc.id ? ctx.npc : { name: '', avatarUrl: '', color: NPC_COLOR };
+  const colors = [NPC_COLOR].concat(CFG.colors.filter(c => c !== NPC_COLOR));
+  el.innerHTML = `<form class="npc-once stack" novalidate>
+    <div class="au-menu-head" id="npc-menu-title"><b>이번 글만 쓸 이름</b><span>NPC 목록에 남지 않고 이 글에만 쓰입니다.</span></div>
+    <label>이름<input name="name" maxlength="30" value="${esc(cur.name)}" autocomplete="off"></label>
+    <div class="img-field"><span class="pf-av" data-once-av></span>
+      <div class="controls"><span class="btn btn-sm file-btn">이미지 업로드<input type="file" accept="image/*" data-once-upload></span>
+        <input name="avatarUrl" placeholder="또는 이미지 주소 (https://…)" value="${esc(cur.avatarUrl)}" spellcheck="false"></div></div>
+    <div class="swatches" role="group" aria-label="색">${colors.map(c => `<button type="button" class="swatch" style="--sw:${c}" data-color="${c}" aria-label="${c}" aria-pressed="${c === cur.color}"></button>`).join('')}</div>
+    <p class="form-err" role="alert"></p>
+    <div class="row"><button type="submit" class="btn btn-primary">이 이름으로</button><button type="button" class="link-btn" data-once-cancel>취소</button></div>
+  </form>`;
+  const form = $('form', el);
+  let color = cur.color || NPC_COLOR;
+  const prev = () => { $('[data-once-av]', form).innerHTML = avatar({ displayName: form.elements.name.value.trim() || 'NPC', avatarUrl: form.elements.avatarUrl.value.trim(), color }); };
+  form.addEventListener('input', prev);
+  form.addEventListener('click', e => {
+    const sw = e.target.closest('button.swatch');
+    if (sw) { color = sw.dataset.color; $$('.swatch', form).forEach(x => x.setAttribute('aria-pressed', String(x === sw))); prev(); }
+  });
+  form.addEventListener('change', async e => {
+    const inp = e.target.closest('[data-once-upload]');
+    if (!inp || !inp.files || !inp.files[0]) return;
+    const holder = inp.closest('.file-btn');
+    const label = holder.firstChild.textContent;
+    holder.firstChild.textContent = '업로드 중…';
+    try { form.elements.avatarUrl.value = await call('apiUploadImage', S.token, await readImage(inp.files[0], 480), 'avatar'); prev(); } catch (err) { handleErr(err); } finally { holder.firstChild.textContent = label; inp.value = ''; }
+  });
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const name = form.elements.name.value.trim();
+    const url = form.elements.avatarUrl.value.trim();
+    if (!name) { $('.form-err', form).textContent = '이름을 입력해 주세요.'; form.elements.name.focus(); return; }
+    if (url && !/^https:\/\/\S+$/.test(url)) { $('.form-err', form).textContent = '이미지 주소는 https://로 시작해야 합니다.'; return; }
+    closeAuMenu();
+    ctx.setNpc({ id: 0, name, avatarUrl: url, color });
+    ctx.form.elements.content.focus();
+  });
+  prev();
+  if (auMenu && auMenu.place) auMenu.place();
+  form.elements.name.focus();
+}
+function npcInfo(uid) {
+  const u = npcUser(uid);
+  const note = u.oneOff ? '이 글에만 쓴 NPC 이름입니다.'
+    : u.gone ? '삭제된 NPC입니다. 이미 올린 글에는 이 이름이 그대로 남습니다.'
+      : '멤버 누구나 이 NPC로 글을 올릴 수 있습니다. 쓴 사람은 보이지 않고, 이 NPC 글에 단 답글과 멘션 알림은 그 글을 쓴 멤버에게만 갑니다.';
+  openModal(modalHead(u.displayName) + `<div class="npc-info stack">
+    <div class="npc-card" style="--c:${esc(u.color)}">${avatar(u)}<div class="npc-row-main"><strong>${esc(u.displayName)}${npcTagHTML(u)}</strong><span>${u.handle ? '@' + esc(u.handle) : ''}${u.npcAu ? (u.handle ? ' · ' : '') + esc(auLabel(u.npcAu)) + ' 전용' : ''}</span></div></div>
+    ${u.bio ? `<p class="npc-bio">${esc(u.bio)}</p>` : ''}
+    <p class="hint-line">${note}</p>
+    ${u.npcId && !u.gone ? `<div class="row"><button type="button" class="btn" data-act="npc-edit" data-id="${u.npcId}">NPC 수정</button><button type="button" class="link-btn" data-act="npc-manage">NPC 관리</button></div>` : ''}
+  </div>`);
+}
+function npcMgrHTML() {
+  const list = Array.from(S.npcs.values()).filter(n => !n.deleted);
+  return (list.length ? `<ul class="npc-list">${list.map(n => {
+    const u = npcUser(NPC_BASE - n.id);
+    return `<li class="npc-row" style="--c:${esc(u.color)}"><button type="button" class="npc-av" data-act="profile" data-uid="${u.id}" aria-label="${esc(u.displayName)} 보기">${avatar(u)}</button>
+      <div class="npc-row-main"><strong>${esc(u.displayName)}</strong><span>${n.handle ? '@' + esc(n.handle) : '멘션 아이디 없음'} · ${n.au ? esc(auLabel(n.au)) + ' 전용' : '모든 구분'}</span></div>
+      <button type="button" class="btn btn-sm" data-act="npc-edit" data-id="${n.id}">수정</button>
+      <button type="button" class="link-btn" data-act="npc-del" data-id="${n.id}" aria-label="${esc(u.displayName)} 삭제">삭제</button></li>`;
+  }).join('')}</ul>` : emptyHTML('아직 NPC가 없습니다.', '스토리에 나오는 인물을 NPC로 만들어 두면 멤버 누구나 그 이름으로 글을 올릴 수 있습니다.')) +
+    '<div class="row"><button type="button" class="btn" data-act="npc-new">NPC 만들기</button></div>';
+}
+function renderNpcMgr() { $$('.npc-mgr').forEach(el => { el.innerHTML = npcMgrHTML(); }); }
+function openNpcEditor(id) {
+  const n = id ? S.npcs.get(id) : null;
+  if (id && (!n || n.deleted)) { toast('없거나 삭제된 NPC입니다.'); return; }
+  const cur = n || { name: '', handle: '', au: 0, avatarUrl: '', color: NPC_COLOR, bio: '' };
+  const colors = [NPC_COLOR].concat(CFG.colors.filter(c => c !== NPC_COLOR));
+  openModal(modalHead(n ? 'NPC 수정' : 'NPC 만들기') + `<form class="stack persona-form modal-body" id="npc-form" novalidate>
+      <div class="compact" id="npc-preview"></div>
+      <label>이름<input name="name" maxlength="30" value="${esc(cur.name)}" autocomplete="off"></label>
+      <label>멘션 아이디 <small>@아이디로 멘션하면 그 NPC로 글을 쓴 멤버에게 알림이 갑니다. 비워 두면 멘션할 수 없습니다.</small>
+        <input name="handle" maxlength="21" value="${esc(cur.handle)}" placeholder="예: butler" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+      ${S.aus.size ? `<label>쓸 수 있는 구분<select name="au"><option value="0">모든 구분</option>${auList().map(a => `<option value="${a.id}"${a.id === cur.au ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>` : ''}
+      <fieldset class="fs"><legend>프로필 이미지</legend>
+        <div class="img-field"><span class="pf-av" id="npc-av"></span>
+          <div class="controls">
+            <div class="row"><span class="btn file-btn">이미지 업로드<input type="file" accept="image/*" data-npc-upload></span>
+              <button type="button" class="link-btn" data-npc-clear-img>삭제</button></div>
+            <input name="avatarUrl" placeholder="또는 이미지 주소 (https://…)" value="${esc(cur.avatarUrl)}" spellcheck="false">
+          </div></div>
+      </fieldset>
+      <fieldset class="fs"><legend>색</legend>
+        <div class="swatches">${colors.map(c => `<button type="button" class="swatch" style="--sw:${c}" data-color="${c}" aria-label="${c}" aria-pressed="${c === cur.color}"></button>`).join('')}
+          <label class="swatch swatch-custom" aria-label="직접 선택"><input type="color" value="${esc(cur.color || NPC_COLOR)}" data-custom-color></label></div>
+      </fieldset>
+      <label>소개 <small>NPC를 누르면 보입니다.</small><textarea name="bio" rows="3" maxlength="300">${esc(cur.bio || '')}</textarea></label>
+      <p class="form-err" role="alert"></p>
+      <div class="row"><button type="submit" class="btn btn-primary">${n ? '저장' : '만들기'}</button></div>
+    </form>`, card => {
+    const form = $('#npc-form', card);
+    let color = cur.color || NPC_COLOR;
+    const prev = () => {
+      const pr = { id: 0, handle: form.elements.handle.value.trim().replace(/^@/, ''), displayName: form.elements.name.value.trim() || 'NPC', avatarUrl: form.elements.avatarUrl.value.trim(), color, npc: true };
+      $('#npc-preview', card).innerHTML = postHTML({ id: 0, userId: 0, content: '이 NPC로 올린 글은 이렇게 보입니다.', createdAt: now(), replyToId: 0, rootId: 0, mentions: [], editedAt: 0 }, { user: pr, inThread: true });
+      $('#npc-av', card).innerHTML = avatar(pr);
+    };
+    form.addEventListener('input', e => {
+      if (e.target.matches('[data-custom-color]')) {
+        color = e.target.value;
+        $$('.swatch', form).forEach(x => x.setAttribute('aria-pressed', 'false'));
+        const lab = e.target.closest('.swatch');
+        lab.setAttribute('aria-pressed', 'true');
+        lab.style.setProperty('--sw', e.target.value);
+      }
+      prev();
+    });
+    form.addEventListener('click', e => {
+      const sw = e.target.closest('button.swatch');
+      if (sw) { color = sw.dataset.color; $$('.swatch', form).forEach(x => x.setAttribute('aria-pressed', String(x === sw))); prev(); }
+      if (e.target.closest('[data-npc-clear-img]')) { form.elements.avatarUrl.value = ''; prev(); }
+    });
+    form.addEventListener('change', async e => {
+      const inp = e.target.closest('[data-npc-upload]');
+      if (!inp || !inp.files || !inp.files[0]) return;
+      const holder = inp.closest('.file-btn');
+      const label = holder.firstChild.textContent;
+      holder.firstChild.textContent = '업로드 중…';
+      try { form.elements.avatarUrl.value = await call('apiUploadImage', S.token, await readImage(inp.files[0], 480), 'avatar'); prev(); } catch (err) { handleErr(err); } finally { holder.firstChild.textContent = label; inp.value = ''; }
+    });
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = $('[type=submit]', form);
+      const err = $('.form-err', form);
+      err.textContent = '';
+      if (!form.elements.name.value.trim()) { err.textContent = 'NPC 이름을 입력해 주세요.'; form.elements.name.focus(); return; }
+      btn.disabled = true;
+      try {
+        const r = await call('apiSaveNpc', S.token, {
+          id: n ? n.id : 0, name: form.elements.name.value, handle: form.elements.handle.value, au: form.elements.au ? Number(form.elements.au.value) || 0 : 0,
+          avatarUrl: form.elements.avatarUrl.value, color, bio: form.elements.bio.value,
+        });
+        setNpcs(r.npcs);
+        closeModal();
+        renderNpcMgr();
+        repaintUsers();
+        toast(n ? 'NPC를 저장했습니다.' : `‘${r.npc.name}’ NPC를 만들었습니다. 작성창의 [NPC]에서 고를 수 있습니다.`);
+      } catch (ex) {
+        if (isAuthErr(ex)) return expired();
+        err.textContent = errMsg(ex);
+      } finally { btn.disabled = false; }
+    });
+    prev();
+  });
+}
+async function deleteNpc(id) {
+  const n = S.npcs.get(id);
+  if (!n) return;
+  if (!(await confirmBox(`‘${n.name}’ NPC를 목록에서 삭제할까요? 이미 올린 글에는 이 이름이 그대로 남습니다.`, '삭제'))) return;
+  try {
+    const r = await call('apiDeleteNpc', S.token, id);
+    setNpcs(r.npcs);
+    renderNpcMgr();
+    toast('NPC를 삭제했습니다.');
+  } catch (e) { handleErr(e); }
+}
+
 function botInfo() {
   const b = botUser();
   openModal(modalHead(b.displayName + ' @' + b.handle) +
@@ -3568,6 +4254,7 @@ function readImage(file, maxDim) {
 function renderMore(el) {
   el.innerHTML = `<div class="menu-list">
     <button type="button" data-nav="bookmarks"><svg><use href="#i-bookmark"/></svg>북마크</button>
+    ${CFG.schedule ? `<button type="button" data-nav="scheduled"><svg><use href="#i-clock"/></svg>예약된 글${schedBadgeHTML()}</button>` : ''}
     <button type="button" data-nav="aus"><svg><use href="#i-globe"/></svg>구분</button>
     ${pluginMenus().length ? `<button type="button" data-nav="extras"><svg><use href="#i-grid"/></svg>기타 기능${badgeHTML(Math.min(99, pluginMenus().reduce((a, m) => a + m.badge, 0)))}</button>` : ''}
     <button type="button" data-nav="archive"><svg><use href="#i-books"/></svg>보관함</button>
@@ -3596,7 +4283,11 @@ function renderAus(el) {
     <p class="form-err" role="alert" id="au-err"></p>
     <div class="au-list" id="au-list">${list.length ? list.map(auCardHTML).join('')
       : emptyHTML('아직 구분이 없습니다.', '구분을 만들면 홈에서 구분별로 타임라인을 나눠 볼 수 있습니다.')}</div>
+    ${npcOn() ? `<section class="npc-sec" id="npc-sec" aria-labelledby="npc-sec-title"><h3 id="npc-sec-title">NPC</h3>
+      <p class="hint-line">멤버 누구나 고를 수 있는 이름입니다. 작성창의 [NPC]를 눌러 고르면 그 이름으로 올라가고, 쓴 사람은 보이지 않습니다. NPC 글에 단 답글과 @NPC 멘션 알림은 그 글을 쓴 멤버에게만 갑니다.</p>
+      <div class="npc-mgr">${npcMgrHTML()}</div></section>` : ''}
   </div>`;
+  if (S.toNpcs) { S.toNpcs = false; const sec = $('#npc-sec', el); if (sec) setTimeout(() => sec.scrollIntoView({ block: 'start' }), 0); }
   const form = $('#au-new', el);
   form.addEventListener('submit', async e => {
     e.preventDefault();
@@ -4458,6 +5149,15 @@ async function onImportFiles(files) {
     const model = parseOutbox(outbox, actor);
     if (!model.actorUri) throw new Error('어느 계정의 아카이브인지 알 수 없습니다. actor.json도 함께 선택해 주세요.');
     if (!model.posts.length) throw new Error('가져올 글이 없습니다. 부스트만 있거나 빈 아카이브입니다.');
+    // 좋아요(likes.json): 내가 좋아요를 누른 글 주소. 가져온 상대 글이면 마음으로 바꿉니다(GitHub판)
+    model.likes = [];
+    if (CFG.likes && found.likes) {
+      try {
+        const lj = JSON.parse(TD.decode(found.likes));
+        const items = Array.isArray(lj.orderedItems) ? lj.orderedItems : [];
+        model.likes = Array.from(new Set(items.map(x => (typeof x === 'string' ? x : x && (x.id || x.object))).filter(u => typeof u === 'string' && /^https?:\/\//.test(u))));
+      } catch (e) { model.likes = []; }
+    }
     IMP.model = model;
     IMP.files = found;
     IMP.src = files; // 이미지를 가져올 때 아카이브를 한 번 더 읽습니다
@@ -4473,7 +5173,7 @@ const ARCH_WANT = name => {
   const parts = String(name).replace(/^\.\//, '').split('/').filter(Boolean);
   if (!parts.length || parts.length > 2) return false;
   const base = parts[parts.length - 1];
-  return /^(outbox|actor)\.json$/i.test(base) || /^(avatar|header)\.(png|jpe?g|gif|webp)$/i.test(base);
+  return /^(outbox|actor|likes)\.json$/i.test(base) || /^(avatar|header)\.(png|jpe?g|gif|webp)$/i.test(base);
 };
 
 async function readArchiveFiles(files, onProgress) {
@@ -4498,8 +5198,8 @@ async function readArchiveFiles(files, onProgress) {
     const keys = Object.keys(raw).filter(k => re.test(k.split('/').pop())).sort((a, b) => a.length - b.length);
     return keys.length ? { name: keys[0], data: raw[keys[0]] } : null;
   };
-  const o = pick(/^outbox\.json$/i), a = pick(/^actor\.json$/i);
-  return { outbox: o && o.data, actor: a && a.data, avatar: pick(/^avatar\./i), header: pick(/^header\./i) };
+  const o = pick(/^outbox\.json$/i), a = pick(/^actor\.json$/i), lk = pick(/^likes\.json$/i);
+  return { outbox: o && o.data, actor: a && a.data, likes: lk && lk.data, avatar: pick(/^avatar\./i), header: pick(/^header\./i) };
 }
 
 function tarStr(h, a, n) {
@@ -4840,7 +5540,7 @@ function renderImportOptions() {
   box.innerHTML = `
     <div class="imp-card">
       <p class="imp-who"><b>${esc((m.prof && m.prof.name) || acct)}</b> <span class="handle">${esc(acct)}</span></p>
-      <p class="imp-facts">글 ${nf(m.posts.length)}개, ${esc(dateRange(first, last))}${m.boosts ? ` (부스트 ${nf(m.boosts)}개는 제외)` : ''}</p>
+      <p class="imp-facts">글 ${nf(m.posts.length)}개, ${esc(dateRange(first, last))}${m.boosts ? ` (부스트 ${nf(m.boosts)}개는 제외)` : ''}${m.likes && m.likes.length ? `<br>좋아요 ${nf(m.likes.length)}개: 가져온 상대 글에 누른 좋아요는 마음으로 들어갑니다(상대가 나중에 가져와도 이어집니다).` : ''}</p>
     </div>
     <form id="imp-form" class="stack" novalidate>
       <fieldset class="fs"><legend>기간</legend>
@@ -5027,6 +5727,12 @@ async function runImport(btn) {
       skipped += r.skipped;
       prog.value = Math.min(list.length, i + chunk.length);
       out.textContent = `보내는 중… ${nf(prog.value)} / ${nf(list.length)}`;
+    }
+    if (m.likes && m.likes.length) {
+      for (let i = 0; i < m.likes.length; i += 1000) {
+        out.textContent = `좋아요 기록을 보내는 중… ${nf(Math.min(m.likes.length, i + 1000))} / ${nf(m.likes.length)}`;
+        await call('apiImportLikes', S.token, m.likes.slice(i, i + 1000));
+      }
     }
     out.textContent = '타래 연결 중…';
     const fin = await call('apiImportFinish', S.token);
@@ -6998,6 +7704,13 @@ function updateBadges() {
     b.hidden = !S.unread;
     b.textContent = S.unread > 99 ? '99+' : String(S.unread);
   });
+  // 예약된 글: 예약이 있을 때만 메뉴에 보이고, 못 올린 글 수를 빨간 표로
+  const sc = S.sched || { wait: 0, fail: 0 };
+  $$('.rail .nav[data-nav="scheduled"]').forEach(n => {
+    n.hidden = !(CFG.schedule && (sc.wait + sc.fail > 0 || (S.view && S.view.name === 'scheduled')));
+    const b = $('.badge', n);
+    if (b) { b.hidden = !sc.fail; b.textContent = String(sc.fail || ''); }
+  });
 }
 
 // ───────────── 실시간 연결(Cloudflare 서버) ─────────────
@@ -7099,6 +7812,8 @@ async function applyPoll(r) {
   // 플러그인 테마가 바뀌면 꾸미기 화면의 프리셋도 다시 그립니다(고치던 내용은 S.themeDraft에 그대로)
   if (r.code && setCodeState(r.code)) usersChanged = true;
   if (r.plugins && setPlugins(r.plugins) && S.view && isThemeEditor(S.view.name) && S.themeDraft && $('#theme-form')) renderThemeForm();
+  if (r.npcs && setNpcs(r.npcs)) { usersChanged = true; if ($('.npc-mgr')) renderNpcMgr(); }
+  if (r.sched) setSchedCounts(r.sched);
   if (r.aus && setAus(r.aus)) {
     usersChanged = true;
     if (S.view && S.view.name === 'aus' && $('#modal').hidden) go('aus', {}, { replace: true, restore: true, noHistory: true });
@@ -7132,7 +7847,7 @@ function applyChanges(fresh, upd) {
     });
   });
   if (fresh.concat(upd).some(p => p.id > ARCH_BASE() || p.rootId > ARCH_BASE())) forgetArchive();
-  const incoming = brandNew.filter(p => !p.deleted && p.userId !== S.me.id);
+  const incoming = brandNew.filter(p => !p.deleted && !isMine(p));
   incoming.forEach(p => { if (!inHomeFilter(p)) S.auNew.add(p.au || 0); });
   incoming.forEach(p => {
     if (p.id < ARCH_BASE() && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead) S.unread++;
@@ -7224,11 +7939,21 @@ function patchView(fresh, upd, incoming) {
   if (v.name === 'notifs' && S.notif) {
     let changed = false;
     all.forEach(p => {
-      const forMe = !p.deleted && p.userId !== S.me.id && p.mentions.indexOf(S.me.id) >= 0 && !isNotifHidden(p.id);
-      if (forMe && freshIds.has(p.id)) changed = addSorted(S.notif.ids, p.id) || changed;
+      const forMe = !p.deleted && !isMine(p) && p.mentions.indexOf(S.me.id) >= 0 && !isNotifHidden(p.id);
+      if (forMe && freshIds.has(p.id)) { if (S.notif.ids.indexOf(p.id) < 0) { S.notif.ids.unshift(p.id); changed = true; } }
       else if (S.notif.ids.indexOf(p.id) >= 0) { if (!forMe) removeId(S.notif.ids, p.id); changed = true; }
     });
-    if (changed) { renderNotifList(); markNotifsRead(S.notif.ids[0] || 0); }
+    if (changed) { renderNotifList(); markNotifsRead(Math.max(0, ...S.notif.ids.filter(id => id < ARCH_BASE()))); }
+  }
+  // 답하지 않은 멘션: 새로 온 멘션은 위에, 내가 쓴 글은 같은 타래의 그 전 멘션을 뺌
+  if (S.todo && CFG.unanswered) {
+    let n = 0;
+    all.forEach(p => {
+      if (!freshIds.has(p.id) || p.deleted) return;
+      if (isMine(p)) { todoAfterMyPost(p); return; }
+      if (p.userId !== BOT_ID && p.mentions.indexOf(S.me.id) >= 0 && S.todo.ids.indexOf(p.id) < 0) { S.todo.ids.unshift(p.id); S.todo.total++; n++; }
+    });
+    if (n) renderTodoList();
   }
   if (v.name === 'bookmarks' && S.bm) {
     if (all.some(p => S.bm.ids.indexOf(p.id) >= 0)) renderBmList();
@@ -7274,6 +7999,10 @@ function loadBootstrap(r, merge) {
   if (hadThemes !== JSON.stringify(S.plugins) && S.view && isThemeEditor(S.view.name) && S.themeDraft && $('#theme-form')) renderThemeForm();
   S.ausSig = '';
   setAus(r.aus || []);
+  S.npcsSig = '';
+  setNpcs(r.npcs || []);
+  S.npcBy = (r.me && r.me.npcBy) || '';
+  S.sched = r.sched || { wait: 0, fail: 0 };
   if (!merge) { S.lists = {}; S.auNew = new Set(); }
   if (r.cfg) Object.assign(CFG, r.cfg);
   savePub(r);
@@ -7288,7 +8017,7 @@ function loadBootstrap(r, merge) {
   S.notifRead = saved == null ? S.lastId : Number(saved);
   if (saved == null) store.set(K.notifRead(S.me.id), S.notifRead);
   // 가져온 글(옛 멘션)은 알림으로 세지 않습니다
-  S.unread = r.posts.filter(p => p.userId !== S.me.id && p.id < ARCH_BASE() && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead).length;
+  S.unread = r.posts.filter(p => !isMine(p) && p.id < ARCH_BASE() && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead).length;
   S.bookmarks = new Set(r.bookmarks || []);
   S.saved = new Set(r.savedThreads || []);
   S.locked = Number(r.locked) || 0; // 관리 계정이 사이트를 잠금(GitHub판)
@@ -7571,6 +8300,7 @@ function onAct(act, el) {
     case 'profile': {
       closeModal();
       if (+el.dataset.uid === BOT_ID) return botInfo();
+      if (+el.dataset.uid <= NPC_BASE) return npcInfo(+el.dataset.uid);
       const prm = { uid: +el.dataset.uid };
       if (el.dataset.au) prm.au = +el.dataset.au;
       return go('profile', prm);
@@ -7607,6 +8337,18 @@ function onAct(act, el) {
     case 'share': return openShare(id);
     case 'bookmark': return toggleBookmark(id);
     case 'notif-hide': return hideNotif(id);
+    case 'like': return toggleLike(id);
+    case 'npc-new': return openNpcEditor(0);
+    case 'sched-edit': return schedAction('edit', id);
+    case 'sched-now': return schedAction('now', id);
+    case 'sched-new': return schedAction('new', id);
+    case 'sched-cancel': return schedAction('cancel', id);
+    case 'npc-edit': return openNpcEditor(id);
+    case 'npc-del': return deleteNpc(id);
+    case 'npc-manage': closeAuMenu(); closeModal(); S.toNpcs = true; return navTo('aus');
+    case 'todo-done': return todoDone(id);
+    case 'todo-clear': return todoClear();
+    case 'notif-tab': return setNotifTab(el.dataset.tab);
     case 'notif-clear': return clearNotifs();
     case 'cw-toggle': return toggleCw(el);
     case 'media': return openMedia(el);

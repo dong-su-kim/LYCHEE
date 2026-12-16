@@ -91,8 +91,8 @@ export async function checkOwned(env, keys, uid, postId) {
   }
 }
 /** 같은 묶음 안에서 사진(R2·기록된 드라이브)을 글에 붙이는 문장 */
-export function attachStmt(env, keys, uid, postId) {
-  return q(env, `UPDATE media_files SET post_id = ? WHERE key IN (${marks(keys.length)}) AND user_id = ? AND post_id IN (0, ?)`, postId, ...keys, uid, postId);
+export function attachStmt(env, keys, uid, postId, fromId) {
+  return q(env, `UPDATE media_files SET post_id = ? WHERE key IN (${marks(keys.length)}) AND user_id = ? AND post_id IN (0, ?, ?)`, postId, ...keys, uid, postId, Number(fromId) || postId);
 }
 
 /**

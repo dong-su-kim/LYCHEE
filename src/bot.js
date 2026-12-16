@@ -5,7 +5,7 @@
 // - 글을 처음 올릴 때만 답합니다. 나중에 고쳐도 다시 굴리지 않습니다.
 // - 설정: 아이디(meta bot_handle, 평문: 멘션·가입 아이디 겹침 확인용), 나머지(meta bot, 암호문 JSON)
 import { HANDLE_RE, BOT_HANDLE_DEFAULT, cleanLine, cleanColor } from './util.js';
-import { q, batch, BUMP_REV, setMetaStmt, takeRate } from './db.js';
+import { q, first, batch, BUMP_REV, setMetaStmt, takeRate } from './db.js';
 import { enc, dec } from './crypto.js';
 import { auth } from './accounts.js';
 
@@ -156,6 +156,7 @@ export async function apiSaveBot(c, token, form) {
   const handle = String(form.handle || '').trim();
   if (!HANDLE_RE.test(handle)) throw new Error('봇 아이디는 영문, 숫자, _를 사용해 2~20자로 정해 주세요.');
   if (c.users.some(u => String(u.handle).toLowerCase() === handle.toLowerCase())) throw new Error('@' + handle + ' 은(는) 사람 계정이 사용 중인 아이디입니다.');
+  if (await first(env, 'SELECT 1 AS x FROM npcs WHERE handle_lc = ? AND deleted = 0', handle.toLowerCase())) throw new Error('@' + handle + ' 은(는) NPC가 사용 중인 아이디입니다.');
   const name = cleanLine(form.name, 30, '봇 이름').trim() || BOT_DEFAULT.name;
   const color = cleanColor(form.color) || BOT_DEFAULT.color;
   const raw = Array.isArray(form.lists) ? form.lists : [];

@@ -7,7 +7,7 @@ import { q, all, first, batch, BUMP_REV, REV_NOW, getMeta, setMetaStmt, takeRate
 import { enc, idx, b64enc } from './crypto.js';
 import { auth, publicUsers } from './accounts.js';
 import { auId, publicAus } from './aus.js';
-import { rowsToPosts } from './posts.js';
+import { rowsToPosts, syncArchiveMentions, applyImportLikes } from './posts.js';
 import { helperReady, helperCall, helperConf } from './helper.js';
 import { cleanMedia, r2Keys, driveKeys, knownKeys, encMedia, attachStmt, dropPostMedia, MEDIA_MAX } from './media.js';
 
@@ -172,6 +172,24 @@ export async function apiImportPending(c, token, uris) {
   return { pending };
 }
 
+/**
+ * 아카이브의 좋아요(likes.json의 글 주소 목록, 한 번에 1000개까지)를 받아 둡니다. 원래 주소는 색인(HMAC)으로만 남기고,
+ * apiImportFinish(타래 잇기)에서 가져온 글과 맞춰 마음으로 바꿉니다
+ */
+export async function apiImportLikes(c, token, uris) {
+  const me = await auth(c, token);
+  if (!Array.isArray(uris) || uris.length > 1000) throw new Error('좋아요 목록 형식이 올바르지 않습니다.');
+  const list = Array.from(new Set(uris.filter(u => typeof u === 'string' && /^https?:\/\/\S{1,500}$/.test(u))));
+  const keys = await Promise.all(list.map(u => idx(c.env, u)));
+  const stmts = [];
+  for (let i = 0; i < keys.length; i += 45) {
+    const part = keys.slice(i, i + 45);
+    stmts.push(q(c.env, 'INSERT OR IGNORE INTO import_likes (user_id, source_uri) VALUES ' + part.map(() => '(?, ?)').join(', '), ...part.flatMap(k => [me.id, k])));
+  }
+  if (stmts.length) await batch(c.env, stmts);
+  return { saved: keys.length };
+}
+
 /** 다 보낸 뒤 한 번 부릅니다. 두 사람 아카이브를 통틀어 답글·타래·멘션·세계관을 다시 잇습니다 */
 export async function apiImportFinish(c, token) {
   await auth(c, token);
@@ -255,6 +273,9 @@ export async function relinkArchive(c) {
     if (root !== oldRoot || au !== oldAu) stmts.push(q(env, `UPDATE posts SET root_id = ?, au = ?, rev = ${REV_NOW} WHERE id = ?`, root, au, id));
   });
   if (stmts.length) await writeInGroups(c, stmts, 400); // 무료 요금제는 요청 하나에 DB 호출 50번까지라 크게 묶습니다
+  // 5) 알림창의 멘션 기록과 아카이브의 좋아요(마음)
+  await syncArchiveMentions(c);
+  await applyImportLikes(c);
   const roots = {};
   recs.forEach(x => { roots[x.newRoot] = true; });
   return { posts: recs.length, threads: Object.keys(roots).length, linked: recs.filter(x => x.newReply).length };
@@ -356,7 +377,7 @@ export async function apiExportPage(c, token, cursor) {
 }
 
 // ───── 통째 백업(암호문 그대로) → 구글 드라이브 ─────
-const BACKUP_TABLES = ['counters', 'meta', 'users', 'posts', 'mentions', 'notif_hidden', 'bookmarks', 'thread_saves', 'aus', 'settings', 'media_files'];
+const BACKUP_TABLES = ['counters', 'meta', 'users', 'posts', 'mentions', 'notif_hidden', 'mention_done', 'import_likes', 'bookmarks', 'thread_saves', 'aus', 'npcs', 'scheduled', 'settings', 'media_files'];
 
 function stamp() {
   const d = new Date(Date.now() + 9 * 3600e3); // 한국 시각

@@ -31,28 +31,39 @@ const CONFIG = {
 const DEFAULT_COLORS = ['#c8456b', '#2f78b7', '#2b9468', '#b9800f', '#8456c2', '#1a8790', '#b4479a', '#5d6b7c'];
 
 // ─────────────────────────────── 시트 구조 ───────────────────────────────
-const SH = { USERS: 'Users', POSTS: 'Posts', SESSIONS: 'Sessions', ARCHIVE: 'Archive', AUS: 'Aus', MARKS: 'Marks' };
+const SH = { USERS: 'Users', POSTS: 'Posts', SESSIONS: 'Sessions', ARCHIVE: 'Archive', AUS: 'Aus', MARKS: 'Marks', NPCS: 'Npcs', SCHED: 'Sched', ILIKES: 'ImportLikes' };
 const COLS = {
   Users: ['id', 'handle', 'displayName', 'bio', 'avatarUrl', 'headerUrl', 'color', 'pwHash', 'salt', 'createdAt', 'updatedAt', 'fields'],
   // au: 세계관 번호(비어 있으면 기본). 타래 안의 글은 모두 같은 값입니다
   // cw: 내용 경고 문구(암호문). pub: 공개 링크 상태(빈칸·0 = 없음, 양수 = 켜짐(링크 버전), 음수 = 꺼짐)
-  Posts: ['id', 'userId', 'content', 'createdAt', 'replyToId', 'rootId', 'mentions', 'editedAt', 'deleted', 'au', 'cw', 'pub'],
+  // likes: 마음을 찍은 멤버(,1,2,). npc: NPC로 올린 글(함께 쓰는 NPC 번호, 이번 글만 쓴 이름이면 -1. userId는 쓴 멤버 그대로)
+  // npcEnc: 이번 글만 쓴 NPC 이름·이미지·색(암호문). npcTo: NPC 때문에 알림을 받는 멤버(그 멤버에게만 보임). event: 타래 첫 글의 장소·날짜(암호문)
+  Posts: ['id', 'userId', 'content', 'createdAt', 'replyToId', 'rootId', 'mentions', 'editedAt', 'deleted', 'au', 'cw', 'pub', 'likes', 'npc', 'npcEnc', 'npcTo', 'event'],
   Sessions: ['tokenHash', 'userId', 'createdAt', 'expiresAt'],
   // 마스토돈에서 가져온 글. 앞 9칸은 Posts와 같습니다.
   // sourceUri·sourceReplyUri·sourceMentions는 원래 주소 대신 키로 만든 HMAC 값(같은 주소끼리만 맞춰 볼 수 있음),
   // sourceEnc는 원래 주소를 암호화한 값입니다
   Archive: ['id', 'userId', 'content', 'createdAt', 'replyToId', 'rootId', 'mentions', 'editedAt', 'deleted',
-    'sourceUri', 'sourceReplyUri', 'sourceMentions', 'visibility', 'sourceEnc', 'au', 'cw', 'pub'],
+    'sourceUri', 'sourceReplyUri', 'sourceMentions', 'visibility', 'sourceEnc', 'au', 'cw', 'pub', 'likes', 'event'],
   // 세계관(AU). 번호 = 행 번호 - 1. name·profiles(사람별 이름·사진·색 JSON)는 암호문
   Aus: ['id', 'name', 'profiles', 'createdBy', 'createdAt', 'updatedAt', 'deleted', 'view'],
-  // 사람별 표시. kind: 'bm' = 북마크, 'hide' = 알림창에서 삭제한 알림(글은 그대로)
+  // 사람별 표시. kind: 'bm' = 북마크, 'hide' = 알림창에서 삭제한 알림(글은 그대로), 'done' = 답하지 않은 멘션에서 뺀 것,
+  // 'ilike' = 마스토돈 좋아요 중 아직 가져오지 않은 글(postId 칸에 원래 주소의 HMAC)
   Marks: ['userId', 'postId', 'kind', 'createdAt'],
+  // NPC 목록(멤버 모두가 함께 씀). data: 이름·이미지·색·소개(암호문). au가 0이 아니면 그 구분의 글에서만
+  Npcs: ['id', 'au', 'handle', 'data', 'createdBy', 'createdAt', 'updatedAt', 'deleted'],
+  // 예약 글. data: 본문·CW·NPC·장소·날짜(암호문). state: wait · busy · fail
+  Sched: ['id', 'userId', 'at', 'replyTo', 'au', 'data', 'createdAt', 'updatedAt', 'state', 'error'],
+  // 마스토돈 좋아요(likes.json) 중 아직 가져오지 않은 글(상대가 나중에 가져올 글). sourceUri는 원래 주소의 HMAC
+  ImportLikes: ['userId', 'sourceUri'],
 };
 const UI = colIndex_(COLS.Users);
 const PI = colIndex_(COLS.Posts);
 const AI = colIndex_(COLS.Archive);
 const AUI = colIndex_(COLS.Aus);
-const SCHEMA_V = '7'; // 2: 세계관(au) 칸, 3: 내용 경고(cw)·공개 링크(pub) 칸, 4: 세계관 보기 방식(view: 'chat'이면 채팅 형식), 5: 예전에 지운 글의 내용 비우기, 6: 프로필 항목(Users의 fields) 칸, 7: 쓰지 않는 빈 열 정리
+const NI = colIndex_(COLS.Npcs);
+const SI = colIndex_(COLS.Sched);
+const SCHEMA_V = '8'; // 2: 세계관(au) 칸, 3: 내용 경고(cw)·공개 링크(pub) 칸, 4: 세계관 보기 방식(view: 'chat'이면 채팅 형식), 5: 예전에 지운 글의 내용 비우기, 6: 프로필 항목(Users의 fields) 칸, 7: 쓰지 않는 빈 열 정리, 8: 마음(likes)·NPC(npc·npcEnc·npcTo)·장소·날짜(event) 칸
 const CW_MAX = 100;           // 사이트에서 쓰는 CW 문구 최대 글자 수
 const CW_IMPORT_MAX = 500;    // 마스토돈에서 가져온 CW
 // 가져온 글 번호는 1000001부터 (Archive 시트 행 번호 + 999999). 사이트 글 번호와 겹치지 않습니다
@@ -164,6 +175,10 @@ function apiTable_() {
     apiPluginRefresh: apiPluginRefresh, apiPluginSet: apiPluginSet, apiPluginRemove: apiPluginRemove,
     apiPluginCatalog: apiPluginCatalog, apiPluginSetCatalog: apiPluginSetCatalog, apiPluginSetCatalogs: apiPluginSetCatalogs, apiPluginUpdates: apiPluginUpdates,
     apiLogoImage: apiLogoImage, apiSetBrandIcons: apiSetBrandIcons,
+    apiLike: apiLike, apiUnanswered: apiUnanswered, apiMentionDone: apiMentionDone, apiMentionDoneAll: apiMentionDoneAll,
+    apiImportLikes: apiImportLikes, apiSaveNpc: apiSaveNpc, apiDeleteNpc: apiDeleteNpc,
+    apiSchedulePost: apiSchedulePost, apiScheduled: apiScheduled, apiEditScheduled: apiEditScheduled,
+    apiCancelScheduled: apiCancelScheduled, apiPublishScheduled: apiPublishScheduled,
   };
 }
 function doPost(e) {
@@ -177,7 +192,7 @@ function doPost(e) {
     if (typeof fn !== 'function' || !Object.prototype.hasOwnProperty.call(apiTable_(), String(req.fn))) {
       throw new Error('알 수 없는 요청입니다.');
     }
-    const value = fn.apply(null, Array.isArray(req.args) ? req.args.slice(0, 8) : []);
+    const value = fn.apply(null, Array.isArray(req.args) ? req.args.slice(0, 10) : []);
     out = { ok: true, value: value === undefined ? null : value };
   } catch (err) {
     const msg = String((err && err.message) || err || '');
@@ -223,6 +238,11 @@ function publicConfig_() {
     maxAus: CONFIG.MAX_AUS,
     bot: true,      // 자동봇 있음
     plugins: true,  // 설정형 플러그인 있음(코드 플러그인은 리치 GitHub판 전용)
+    likes: true,      // 마음
+    unanswered: true, // 답하지 않은 멘션(대기열)
+    npc: true,        // NPC로 글 올리기
+    postEvent: true,  // 타래 첫 글의 장소·날짜
+    schedule: true,   // 예약 글
     edition: 'lite',
   };
 }
@@ -252,7 +272,7 @@ function setup() {
 
   Object.keys(COLS).forEach(function (name) {
     let sh = ss.getSheetByName(name);
-    if (!sh && name === SH.MARKS) return; // 북마크·알림 삭제를 처음 쓸 때 만듭니다
+    if (!sh && (name === SH.MARKS || name === SH.NPCS || name === SH.SCHED || name === SH.ILIKES)) return; // 북마크·알림 삭제, NPC, 예약 글을 처음 쓸 때 만듭니다
     if (!sh) sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, COLS[name].length).setValues([COLS[name]]).setFontWeight('bold');
     sh.setFrozenRows(1);
@@ -334,6 +354,16 @@ function ensureSchema_() {
   });
 }
 
+/**
+ * 업데이트 직후 열려 있던 화면이 첫 화면(apiBootstrap)을 거치지 않고 새 글 확인·글 올리기를 부를 때를 위해
+ * 새 칸이 붙었는지 캐시로 가볍게 확인합니다(설정값은 읽지 않음)
+ */
+function schemaReady_() {
+  const c = cache_();
+  if (c.get('schema_v') === SCHEMA_V) return;
+  ensureSchema_();
+  c.put('schema_v', SCHEMA_V, 21600);
+}
 function cache_() { return CacheService.getScriptCache(); }
 // ── 설정값(Script Properties) ──
 // 한 번 실행하는 동안 설정값은 한꺼번에 읽어 두고 씁니다(하나씩 읽으면 그때마다 구글 서버를 다녀옵니다).
@@ -1349,7 +1379,7 @@ function bumpRev_(changedPostIds) {
 }
 
 // ─────────────────────────────── 글 읽기 ───────────────────────────────
-function rowToPost_(r) {
+function rowToPost_(r, archive) {
   const id = Number(r[PI.id]);
   const deleted = r[PI.deleted] === true || String(r[PI.deleted]).toUpperCase() === 'TRUE';
   const p = {
@@ -1366,7 +1396,196 @@ function rowToPost_(r) {
     cw: deleted ? '' : dec_(r[PI.cw], 'post:' + id + ':cw'),
   };
   setPub_(p, r[PI.pub]);
+  if (archive) return p; // 가져온 글은 칸 위치가 달라 rowToArchivePost_가 채웁니다
+  setLikes_(p, r[PI.likes]);
+  const npc = Number(r[PI.npc]) || 0;
+  if (npc) npcPost_(p, npc, r[PI.npcEnc], Number(r[PI.userId]));
+  const to = str_(r[PI.npcTo]);
+  if (to && !deleted) hide_(p, '_npcTo', to.split(',').filter(Boolean).map(Number));
+  if (r[PI.event] && !deleted && p.rootId === id) { const ev = decEvent_(r[PI.event], id); if (ev) p.event = ev; }
   return p;
+}
+/** 마음을 찍은 멤버(있을 때만) */
+function setLikes_(p, raw) {
+  const lk = str_(raw).split(',').filter(Boolean).map(Number);
+  if (lk.length && !p.deleted) p.likes = lk;
+}
+/** 글 객체에 숨겨 두는 값(화면에 보내지 않음). view_가 받는 사람에 맞춘 뒤 지웁니다 */
+function hide_(p, k, v) { Object.defineProperty(p, k, { value: v, enumerable: false, configurable: true, writable: true }); }
+/** 글을 쓴 멤버(NPC 글이면 숨긴 쓴 멤버) */
+function ownerOf_(p) { return p && p._by !== undefined ? p._by : (p ? p.userId : 0); }
+
+// ── 보는 사람에 맞추기 ──
+/**
+ * 가져온 DM('멘션한 사람만' 공개)은 당사자에게만 보냅니다: 가져온 사람과 그 글에서 멘션된 멤버.
+ * 바깥 계정하고만 나눈 DM은 가져온 사람만 봅니다
+ */
+function hiddenFor_(p, uid) {
+  return !!(p && p.imported && p._vis === 'direct' && p.userId !== uid && (p.mentions || []).indexOf(uid) < 0);
+}
+/**
+ * 화면으로 보내기 직전에 부릅니다: 볼 수 없는 글은 빼고, 내가 쓴 NPC 글이면 npc.mine,
+ * NPC 때문에 알림을 받는 글이면 mentions에 나를 넣고, 숨겨 둔 값(쓴 멤버 등)은 지웁니다
+ */
+function view_(posts, uid) {
+  return (posts || []).filter(function (p) { return p && !hiddenFor_(p, uid); }).map(function (p) { return viewOne_(p, uid); });
+}
+function viewOne_(p, uid) {
+  if (!p) return p;
+  if (p.npc && p._by === uid) p.npc.mine = true;
+  if (p._npcTo && p._npcTo.indexOf(uid) >= 0 && p.mentions && p.mentions.indexOf(uid) < 0) {
+    p.mentions = p.mentions.concat(uid).sort(function (a, b) { return a - b; });
+  }
+  delete p._by;
+  delete p._npcTo;
+  delete p._vis;
+  return p;
+}
+
+// ── 장소·날짜(타래 첫 글) ──
+// 글 머리에 '장소 · 날짜'로 보입니다. 타래 첫 글의 event 칸에 암호화해 둡니다
+const EVENT_YEAR_MAX = 999999;
+function evLine_(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max); }
+/** undefined·null: 그대로 둠(undefined), false: 지움(null), 객체: 검사한 값(칸이 모두 비면 null) */
+function cleanEvent_(v) {
+  if (v === undefined || v === null) return undefined;
+  if (v === false || typeof v !== 'object') return null;
+  const title = evLine_(v.title, 60);
+  const place = evLine_(v.place, 40);
+  const era = evLine_(v.era, 12);
+  const hasYear = !(v.year === '' || v.year == null);
+  const year = hasYear ? Number(v.year) : 0;
+  if (hasYear && (Math.floor(year) !== year || !isFinite(year) || Math.abs(year) > EVENT_YEAR_MAX)) throw new Error('연도는 숫자로 입력해 주세요.');
+  const month = Number(v.month) || 0;
+  if (Math.floor(month) !== month || month < 0 || month > 12) throw new Error('월을 확인해 주세요.');
+  const day = Number(v.day) || 0;
+  if (Math.floor(day) !== day || day < 0 || day > 31) throw new Error('일을 확인해 주세요.');
+  if ((month || day || era) && !hasYear) throw new Error('날짜를 적으려면 연도를 입력해 주세요.');
+  if (day && !month) throw new Error('일을 적으려면 월도 골라 주세요.');
+  if (!title && !place && !hasYear) return null;
+  return { title: title, place: place, era: era, year: hasYear ? year : null, month: month, day: day };
+}
+function encEvent_(ev, postId) { return ev ? enc_(JSON.stringify(ev), 'post:' + postId + ':event') : ''; }
+function decEvent_(raw, postId) {
+  if (!raw) return null;
+  try { return JSON.parse(dec_(raw, 'post:' + postId + ':event')) || null; } catch (e) { return null; }
+}
+
+// ── NPC ──
+// 회원이 아닌 이름으로 올리는 글(스토리 진행용). 멤버 모두 쓸 수 있습니다.
+// 글의 userId 칸에는 쓴 멤버가 그대로 남지만(수정·삭제는 쓴 사람만), 화면에는 NPC로만 보입니다.
+// - 함께 쓰는 NPC: 'Npcs' 시트에 올려 두고 누구나 골라 씀. 구분을 정해 두면 그 구분의 글에서만
+// - 이번 글만: 그 글에만 쓰는 이름·이미지·색(글의 npcEnc 칸에 암호화)
+// NPC 글에 단 답글과 @NPC 멘션 알림은 그 NPC 글을 쓴 멤버에게만 갑니다(npcTo 칸, 그 멤버에게만 보임).
+const NPC_BASE = -1000;          // 함께 쓰는 NPC n의 글쓴이 번호: -1000 - n
+const ONEOFF_BASE = -1000000000; // 이번 글만 쓴 이름: -1000000000 - 글 번호
+const NPC_MAX = 100;
+const NPC_COLOR = '#7a7f8c';
+function npcPost_(p, npc, raw, by) {
+  hide_(p, '_by', by);
+  if (npc > 0) {
+    p.userId = NPC_BASE - npc;
+    p.npc = { id: npc };
+    return;
+  }
+  let d = {};
+  try { d = JSON.parse(dec_(raw, 'post:' + p.id + ':npc') || '{}') || {}; } catch (e) { d = {}; }
+  p.userId = ONEOFF_BASE - p.id;
+  p.npc = { id: 0, name: String(d.name || 'NPC'), avatarUrl: String(d.avatarUrl || ''), color: String(d.color || NPC_COLOR) };
+}
+/** NPC 목록(지운 것 포함, 시트 그대로). 없으면 빈 목록 */
+function readNpcs_() {
+  const sh = ss_().getSheetByName(SH.NPCS);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, COLS.Npcs.length).getValues().map(function (r, i) {
+    return { row: i + 2, id: Number(r[NI.id]), au: Number(r[NI.au]) || 0, handle: str_(r[NI.handle]), data: r[NI.data],
+      createdBy: Number(r[NI.createdBy]) || 0, deleted: isTrue_(r[NI.deleted]) };
+  }).filter(function (n) { return n.id > 0; });
+}
+function npcData_(n) {
+  try { return JSON.parse(dec_(n.data, 'npc:' + n.id) || '{}') || {}; } catch (e) { return {}; }
+}
+/** 화면으로 보내는 NPC 목록(지운 NPC도 예전 글을 그리려고 이름만 함께). 전체 목록은 캐시에 두고 고칠 때 지웁니다 */
+function publicNpcs_(rows) {
+  if (!rows) {
+    const hit = cache_().get('npcs_pub');
+    if (hit) return JSON.parse(hit);
+    const all = publicNpcs_(readNpcs_());
+    const json = JSON.stringify(all);
+    if (json.length < 90000) cache_().put('npcs_pub', json, 21600);
+    return all;
+  }
+  return rows.map(function (n) {
+    const d = npcData_(n);
+    const out = { id: n.id, au: n.au, handle: n.handle, name: String(d.name || 'NPC'), avatarUrl: String(d.avatarUrl || ''), color: String(d.color || NPC_COLOR), bio: String(d.bio || '') };
+    if (n.deleted) out.deleted = true;
+    return out;
+  });
+}
+/** 글을 쓸 때 고른 NPC: { id } 또는 이번 글만 { name, avatarUrl, color }. 없으면 null */
+function cleanNpcPick_(v) {
+  if (!v || typeof v !== 'object') return null;
+  const id = Number(v.id) || 0;
+  if (id > 0) return { id: id };
+  const name = cleanLine_(v.name, 30, 'NPC 이름').trim();
+  if (!name) throw new Error('NPC 이름을 입력해 주세요.');
+  return { id: 0, name: name, avatarUrl: cleanUrl_(v.avatarUrl), color: cleanColor_(v.color) || NPC_COLOR };
+}
+/** 고른 NPC를 이 구분의 글에 쓸 수 있는지 */
+function npcUseCheck_(pick, npcRows, au) {
+  if (!pick || !pick.id) return;
+  const n = npcRows.filter(function (x) { return x.id === pick.id; })[0];
+  if (!n || n.deleted) throw new Error('고른 NPC가 없거나 삭제되었습니다. 다른 NPC를 골라 주세요.');
+  if (n.au && n.au !== (Number(au) || 0)) {
+    const a = liveAus_().filter(function (x) { return x.id === n.au; })[0];
+    throw new Error('이 NPC는 ‘' + (a ? publicAu_(a).name : '다른 구분') + '’ 구분의 글에서만 쓸 수 있습니다.');
+  }
+}
+/**
+ * 글 속 @NPC(사람·봇 아이디와 겹치면 사람이 먼저) → 알림 받을 멤버:
+ * 같은 타래에서 그 NPC로 가장 최근에 쓴 멤버, 없으면 NPC를 만든 멤버
+ */
+function npcMentionUids_(content, npcRows, rootId, users) {
+  if (!npcRows.length || String(content || '').indexOf('@') < 0) return [];
+  const taken = {};
+  users.forEach(function (u) { taken[u.handle.toLowerCase()] = true; });
+  taken[botHandle_().toLowerCase()] = true;
+  const live = {};
+  npcRows.forEach(function (n) { if (!n.deleted && n.handle) live[n.handle.toLowerCase()] = n; });
+  const hit = {};
+  let m;
+  MENTION_RE.lastIndex = 0;
+  while ((m = MENTION_RE.exec(content))) {
+    const h = m[2].toLowerCase();
+    if (!taken[h] && live[h]) hit[live[h].id] = live[h];
+  }
+  const ids = Object.keys(hit).map(Number);
+  if (!ids.length) return [];
+  const last = {}; // NPC 번호 → [시각, 쓴 멤버]
+  if (rootId) {
+    const rows = findRows_(SH.POSTS, 'rootId', String(rootId), true);
+    const raw = rawRows_(SH.POSTS, rows);
+    rows.forEach(function (r) {
+      const v = raw[r];
+      const npc = Number(v[PI.npc]) || 0;
+      if (!hit[npc] || isTrue_(v[PI.deleted])) return;
+      const t = Number(v[PI.createdAt]) || 0;
+      if (!last[npc] || t >= last[npc][0]) last[npc] = [t, Number(v[PI.userId])];
+    });
+  }
+  const out = {};
+  ids.forEach(function (id) {
+    const uid = last[id] ? last[id][1] : hit[id].createdBy;
+    if (uid > 0) out[uid] = true;
+  });
+  return Object.keys(out).map(Number);
+}
+/** 멘션 목록에 @NPC로 알림 받을 멤버를 더함(나는 빼고, 번호 순) */
+function withNpcMentions_(list, extra, selfId) {
+  const set = {};
+  list.concat(extra || []).forEach(function (u) { set[u] = true; });
+  delete set[selfId];
+  return Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
 }
 
 /** 공개 링크: 켜져 있으면 로그인한 사람에게 링크 열쇠를 함께 보냅니다(시트에는 버전 숫자만) */
@@ -1390,18 +1609,21 @@ function readPostRange_(fromId, toId) {
   fromId = Math.max(1, fromId);
   toId = Math.min(toId, last);
   if (toId < fromId) return [];
-  return sh.getRange(fromId + 1, 1, toId - fromId + 1, COLS.Posts.length).getValues().map(rowToPost_);
+  return sh.getRange(fromId + 1, 1, toId - fromId + 1, COLS.Posts.length).getValues().map(function (r) { return rowToPost_(r); });
 }
 
 function rowToArchivePost_(r) {
-  const p = rowToPost_(r);
+  const p = rowToPost_(r, true);
   p.imported = true;
+  hide_(p, '_vis', str_(r[AI.visibility]));
+  setLikes_(p, r[AI.likes]);
   p.au = Number(r[AI.au]) || 0; // 보관함 시트는 세계관·CW·공개 칸 위치가 다릅니다
   p.cw = p.deleted ? '' : dec_(r[AI.cw], 'post:' + p.id + ':cw');
   setPub_(p, r[AI.pub]);
   const legacy = str_(r[AI.sourceUri]);
   p.sourceUri = dec_(r[AI.sourceEnc], 'post:' + p.id + ':uri') || (/^https?:\/\//.test(legacy) ? legacy : '');
   if (!p.replyToId && str_(r[AI.sourceReplyUri])) p.orphan = true;
+  if (r[AI.event] && !p.deleted && p.rootId === p.id) { const ev = decEvent_(r[AI.event], p.id); if (ev) p.event = ev; }
   return p;
 }
 
@@ -1431,16 +1653,22 @@ function readPost_(id) {
 function readRowsOf_(sheetName, rows) {
   if (!rows.length) return [];
   const archive = sheetName === SH.ARCHIVE;
+  const byRow = rawRows_(sheetName, rows);
+  return rows.map(function (r) { return archive ? rowToArchivePost_(byRow[r]) : rowToPost_(byRow[r]); });
+}
+/** 행 번호 → 풀지 않은 행 값 */
+function rawRows_(sheetName, rows) {
+  const byRow = {};
+  if (!rows.length) return byRow;
   const sorted = rows.slice().sort(function (a, b) { return a - b; });
   const segs = rowSegments_(sorted, 40, 12);
   const sh = sh_(sheetName);
   const width = COLS[sheetName].length;
-  const byRow = {};
   segs.forEach(function (g) {
     const vals = sh.getRange(g[0], 1, g[1] - g[0] + 1, width).getValues();
     for (let i = 0; i < vals.length; i++) byRow[g[0] + i] = vals[i];
   });
-  return rows.map(function (r) { return archive ? rowToArchivePost_(byRow[r]) : rowToPost_(byRow[r]); });
+  return byRow;
 }
 /** 정렬된 행 번호를 [시작, 끝] 구간으로 묶습니다. 틈이 gap 이하면 합치고, 구간이 max개를 넘으면 가장 좁은 틈부터 합칩니다 */
 function rowSegments_(sorted, gap, max) {
@@ -1552,6 +1780,7 @@ function apiSignup(form) {
       throw new Error('@' + handle + ' 은(는) 이미 사용 중인 아이디입니다.');
     }
     if (handle.toLowerCase() === botHandle_().toLowerCase()) throw new Error('@' + handle + ' 은(는) 자동봇 아이디라서 사용할 수 없습니다. 다른 아이디를 정해 주세요.');
+    if (npcHandleTaken_(handle, 0)) throw new Error('@' + handle + ' 은(는) NPC가 사용 중인 아이디입니다. 다른 아이디를 정해 주세요.');
     const sh = sh_(SH.USERS);
     const id = sh.getLastRow(); // 1행은 머리글
     ensureRows_(sh, id + 1);
@@ -1673,10 +1902,12 @@ function apiBootstrap(token, client) {
     me: publicUser_(me),
     users: readUsers_().map(publicUser_),
     aus: liveAus_().map(publicAu_),
+    npcs: publicNpcs_(),
+    sched: schedCounts_(me.id),
     bot: publicBot_(botConfig_()),
     plugins: publicPlugins_(installedPlugins_()),
     rev: rev,
-    posts: tl.posts,
+    posts: view_(tl.posts, me.id),
     lastId: tl.lastId,
     hasMore: tl.hasMore,
     now: Date.now(),
@@ -1738,8 +1969,10 @@ function apiSaveSiteUrl(token, url) {
 
 /** au: 생략하거나 'all'이면 전체, 0이면 기본, 숫자면 그 세계관만 */
 function apiTimeline(token, beforeId, au) {
-  auth_(token);
-  return timeline_(Number(beforeId) || 0, au);
+  const me = auth_(token);
+  const r = timeline_(Number(beforeId) || 0, au);
+  r.posts = view_(r.posts, me.id);
+  return r;
 }
 
 /**
@@ -1755,6 +1988,7 @@ function apiPoll(token, sinceId, sinceRev, _typing, themeV, visible) {
 
   const rev = getRev_();
   const out = { rev: rev, now: now, themeV: themeV_() };
+  schedKick_(now); // 때가 지난 예약 글이 있으면 지금 올립니다(구글 트리거가 늦을 때)
   if (Number(themeV) !== out.themeV) { // 꾸미기가 바뀌었으면(사이트 꾸미기 또는 내 다른 기기에서 바꾼 내 꾸미기) 함께 보냅니다
     out.theme = readTheme_();
     out.myTheme = readMyTheme_(me.id, out.theme.fonts);
@@ -1763,6 +1997,7 @@ function apiPoll(token, sinceId, sinceRev, _typing, themeV, visible) {
   sinceId = Number(sinceId) || 0;
   if (rev === sinceRev) return out;
 
+  schemaReady_();
   const log = getLog_();
   if (!(sinceRev >= log.floor)) {
     out.resync = true;
@@ -1770,7 +2005,7 @@ function apiPoll(token, sinceId, sinceRev, _typing, themeV, visible) {
   }
   const last = lastPostId_();
   const to = Math.min(last, sinceId + 100);
-  out.posts = readPostRange_(sinceId + 1, to);
+  out.posts = view_(readPostRange_(sinceId + 1, to), me.id);
   out.lastId = Math.max(sinceId, to);
   out.more = to < last;
   if (out.more) out.rev = sinceRev; // 나머지를 다음 호출에서 마저 받도록
@@ -1783,9 +2018,11 @@ function apiPoll(token, sinceId, sinceRev, _typing, themeV, visible) {
       changed.push(e[1]);
     }
   });
-  out.updated = changed.map(readPost_).filter(Boolean);
+  out.updated = view_(changed.map(readPost_).filter(Boolean), me.id);
   out.users = readUsers_().map(publicUser_);
   out.aus = liveAus_().map(publicAu_);
+  out.npcs = publicNpcs_();
+  out.sched = schedCounts_(me.id);
   out.bot = publicBot_(botConfig_());
   out.plugins = publicPlugins_(installedPlugins_());
   return out;
@@ -1796,14 +2033,24 @@ function apiPoll(token, sinceId, sinceRev, _typing, themeV, visible) {
  * auId: 새 타래의 세계관(0 = 기본). 답글은 이 값을 무시하고 원래 타래의 세계관을 따릅니다
  * cw: 내용 경고 문구(없으면 '')
  */
-function apiCreatePost(token, content, replyToId, auId, cw) {
-  const me = auth_(token);
+function apiCreatePost(token, content, replyToId, auId, cw, _media, npcArg, eventArg) {
+  return createPost_(auth_(token), content, replyToId, auId, cw, npcArg, eventArg);
+}
+/**
+ * 글 올리기(예약 글도 이 함수로). npcArg: NPC로 올리기({ id } 또는 이번 글만 { name, avatarUrl, color })
+ * eventArg: 타래 첫 글의 장소·날짜
+ */
+function createPost_(me, content, replyToId, auId, cw, npcArg, eventArg) {
+  schemaReady_();
   content = cleanText_(content, postMax_(), '글');
   if (!content.trim()) throw new Error('내용을 입력해 주세요.');
   cw = cleanLine_(cw, CW_MAX, 'CW 문구');
   replyToId = Number(replyToId) || 0;
+  const event = replyToId ? null : (cleanEvent_(eventArg) || null); // 장소·날짜는 타래 첫 글에만
+  const npcPick = cleanNpcPick_(npcArg);
   const users = readUsers_();
   const chosenAu = replyToId ? 0 : auId_(auId);
+  const npcRows = (npcPick && npcPick.id) || content.indexOf('@') >= 0 ? readNpcs_() : [];
   // 자동봇: 이 글이 봇을 불렀고 명령이 있으면 결과를 먼저 뽑아 둡니다(같은 잠금 안에서 바로 아래 줄에 답글로 씀)
   let botLines = [];
   if (content.indexOf('[') >= 0) {
@@ -1811,6 +2058,8 @@ function apiCreatePost(token, content, replyToId, auId, cw) {
     if (callsBot_(content, b, users)) botLines = botRun_(content, b, botExtras_(installedPlugins_()));
   }
   let botPost = null;
+  let notifyAll = [];
+  let npcName = '';
 
   const post = withLock_(function () {
     const sh = sh_(SH.POSTS);
@@ -1819,43 +2068,67 @@ function apiCreatePost(token, content, replyToId, auId, cw) {
     let au = chosenAu;
     if (replyToId) {
       parent = readPost_(replyToId);
-      if (!parent || parent.deleted) throw new Error('답글을 달 글이 없거나 삭제되었습니다.');
+      if (!parent || parent.deleted || hiddenFor_(parent, me.id)) throw new Error('답글을 달 글이 없거나 삭제되었습니다.');
       rootId = parent.rootId;
       au = parent.au || 0;
     }
+    npcUseCheck_(npcPick, npcRows, au);
     const id = sh.getLastRow(); // 1행은 머리글
     const rows = 1 + (botLines.length ? 1 : 0);
     ensureRows_(sh, id + rows);
     if (!rootId) rootId = id;
     // 봇 답글에 이어 쓰면, 봇을 부른 사람에게 답글을 단 것으로 봅니다(알림이 그 사람에게 가도록)
     const mp = parent && parent.userId === BOT_ID ? (readPost_(parent.replyToId) || null) : parent;
-    const mentions = mentionIds_(content, users, me.id, mp);
+    const mpNpc = !!(mp && mp.npc);
+    // 알림 받는 멤버: mentions(모두에게 보임)와, NPC 때문에 받는 멤버(npcTo: 그 멤버에게만 보임)를 나눕니다.
+    // NPC 글에 단 답글의 원글 쓴 멤버, @NPC로 부른 멤버가 npcTo라서 NPC를 쓴 사람이 드러나지 않습니다
+    const mentions = mentionIds_(content, users, me.id, mp && !mpNpc ? mp : null);
+    const npcTo = withNpcMentions_(mpNpc && ownerOf_(mp) > 0 ? [ownerOf_(mp)] : [], npcMentionUids_(content, npcRows, parent ? rootId : 0, users), me.id)
+      .filter(function (uid) { return mentions.indexOf(uid) < 0; });
+    notifyAll = mentions.concat(npcTo).sort(function (a, b) { return a - b; });
     const now = Date.now();
+    const npcCol = npcPick ? (npcPick.id || -1) : '';
+    const encNpc = npcPick && !npcPick.id ? enc_(JSON.stringify({ name: npcPick.name, avatarUrl: npcPick.avatarUrl, color: npcPick.color }), 'post:' + id + ':npc') : '';
     const values = [[
       id, me.id, txt_(enc_(content, 'post:' + id)), now, replyToId || '', rootId, txt_(mentionStr_(mentions)), '', false, au || '',
-      txt_(enc_(cw, 'post:' + id + ':cw')), '',
+      txt_(enc_(cw, 'post:' + id + ':cw')), '', '', npcCol, txt_(encNpc), txt_(mentionStr_(npcTo)), txt_(encEvent_(event, id)),
     ]];
     if (botLines.length) {
       const bid = id + 1;
       const text = botLines.join('\n').slice(0, postMax_());
       // 봇의 답글은 봇을 부른 사람과 그 글에서 멘션된 사람의 알림창에 들어갑니다(앱 알림·이메일은 보내지 않음)
-      const notify = [me.id].concat(mentions.filter(function (uid) { return uid !== me.id && uid > 0; }));
-      values.push([bid, BOT_ID, txt_(enc_(text, 'post:' + bid)), now + 1, id, rootId, txt_(mentionStr_(notify)), '', false, au || '', txt_(enc_(cw, 'post:' + bid + ':cw')), '']);
-      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId: rootId, mentions: notify, editedAt: 0, deleted: false, au: au, cw: cw, pub: false, pubKey: '' };
+      // NPC로 부른 봇이면 부른 사람은 그 사람에게만 보이게(npcTo)
+      const botPub = (npcPick ? [] : [me.id]).concat(mentions.filter(function (uid) { return uid !== me.id && uid > 0; })).sort(function (a, b) { return a - b; });
+      const botHid = (npcPick ? [me.id] : []).concat(npcTo).filter(function (uid) { return botPub.indexOf(uid) < 0; }).sort(function (a, b) { return a - b; });
+      values.push([bid, BOT_ID, txt_(enc_(text, 'post:' + bid)), now + 1, id, rootId, txt_(mentionStr_(botPub)), '', false, au || '',
+        txt_(enc_(cw, 'post:' + bid + ':cw')), '', '', '', '', txt_(mentionStr_(botHid)), '']);
+      botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId: rootId, editedAt: 0, deleted: false, au: au, cw: cw, pub: false, pubKey: '',
+        // 화면에는 보는 사람(나) 기준으로: 다른 사람에게만 보이는 받는 사람은 보내지 않음
+        mentions: botPub.concat(npcPick ? [me.id] : []).sort(function (a, b) { return a - b; }) };
     }
     sh.getRange(id + 1, 1, rows, COLS.Posts.length).setValues(values);
     bumpRev_([]);
-    return {
+    const out = {
       id: id, userId: me.id, content: content, createdAt: now, replyToId: replyToId,
       rootId: rootId, mentions: mentions, editedAt: 0, deleted: false, au: au, cw: cw, pub: false, pubKey: '',
     };
+    if (event) out.event = event;
+    if (npcPick) {
+      npcPost_(out, npcCol, encNpc, me.id);
+      out.npc.mine = true;
+      const nr = npcPick.id ? publicNpcs_(npcRows.filter(function (x) { return x.id === npcPick.id; }))[0] : null;
+      npcName = npcPick.id ? (nr ? nr.name : 'NPC') : npcPick.name;
+    }
+    return out;
   });
-  notifyNewPost_(post, me); // 알림은 사람이 쓴 글로만
+  // 알림은 사람이 쓴 글로만. 앱 알림·이메일은 숨은 받는 사람(npcTo)까지, NPC 글이면 NPC 이름으로
+  notifyNewPost_(Object.assign({}, post, { mentions: notifyAll, npcName: npcName }), me);
+  viewOne_(post, me.id);
   if (botPost) post.bot = botPost;
   return post;
 }
 
-function apiEditPost(token, postId, content, cw) {
+function apiEditPost(token, postId, content, cw, _media, eventArg) {
   const me = auth_(token);
   const archived = Number(postId) > ARCHIVE_BASE;
   const limit = archived ? IMPORT_MAX_LENGTH : postMax_();
@@ -1863,26 +2136,37 @@ function apiEditPost(token, postId, content, cw) {
   if (!content.trim()) throw new Error('내용을 입력해 주세요.');
   cw = cleanLine_(cw, archived ? CW_IMPORT_MAX : CW_MAX, 'CW 문구');
   const users = readUsers_();
+  const npcRows = !archived && content.indexOf('@') >= 0 ? readNpcs_() : [];
   return withLock_(function () {
     const loc = locate_(postId);
     const p = readPost_(postId);
     if (!loc || !p || p.deleted) throw new Error('글을 찾을 수 없습니다.');
-    if (p.userId !== me.id) throw new Error('내 글만 수정할 수 있습니다.');
+    if (ownerOf_(p) !== me.id) throw new Error('내 글만 수정할 수 있습니다.');
     let parent = p.replyToId ? readPost_(p.replyToId) : null;
     if (parent && parent.userId === BOT_ID) parent = readPost_(parent.replyToId) || null;
-    const mentions = mentionIds_(content, users, me.id, parent);
+    const pNpc = !!(parent && parent.npc);
+    const mentions = mentionIds_(content, users, me.id, parent && !pNpc ? parent : null);
+    const npcTo = archived ? [] : withNpcMentions_(pNpc && ownerOf_(parent) > 0 ? [ownerOf_(parent)] : [], npcMentionUids_(content, npcRows, p.rootId, users), me.id)
+      .filter(function (uid) { return mentions.indexOf(uid) < 0; });
+    // 장소·날짜(타래 첫 글): 보내지 않으면 그대로, false면 지움
+    const ev = p.rootId === p.id ? cleanEvent_(eventArg) : undefined;
     const now = Date.now();
     const fit = fitEnc_(content, 'post:' + p.id);
     if (fit.text.length < content.length) throw new Error('이모지가 많아 너무 깁니다. 조금 줄여 주세요.');
+    const I = loc.archive ? AI : PI;
     loc.sh.getRange(loc.row, PI.content + 1).setValue(txt_(fit.enc));
     loc.sh.getRange(loc.row, PI.mentions + 1, 1, 2).setValues([[txt_(mentionStr_(mentions)), now]]);
-    loc.sh.getRange(loc.row, (loc.archive ? AI : PI).cw + 1).setValue(txt_(enc_(cw, 'post:' + p.id + ':cw')));
+    loc.sh.getRange(loc.row, I.cw + 1).setValue(txt_(enc_(cw, 'post:' + p.id + ':cw')));
+    if (!archived) loc.sh.getRange(loc.row, PI.npcTo + 1).setValue(txt_(mentionStr_(npcTo)));
+    if (ev !== undefined) loc.sh.getRange(loc.row, I.event + 1).setValue(txt_(encEvent_(ev, p.id)));
     bumpRev_([p.id]);
     p.content = content;
     p.cw = cw;
     p.mentions = mentions;
     p.editedAt = now;
-    return p;
+    if (!archived) hide_(p, '_npcTo', npcTo);
+    if (ev !== undefined) { if (ev) p.event = ev; else delete p.event; }
+    return viewOne_(p, me.id);
   });
 }
 
@@ -1893,7 +2177,7 @@ function apiDeletePost(token, postId) {
     const p = readPost_(postId);
     if (!loc || !p || p.deleted) return { id: Number(postId), deleted: true };
     const caller = p.userId === BOT_ID && p.replyToId ? readPost_(p.replyToId) : null;
-    if (p.userId !== me.id && !(caller && caller.userId === me.id)) throw new Error('내 글만 삭제할 수 있습니다.');
+    if (ownerOf_(p) !== me.id && !(caller && ownerOf_(caller) === me.id)) throw new Error('내 글만 삭제할 수 있습니다.');
     // 행(= 글 번호)은 남기고 내용·CW·멘션은 바로 비웁니다. 답글이 달린 글이면 타래에 '삭제된 글' 자리만 남습니다
     const width = COLS[loc.archive ? SH.ARCHIVE : SH.POSTS].length;
     const range = loc.sh.getRange(loc.row, 1, 1, width);
@@ -1902,15 +2186,17 @@ function apiDeletePost(token, postId) {
     bumpRev_([p.id]);
     p.deleted = true;
     p.content = '';
-    return p;
+    delete p.likes;
+    delete p.event;
+    return viewOne_(p, me.id);
   });
 }
 
 /** 타래 전체(첫 글부터 마지막 답글까지, 오래된 순) */
 function apiThread(token, postId) {
-  auth_(token);
+  const me = auth_(token);
   const p = readPost_(postId);
-  if (!p) throw new Error('글을 찾을 수 없습니다.');
+  if (!p || hiddenFor_(p, me.id)) throw new Error('글을 찾을 수 없습니다.');
   const rootId = p.rootId;
   let posts = readRowsOf_(SH.ARCHIVE, findRows_(SH.ARCHIVE, 'rootId', String(rootId), true))
     .concat(readPostRows_(findRows_(SH.POSTS, 'rootId', String(rootId), true)))
@@ -1918,19 +2204,121 @@ function apiThread(token, postId) {
     .sort(byTime_);
   const hasReply = {};
   posts.forEach(function (x) { if (x.replyToId) hasReply[x.replyToId] = true; });
-  posts = posts.filter(function (x) { return !x.deleted || hasReply[x.id]; });
+  posts = view_(posts.filter(function (x) { return !x.deleted || hasReply[x.id]; }), me.id);
   const root = posts.filter(function (x) { return x.id === rootId; })[0];
   return { rootId: rootId, focusId: p.id, posts: posts, au: root ? root.au : p.au };
 }
 
+// ── 알림·마음·답하지 않은 멘션 ──
+// 알림창은 나를 멘션한 글(답글은 원글 쓴 사람을 멘션한 것으로 침, NPC 때문에 받는 것 포함)을 쓴 시각 순으로.
+// 마스토돈에서 가져온 글(보관함)도 원래 날짜 자리에 들어갑니다.
+/** 나를 부른 글의 목록 정보(지운 글·내가 쓴 글 빼고), 최근 것부터 */
+function mentionMetas_(uid, metaP, metaA) {
+  const tag = ',' + uid + ',';
+  const want = { p: {}, a: {} };
+  findRows_(SH.POSTS, 'mentions', tag, false).forEach(function (r) { want.p[r] = true; });
+  findRows_(SH.POSTS, 'npcTo', tag, false).forEach(function (r) { want.p[r] = true; });
+  if (archiveSheet_()) findRows_(SH.ARCHIVE, 'mentions', tag, false).forEach(function (r) { want.a[r] = true; });
+  const out = [];
+  [[SH.POSTS, 'p', metaP], [SH.ARCHIVE, 'a', metaA]].forEach(function (x) {
+    if (!Object.keys(want[x[1]]).length) return;
+    (x[2] || readMeta_(x[0])).forEach(function (m) {
+      if (want[x[1]][m.rowNo] && !m.deleted && m.userId !== uid) out.push(m);
+    });
+  });
+  return out.sort(function (a, b) { return (b.createdAt - a.createdAt) || (b.id - a.id); });
+}
+/** 쓴 시각 순 목록에서 한 쪽. cursor: '쓴 시각:글 번호'(그보다 앞의 것부터) */
+function timePage_(list, before, uid) {
+  const cur = String(before || '').split(':').map(Number);
+  if (cur[0] > 0) list = list.filter(function (m) { return m.createdAt < cur[0] || (m.createdAt === cur[0] && m.id < (cur[1] || 0)); });
+  const size = CONFIG.PAGE_SIZE;
+  const pick = list.slice(0, size);
+  const byId = {};
+  [true, false].forEach(function (archive) {
+    const rows = pick.filter(function (m) { return m.archive === archive; }).map(function (m) { return m.rowNo; });
+    readRowsOf_(archive ? SH.ARCHIVE : SH.POSTS, rows).forEach(function (p) { byId[p.id] = p; });
+  });
+  const posts = view_(pick.map(function (m) { return byId[m.id]; }).filter(function (p) { return p && !p.deleted; }), uid);
+  const last = pick[pick.length - 1];
+  return { posts: posts, hasMore: list.length > size, cursor: last && list.length > size ? last.createdAt + ':' + last.id : 0 };
+}
 /** 나를 멘션했거나 내 글에 단 답글 */
 function apiNotifications(token, beforeId) {
   const me = auth_(token);
   const hid = notifHidden_(me.id);
-  const rows = findRows_(SH.POSTS, 'mentions', ',' + me.id + ',', false)
-    .filter(function (r) { return r - 1 > hid.before && !hid.ids[r - 1]; });
-  return pageFromRows_(rows, beforeId, function (p) {
-    return !p.deleted && p.userId !== me.id && p.mentions.indexOf(me.id) >= 0;
+  const list = mentionMetas_(me.id).filter(function (m) {
+    return !(m.archive ? m.id <= hid.beforeA : m.id <= hid.before) && !hid.ids[m.id];
+  });
+  return timePage_(list, beforeId, me.id);
+}
+/**
+ * 답하지 않은 멘션(대기열): 자동봇 글이 아니고, 마음을 찍지 않았고, 직접 빼지 않았고,
+ * 같은 타래에 그 뒤로 내가 쓴 글(NPC로 쓴 글 포함)이 없는 것. 알림창에서 지운 알림도 대기열에는 남습니다
+ */
+function unanswered_(uid) {
+  const done = {};
+  marks_(uid, 'done').forEach(function (m) { done[m.postId] = true; });
+  const mine = {}; // 타래 → 내가 마지막으로 쓴 시각
+  const metaP = readMeta_(SH.POSTS);
+  const metaA = readMeta_(SH.ARCHIVE);
+  metaP.concat(metaA).forEach(function (m) {
+    if (m.userId === uid && !m.deleted && !(mine[m.rootId] >= m.createdAt)) mine[m.rootId] = m.createdAt;
+  });
+  const tag = ',' + uid + ',';
+  return mentionMetas_(uid, metaP, metaA).filter(function (m) {
+    return m.userId !== BOT_ID && m.likes.indexOf(tag) < 0 && !done[m.id] && !(mine[m.rootId] > m.createdAt);
+  });
+}
+function apiUnanswered(token, before) {
+  const me = auth_(token);
+  const list = unanswered_(me.id);
+  const r = timePage_(list, before, me.id);
+  r.total = list.length;
+  return r;
+}
+/** 대기열에서 하나 빼기(알림창의 알림과 글은 그대로) */
+function apiMentionDone(token, postId) {
+  const me = auth_(token);
+  postId = Number(postId) || 0;
+  withLock_(function () { addMark_(me.id, postId, 'done'); });
+  return { id: postId };
+}
+/** 대기열 모두 비우기 */
+function apiMentionDoneAll(token) {
+  const me = auth_(token);
+  return withLock_(function () {
+    const list = unanswered_(me.id);
+    if (list.length) {
+      const sh = ensureSheet_(SH.MARKS);
+      const row = sh.getLastRow() + 1;
+      ensureRows_(sh, row + list.length - 1);
+      const now = Date.now();
+      sh.getRange(row, 1, list.length, COLS.Marks.length).setValues(list.map(function (m) { return [me.id, m.id, 'done', now]; }));
+    }
+    return { ok: true, n: list.length };
+  });
+}
+
+/** 마음 찍기·취소. 멤버 모두에게 보입니다(글 아래 ♥ 수와 이름) */
+function apiLike(token, postId, on) {
+  const me = auth_(token);
+  postId = Number(postId) || 0;
+  return withLock_(function () {
+    const loc = locate_(postId);
+    const p = loc ? readPost_(postId) : null;
+    if (!p || p.deleted || hiddenFor_(p, me.id)) throw new Error('글을 찾을 수 없습니다.');
+    const cell = loc.sh.getRange(loc.row, (loc.archive ? AI : PI).likes + 1);
+    const set = {};
+    str_(cell.getValue()).split(',').filter(Boolean).forEach(function (u) { set[Number(u)] = true; });
+    const had = !!set[me.id];
+    if (on) set[me.id] = true; else delete set[me.id];
+    const list = Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
+    if (had !== !!on) {
+      cell.setValue(txt_(mentionStr_(list)));
+      bumpRev_([postId]);
+    }
+    return { id: postId, likes: list };
   });
 }
 
@@ -1969,7 +2357,8 @@ function dropPostMarks_(postId) {
 function notifHidden_(uid) {
   const ids = {};
   marks_(uid, 'hide').forEach(function (m) { ids[m.postId] = true; });
-  return { before: Number(props_().getProperty('NOTIF_CLEAR_' + uid) || 0), ids: ids };
+  return { before: Number(props_().getProperty('NOTIF_CLEAR_' + uid) || 0),
+    beforeA: Number(props_().getProperty('NOTIF_CLEAR_A_' + uid) || 0), ids: ids };
 }
 /** 알림창에서 알림 하나 삭제(글은 그대로) */
 function apiHideNotification(token, postId) {
@@ -1983,8 +2372,10 @@ function apiClearNotifications(token) {
   const me = auth_(token);
   withLock_(function () {
     const last = Math.max(0, sh_(SH.POSTS).getLastRow() - 1);
-    props_().setProperty('NOTIF_CLEAR_' + me.id, String(last));
-    dropMarks_(marks_(me.id, 'hide').filter(function (m) { return m.postId <= last; }));
+    const ash = archiveSheet_();
+    const lastA = ash && ash.getLastRow() > 1 ? ARCHIVE_BASE + ash.getLastRow() - 1 : 0;
+    props_().setProperties({ ['NOTIF_CLEAR_' + me.id]: String(last), ['NOTIF_CLEAR_A_' + me.id]: String(lastA) });
+    dropMarks_(marks_(me.id, 'hide').filter(function (m) { return m.postId <= last || (m.postId > ARCHIVE_BASE && m.postId <= lastA); }));
   });
   return { ok: true };
 }
@@ -2019,7 +2410,7 @@ function apiBookmarks(token, before) {
   const pick = list.slice(0, size);
   const byId = {};
   readPostRows_(pick.map(function (m) { return m.postId + 1; })).forEach(function (p) { byId[p.id] = p; });
-  const posts = pick.map(function (m) { return byId[m.postId]; }).filter(function (p) { return p && !p.deleted; });
+  const posts = view_(pick.map(function (m) { return byId[m.postId]; }).filter(function (p) { return p && !p.deleted; }), me.id);
   const last = pick[pick.length - 1];
   return { posts: posts, hasMore: list.length > size, cursor: last ? last.at + ':' + last.postId : '' };
 }
@@ -2033,7 +2424,12 @@ const LINK_SCAN = 60; // 링크 탭: 한 번에 풀어 보는 글 수
 
 /** 프로필의 글. kind: ''(전체) · 'links'(본문에 링크가 있는 글). lite에는 이미지 첨부가 없어 'media'는 빈 목록 */
 function apiUserPosts(token, userId, beforeId, au, kind) {
-  auth_(token);
+  const me = auth_(token);
+  const r = userPosts_(userId, beforeId, au, kind);
+  r.posts = view_(r.posts, me.id);
+  return r;
+}
+function userPosts_(userId, beforeId, au, kind) {
   userId = Number(userId);
   let rows = findRows_(SH.POSTS, 'userId', String(userId), true);
   if (au !== undefined && au !== null && au !== '' && au !== 'all') {
@@ -2063,17 +2459,373 @@ function linkPostsFromRows_(rows, beforeId, filterFn) {
   return { posts: hits, hasMore: left, cursor: left ? cursor : 0 };
 }
 
+// 4-1. NPC ────────────────────────────────────────────────
+function npcHandleTaken_(handle, exceptId) {
+  const lc = String(handle || '').toLowerCase();
+  return !!lc && readNpcs_().some(function (n) { return !n.deleted && n.id !== exceptId && n.handle.toLowerCase() === lc; });
+}
+/** NPC 만들기·고치기(멤버 누구나). form: { id?, name, handle, avatarUrl, color, bio, au } */
+function apiSaveNpc(token, form) {
+  const me = auth_(token);
+  form = form || {};
+  takeRate_('npc_' + me.id, 60, 600);
+  const id = Number(form.id) || 0;
+  const name = cleanLine_(form.name, 30, 'NPC 이름').trim();
+  if (!name) throw new Error('NPC 이름을 입력해 주세요.');
+  const handle = String(form.handle == null ? '' : form.handle).trim().replace(/^@/, '');
+  if (handle && !HANDLE_RE.test(handle)) throw new Error('NPC 아이디는 영문, 숫자, _를 사용해 2~20자로 정해 주세요. 비워 두면 멘션할 수 없는 NPC가 됩니다.');
+  const lc = handle.toLowerCase();
+  const au = Number(form.au) || 0;
+  if (au && !liveAus_().some(function (a) { return a.id === au; })) throw new Error('존재하지 않는 구분입니다.');
+  const data = { name: name, avatarUrl: cleanUrl_(form.avatarUrl), color: cleanColor_(form.color) || NPC_COLOR, bio: cleanText_(form.bio, 300, 'NPC 소개') };
+  return withLock_(function () {
+    const rows = readNpcs_();
+    if (lc) {
+      if (readUsers_().some(function (u) { return u.handle.toLowerCase() === lc; })) throw new Error('@' + handle + ' 은(는) 멤버가 사용 중인 아이디입니다.');
+      if (lc === botHandle_().toLowerCase()) throw new Error('@' + handle + ' 은(는) 자동봇 아이디입니다.');
+      if (rows.some(function (n) { return !n.deleted && n.id !== id && n.handle.toLowerCase() === lc; })) throw new Error('@' + handle + ' 은(는) 다른 NPC가 사용 중인 아이디입니다.');
+    }
+    const sh = ensureSheet_(SH.NPCS);
+    const now = Date.now();
+    let nid = id;
+    if (id) {
+      const n = rows.filter(function (x) { return x.id === id; })[0];
+      if (!n || n.deleted) throw new Error('없거나 삭제된 NPC입니다.');
+      sh.getRange(n.row, NI.au + 1, 1, 2).setValues([[au || '', txt_(handle)]]);
+      sh.getRange(n.row, NI.data + 1).setValue(txt_(enc_(JSON.stringify(data), 'npc:' + id)));
+      sh.getRange(n.row, NI.updatedAt + 1).setValue(now);
+    } else {
+      if (rows.filter(function (n) { return !n.deleted; }).length >= NPC_MAX) throw new Error('NPC는 ' + NPC_MAX + '명까지 만들 수 있습니다.');
+      nid = rows.reduce(function (m, n) { return Math.max(m, n.id); }, 0) + 1;
+      const row = sh.getLastRow() + 1;
+      ensureRows_(sh, row);
+      sh.getRange(row, 1, 1, COLS.Npcs.length).setValues([[nid, au || '', txt_(handle), txt_(enc_(JSON.stringify(data), 'npc:' + nid)), me.id, now, now, false]]);
+    }
+    cache_().remove('npcs_pub');
+    bumpRev_([]);
+    return { npc: Object.assign({ id: nid, au: au, handle: handle }, data), npcs: publicNpcs_() };
+  });
+}
+/** NPC 지우기: 목록에서만 빠지고, 이미 올린 글은 그 이름 그대로 남습니다 */
+function apiDeleteNpc(token, npcId) {
+  auth_(token);
+  npcId = Number(npcId) || 0;
+  return withLock_(function () {
+    const n = readNpcs_().filter(function (x) { return x.id === npcId; })[0];
+    if (!n || n.deleted) throw new Error('없거나 이미 삭제된 NPC입니다.');
+    const sh = sh_(SH.NPCS);
+    sh.getRange(n.row, NI.updatedAt + 1, 1, 2).setValues([[Date.now(), true]]);
+    cache_().remove('npcs_pub');
+    bumpRev_([]);
+    return { id: npcId, npcs: publicNpcs_() };
+  });
+}
+
+// 4-2. 마스토돈 좋아요(likes.json) ────────────────────────────────────────────────
+// 내가 좋아요를 누른 글의 원래 주소를 HMAC 색인으로만 받아 둡니다. 가져온 글과 이어지면 마음이 되고,
+// 아직 가져오지 않은 글(상대가 나중에 가져올 글)의 좋아요는 남겨 두었다가 그때 붙입니다.
+function apiImportLikes(token, uris) {
+  const me = auth_(token);
+  if (!Array.isArray(uris) || uris.length > 1000) throw new Error('좋아요 목록 형식이 올바르지 않습니다.');
+  const keys = {};
+  uris.forEach(function (u) { if (typeof u === 'string' && /^https?:\/\/\S{1,500}$/.test(u)) keys[idx_(u)] = true; });
+  const list = Object.keys(keys);
+  withLock_(function () {
+    const sh = ensureSheet_(SH.ILIKES);
+    const last = sh.getLastRow();
+    const have = {};
+    if (last > 1) sh.getRange(2, 1, last - 1, 2).getValues().forEach(function (r) { if (Number(r[0]) === me.id) have[str_(r[1])] = true; });
+    const add = list.filter(function (k) { return !have[k]; });
+    if (add.length) {
+      ensureRows_(sh, last + add.length);
+      sh.getRange(last + 1, 1, add.length, 2).setValues(add.map(function (k) { return [me.id, txt_(k)]; }));
+    }
+  });
+  return { saved: list.length };
+}
+/**
+ * 받아 둔 좋아요 → 가져온 글의 마음. 들어간 것은 지워서, 나중에 마음을 취소해도 다시 생기지 않게 합니다.
+ * 잠금 안에서(relinkArchive_) 부릅니다. 돌려주는 것: 마음이 바뀐 글 번호
+ */
+function applyImportLikes_() {
+  const lsh = ss_().getSheetByName(SH.ILIKES);
+  const ash = archiveSheet_();
+  if (!lsh || lsh.getLastRow() < 2 || !ash || ash.getLastRow() < 2) return [];
+  const pending = lsh.getRange(2, 1, lsh.getLastRow() - 1, 2).getValues();
+  const n = ash.getLastRow() - 1;
+  const uriCol = ash.getRange(2, AI.sourceUri + 1, n, 1).getValues();
+  const delCol = ash.getRange(2, AI.deleted + 1, n, 1).getValues();
+  const likeRange = ash.getRange(2, AI.likes + 1, n, 1);
+  const likes = likeRange.getValues();
+  const byUri = {};
+  uriCol.forEach(function (r, i) { const k = normIdx_(r[0]); if (k) byUri[k] = i; });
+  const keep = [];
+  const changed = [];
+  pending.forEach(function (r) {
+    const uid = Number(r[0]);
+    const i = byUri[str_(r[1])];
+    if (!(uid > 0)) return;
+    if (i === undefined || isTrue_(delCol[i][0])) { keep.push([uid, txt_(str_(r[1]))]); return; }
+    const set = {};
+    str_(likes[i][0]).split(',').filter(Boolean).forEach(function (u) { set[Number(u)] = true; });
+    if (set[uid]) return;
+    set[uid] = true;
+    likes[i][0] = mentionStr_(Object.keys(set).map(Number).sort(function (a, b) { return a - b; }));
+    if (changed.indexOf(ARCHIVE_BASE + i + 1) < 0) changed.push(ARCHIVE_BASE + i + 1);
+  });
+  if (changed.length) likeRange.setValues(likes.map(function (r) { return [txt_(str_(r[0]))]; }));
+  if (keep.length !== pending.length) {
+    lsh.getRange(2, 1, pending.length, 2).clearContent();
+    if (keep.length) lsh.getRange(2, 1, keep.length, 2).setValues(keep);
+  }
+  return changed;
+}
+
+// 4-3. 예약 글 ────────────────────────────────────────────────
+// 정한 시각에 Apps Script의 시간 트리거(runScheduledPosts)가 올립니다. 구글 트리거는 몇 분 늦을 수 있어서,
+// 누군가 사이트를 열어 두고 있으면 화면이 새 글을 확인할 때(apiPoll) 때가 지난 예약 글을 바로 올립니다.
+// 올릴 때 답글을 달 글이 지워졌거나 NPC가 없어졌으면 올리지 않고 '못 올림'으로 남겨, 쓴 사람에게 알림을 보냅니다.
+const SCHED_MAX = 100;            // 한 사람이 기다리게 둘 수 있는 예약 글
+const SCHED_MIN_AHEAD = 60 * 1000; // 1분 뒤부터
+const SCHED_MAX_AHEAD = 366 * 24 * 3600 * 1000;
+const SCHED_PER_RUN = 10;
+function schedAt_(at) {
+  const t = Math.round(Number(at) || 0);
+  const now = Date.now();
+  if (!(t > now + SCHED_MIN_AHEAD - 5000)) throw new Error('예약 시각은 지금부터 1분 뒤 이후로 정해 주세요.');
+  if (t > now + SCHED_MAX_AHEAD) throw new Error('예약은 1년 안으로만 할 수 있습니다.');
+  return t;
+}
+/** 예약 글 시트 전체(행 번호와 함께) */
+function readSched_() {
+  const sh = ss_().getSheetByName(SH.SCHED);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, COLS.Sched.length).getValues().map(function (r, i) {
+    return { row: i + 2, id: Number(r[SI.id]), userId: Number(r[SI.userId]), at: Number(r[SI.at]) || 0, replyTo: Number(r[SI.replyTo]) || 0,
+      au: Number(r[SI.au]) || 0, data: r[SI.data], createdAt: Number(r[SI.createdAt]) || 0, state: str_(r[SI.state]) || 'wait', error: str_(r[SI.error]) };
+  }).filter(function (x) { return x.id > 0; });
+}
+function schedData_(x) {
+  try { return JSON.parse(dec_(x.data, 'sched:' + x.id) || '{}') || {}; } catch (e) { return {}; }
+}
+function publicSched_(x) {
+  const d = schedData_(x);
+  const out = { id: x.id, at: x.at, replyTo: x.replyTo, au: x.au, content: String(d.content || ''), cw: String(d.cw || ''), media: [],
+    state: x.state === 'busy' ? 'busy' : x.state === 'fail' ? 'fail' : 'wait', createdAt: x.createdAt };
+  if (d.npc) out.npc = d.npc;
+  if (d.event) out.event = d.event;
+  if (x.error) out.error = x.error;
+  return out;
+}
+/** 내 예약 글 수 { wait, fail } */
+function schedCounts_(uid, list) {
+  const out = { wait: 0, fail: 0 };
+  try {
+    (list || readSched_()).forEach(function (x) {
+      if (x.userId !== uid) return;
+      if (x.state === 'fail') out.fail++; else out.wait++;
+    });
+  } catch (e) { /* 시트가 없거나 잠시 읽지 못하면 0 */ }
+  return out;
+}
+/** 다음 예약 시각을 적어 두고, 시간 트리거를 그 시각으로 맞춥니다(잠금 안에서) */
+function schedArm_(list) {
+  let next = 0;
+  (list || readSched_()).forEach(function (x) { if (x.state === 'wait' && (!next || x.at < next)) next = x.at; });
+  // 다음 시각이 그대로이고 아직 오지 않았으면 걸어 둔 트리거를 그대로 둡니다
+  if (String(next) === String(props_().getProperty('SCHED_NEXT') || '0') && (!next || next > Date.now())) return next;
+  props_().setProperty('SCHED_NEXT', String(next));
+  cache_().put('sched_next', String(next), 21600);
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'runScheduledPosts') ScriptApp.deleteTrigger(t); });
+    if (next) ScriptApp.newTrigger('runScheduledPosts').timeBased().at(new Date(Math.max(next, Date.now() + 30 * 1000))).create();
+  } catch (e) {
+    console.warn('예약 글 트리거를 맞추지 못했습니다(사이트를 연 화면이 대신 올립니다)', e);
+  }
+  return next;
+}
+/** 화면이 새 글을 확인할 때: 때가 지난 예약 글이 있으면 올립니다 */
+function schedKick_(now) {
+  try {
+    const c = cache_();
+    let next = c.get('sched_next');
+    if (next === null || next === undefined) {
+      next = props_().getProperty('SCHED_NEXT') || '0';
+      c.put('sched_next', next, 21600);
+    }
+    if (Number(next) > 0 && Number(next) <= now) runDueSched_();
+  } catch (e) {
+    console.warn('예약 글', e);
+  }
+}
+/** 시간 트리거가 부릅니다(때가 된 예약 글만 올리므로 누가 불러도 안전) */
+function runScheduledPosts() {
+  runDueSched_();
+}
+function runDueSched_() {
+  for (let round = 0; round < 5; round++) {
+    // 잠금 안에서 때가 된 글을 '올리는 중'으로 잡아 두고, 잠금을 푼 뒤 하나씩 올립니다(글 올리기가 따로 잠금을 잡음)
+    const claimed = withLock_(function () {
+      const now = Date.now();
+      const list = readSched_();
+      const due = list.filter(function (x) { return x.state === 'wait' && x.at <= now; })
+        .sort(function (a, b) { return a.at - b.at || a.id - b.id; }).slice(0, SCHED_PER_RUN);
+      if (!due.length) { schedArm_(list); return []; }
+      const sh = sh_(SH.SCHED);
+      due.forEach(function (x) { sh.getRange(x.row, SI.updatedAt + 1, 1, 2).setValues([[now, 'busy']]); });
+      return due;
+    });
+    if (!claimed.length) return;
+    claimed.forEach(function (x) { publishSched_(x); });
+  }
+}
+/** 예약 글 하나 올리기. asNew: 답글 대상이 지워졌을 때 새 타래로. 실패하면 '못 올림'으로 남기고 오류를 다시 던집니다(throwIt) */
+function publishSched_(x, asNew, throwIt) {
+  const d = schedData_(x);
+  try {
+    const me = readUsers_().filter(function (u) { return u.id === x.userId; })[0];
+    if (!me) throw new Error('예약한 계정을 찾을 수 없습니다.');
+    const post = createPost_(me, d.content, asNew ? 0 : x.replyTo, x.au, d.cw, d.npc || null, d.event || null);
+    withLock_(function () { schedRemove_(x.id); });
+    return post;
+  } catch (e) {
+    const msg = String((e && e.message) || e || '');
+    const why = /[가-힣]/.test(msg) ? msg : '서버에서 문제가 발생했습니다.';
+    if (!/[가-힣]/.test(msg)) console.error(e && e.stack ? e.stack : msg);
+    withLock_(function () {
+      const cur = readSched_().filter(function (y) { return y.id === x.id; })[0];
+      if (cur) sh_(SH.SCHED).getRange(cur.row, SI.updatedAt + 1, 1, 3).setValues([[Date.now(), 'fail', txt_(why.slice(0, 300))]]);
+      bumpRev_([]); // 화면의 '예약 글' 수를 고치도록
+    });
+    if (!throwIt) notifySched_(x.userId, '예약한 글을 올리지 못했습니다. ' + why);
+    if (throwIt) throw e;
+    return null;
+  }
+}
+/** 예약 글 행 지우기(잠금 안에서) */
+function schedRemove_(id) {
+  const cur = readSched_().filter(function (y) { return y.id === id; })[0];
+  if (cur) sh_(SH.SCHED).deleteRow(cur.row);
+  schedArm_();
+}
+function notifySched_(uid, text) {
+  try {
+    const n = readNotify_(uid) || notifyDefault_();
+    const to = { email: n.email || '', emailPreview: false, push: readPush_(uid).map(function (sub) { return { sub: sub, preview: false }; }) };
+    if (!to.email && !to.push.length) return;
+    const site = siteUrl_();
+    sendNotify_(to, { title: siteName_(), text: text, more: '', url: site ? site + '#/scheduled' : appUrl_(), hash: '#/scheduled', tag: 'rp-sched' }, uid);
+  } catch (e) {
+    console.warn('예약 글 알림을 보내지 못했습니다', e);
+  }
+}
+
+/** 예약하기. 올리는 글과 같은 칸(본문·답글 대상·구분·CW·NPC·장소·날짜). lite에는 사진 첨부가 없어 _media는 무시 */
+function apiSchedulePost(token, at, content, replyToId, auId, cw, _media, npcArg, eventArg) {
+  const me = auth_(token);
+  at = schedAt_(at);
+  content = cleanText_(content, postMax_(), '글');
+  if (!content.trim()) throw new Error('내용을 입력해 주세요.');
+  cw = cleanLine_(cw, CW_MAX, 'CW 문구');
+  const npc = cleanNpcPick_(npcArg);
+  replyToId = Number(replyToId) || 0;
+  const event = replyToId ? null : (cleanEvent_(eventArg) || null);
+  let au = replyToId ? 0 : auId_(auId);
+  if (replyToId) {
+    const parent = readPost_(replyToId);
+    if (!parent || parent.deleted || hiddenFor_(parent, me.id)) throw new Error('답글을 달 글이 없거나 삭제되었습니다.');
+    au = parent.au || 0;
+  }
+  if (npc && npc.id) npcUseCheck_(npc, readNpcs_(), au);
+  return withLock_(function () {
+    const list = readSched_();
+    if (list.filter(function (x) { return x.userId === me.id; }).length >= SCHED_MAX) throw new Error('예약 글은 ' + SCHED_MAX + '개까지 둘 수 있습니다.');
+    const id = Math.max(Number(props_().getProperty('SCHED_SEQ') || 0), list.reduce(function (m, x) { return Math.max(m, x.id); }, 0)) + 1;
+    props_().setProperty('SCHED_SEQ', String(id));
+    const now = Date.now();
+    const data = enc_(JSON.stringify({ content: content, cw: cw, npc: npc, event: event }), 'sched:' + id);
+    const sh = ensureSheet_(SH.SCHED);
+    const row = sh.getLastRow() + 1;
+    ensureRows_(sh, row);
+    sh.getRange(row, 1, 1, COLS.Sched.length).setValues([[id, me.id, at, replyToId || '', au || '', txt_(data), now, now, 'wait', '']]);
+    const x = { row: row, id: id, userId: me.id, at: at, replyTo: replyToId, au: au, data: data, createdAt: now, state: 'wait', error: '' };
+    list.push(x);
+    schedArm_(list);
+    return { item: publicSched_(x), counts: schedCounts_(me.id, list) };
+  });
+}
+/** 내 예약 글(기다리는 것·못 올린 것) */
+function apiScheduled(token) {
+  const me = auth_(token);
+  if (readSched_().some(function (x) { return x.state === 'wait' && x.at < Date.now() - 60000; })) runDueSched_(); // 트리거가 늦었으면 지금
+  const list = readSched_();
+  return {
+    items: list.filter(function (x) { return x.userId === me.id; }).sort(function (a, b) { return a.at - b.at || a.id - b.id; }).map(publicSched_),
+    counts: schedCounts_(me.id, list),
+  };
+}
+function mySched_(me, list, id) {
+  const x = list.filter(function (y) { return y.id === (Number(id) || 0); })[0];
+  if (!x || x.userId !== me.id) throw new Error('예약 글을 찾을 수 없습니다. 이미 올라갔거나 취소되었을 수 있습니다.');
+  if (x.state === 'busy') throw new Error('지금 올리는 중인 예약 글입니다. 잠시 뒤 다시 확인해 주세요.');
+  return x;
+}
+/** 예약 글 고치기(시각·본문·CW). 못 올린 글을 고치면 다시 기다림으로 */
+function apiEditScheduled(token, id, at, content, cw) {
+  const me = auth_(token);
+  at = schedAt_(at);
+  content = cleanText_(content, postMax_(), '글');
+  if (!content.trim()) throw new Error('내용을 입력해 주세요.');
+  cw = cleanLine_(cw, CW_MAX, 'CW 문구');
+  return withLock_(function () {
+    const list = readSched_();
+    const x = mySched_(me, list, id);
+    const d = schedData_(x);
+    d.content = content;
+    d.cw = cw;
+    const data = enc_(JSON.stringify(d), 'sched:' + x.id);
+    const now = Date.now();
+    sh_(SH.SCHED).getRange(x.row, SI.at + 1).setValue(at);
+    sh_(SH.SCHED).getRange(x.row, SI.data + 1).setValue(txt_(data));
+    sh_(SH.SCHED).getRange(x.row, SI.updatedAt + 1, 1, 3).setValues([[now, 'wait', '']]);
+    Object.assign(x, { at: at, data: data, state: 'wait', error: '' });
+    schedArm_(list);
+    return { item: publicSched_(x), counts: schedCounts_(me.id, list) };
+  });
+}
+/** 예약 취소 */
+function apiCancelScheduled(token, id) {
+  const me = auth_(token);
+  return withLock_(function () {
+    const x = mySched_(me, readSched_(), id);
+    schedRemove_(x.id);
+    return { id: x.id, counts: schedCounts_(me.id) };
+  });
+}
+/** 지금 올리기. asNew: 답글 대상이 지워졌을 때 새 타래로 */
+function apiPublishScheduled(token, id, asNew) {
+  const me = auth_(token);
+  const x = withLock_(function () {
+    const y = mySched_(me, readSched_(), id);
+    sh_(SH.SCHED).getRange(y.row, SI.updatedAt + 1, 1, 2).setValues([[Date.now(), 'busy']]);
+    return y;
+  });
+  const post = publishSched_(x, !!asNew, true);
+  return { post: post, counts: schedCounts_(me.id) };
+}
+
 // 5. 백업 ────────────────────────────────────────────────
 function apiExport(token) {
-  auth_(token);
+  const me = auth_(token);
   return {
     site: CONFIG.SITE_TITLE,
     exportedAt: Date.now(),
     users: readUsers_().map(publicUser_),
     aus: liveAus_().map(publicAu_),
-    posts: readAllArchive_().concat(readPostRange_(1, lastPostId_()))
+    npcs: publicNpcs_(),
+    posts: view_(readAllArchive_().concat(readPostRange_(1, lastPostId_()))
       .filter(function (p) { return !p.deleted; })
-      .sort(byTime_),
+      .sort(byTime_), me.id),
   };
 }
 
@@ -2087,6 +2839,9 @@ function readMeta_(sheetName) {
   const a = sh.getRange(2, PI.id + 1, n, 2).getValues();                          // id, userId
   const b = sh.getRange(2, PI.createdAt + 1, n, PI.deleted - PI.createdAt + 1).getValues(); // createdAt … deleted
   const c = sh.getRange(2, (archive ? AI.au : PI.au) + 1, n, 1).getValues();
+  const lk = sh.getRange(2, (archive ? AI.likes : PI.likes) + 1, n, 1).getValues();
+  // 사이트 글: NPC 번호 / 가져온 글: 공개 범위(DM은 당사자만)
+  const x = sh.getRange(2, (archive ? AI.visibility : PI.npc) + 1, n, 1).getValues();
   const out = [];
   for (let i = 0; i < n; i++) {
     const id = Number(a[i][0]);
@@ -2094,15 +2849,21 @@ function readMeta_(sheetName) {
     const off = PI.createdAt;
     out.push({ id: id, userId: Number(a[i][1]), createdAt: Number(b[i][PI.createdAt - off]) || 0,
       replyToId: Number(b[i][PI.replyToId - off]) || 0, rootId: Number(b[i][PI.rootId - off]) || id,
+      mentions: str_(b[i][PI.mentions - off]), likes: str_(lk[i][0]),
+      npc: archive ? 0 : Number(x[i][0]) || 0, vis: archive ? str_(x[i][0]) : '',
       deleted: isTrue_(b[i][PI.deleted - off]), au: Number(c[i][0]) || 0, rowNo: i + 2, archive: archive });
   }
   return out;
+}
+/** 목록용 정보로 본 DM 숨김(hiddenFor_와 같은 규칙) */
+function metaHidden_(m, uid) {
+  return m.archive && m.vis === 'direct' && m.userId !== uid && m.mentions.indexOf(',' + uid + ',') < 0;
 }
 
 function readAllArchive_() {
   const sh = archiveSheet_();
   if (!sh || sh.getLastRow() < 2) return [];
-  return sh.getRange(2, 1, sh.getLastRow() - 1, COLS.Archive.length).getValues().map(rowToArchivePost_);
+  return sh.getRange(2, 1, sh.getLastRow() - 1, COLS.Archive.length).getValues().map(function (r) { return rowToArchivePost_(r); });
 }
 
 /** 브라우저에서 만든 백업 파일을 드라이브 '역극 백업' 폴더에 저장 */
@@ -2256,7 +3017,7 @@ function apiImportMastodon(token, meta, chunk) {
       known[r.uriKey] = -1;
       out.push([id, me.id, txt_(fitEnc_(r.content, 'post:' + id).enc), r.createdAt, '', id, '', '', false,
         txt_(r.uriKey), txt_(r.replyKey), txt_(r.mentionKeys), txt_(r.visibility), txt_(enc_(r.uri, 'post:' + id + ':uri')), importAu || '',
-        txt_(enc_(r.cw, 'post:' + id + ':cw')), '']);
+        txt_(enc_(r.cw, 'post:' + id + ':cw')), '', '', '']);
       id++;
     });
     if (revived) sh.getRange(2, 1, existing.length, COLS.Archive.length).setValues(existing.map(archiveRowOut_));
@@ -2287,8 +3048,10 @@ function tombstoneRow_(r, archive) {
   r[I.content] = '';
   r[I.cw] = '';
   r[I.mentions] = '';
+  r[I.likes] = '';
+  r[I.event] = '';
   if ((Number(r[I.pub]) || 0) > 0) r[I.pub] = -Number(r[I.pub]); // 공개 링크도 끕니다(다시 켜면 새 링크)
-  if (archive) { r[AI.sourceEnc] = ''; r[AI.visibility] = REMOVED; }
+  if (archive) { r[AI.sourceEnc] = ''; r[AI.visibility] = REMOVED; } else { r[PI.npcTo] = ''; r[PI.npcEnc] = ''; }
   return r;
 }
 /**
@@ -2427,6 +3190,8 @@ function relinkArchive_() {
     if (touched) psh.getRange(2, PI.rootId + 1, pn, 1).setValues(col);
     if (auChanged) psh.getRange(2, PI.au + 1, pn, 1).setValues(pAu);
   }
+  // 5) 마스토돈 좋아요 → 마음
+  applyImportLikes_().forEach(function (id) { if (changed.indexOf(id) < 0) changed.push(id); });
   bumpRev_(changed);
 
   const roots = {};
@@ -2451,19 +3216,20 @@ function apiArchive(token, offset, order, filter, au) {
   const all = readMeta_(SH.ARCHIVE);
   const groups = {};
   const add = function (p) {
-    if (p.deleted) return;
+    if (p.deleted || metaHidden_(p, me.id)) return; // 남의 DM은 빼고
     let g = groups[p.rootId];
     if (!g) g = groups[p.rootId] = { rootId: p.rootId, count: 0, firstAt: Infinity, lastAt: 0, users: {}, root: null, first: null };
     g.count++;
-    g.users[p.userId] = true;
+    if (!p.npc && p.userId > 0) g.users[p.userId] = true; // NPC 글을 쓴 멤버·봇은 참여자로 세지 않음
     if (p.createdAt < g.firstAt) { g.firstAt = p.createdAt; g.first = p; }
     if (p.createdAt > g.lastAt) g.lastAt = p.createdAt;
     if (p.id === p.rootId) g.root = p;
   };
   all.forEach(function (p) {
     if (p.deleted) return;
-    res.posts++;
     if (p.userId === me.id) res.mine++;
+    if (metaHidden_(p, me.id)) return;
+    res.posts++;
     add(p);
   });
   readMeta_(SH.POSTS).forEach(function (p) {
@@ -2494,7 +3260,7 @@ function apiArchive(token, offset, order, filter, au) {
   });
   res.threads = page.map(function (g, i) {
     const m = heads[i];
-    return { rootId: g.rootId, post: full[(m.archive ? 'a' : 'p') + m.rowNo],
+    return { rootId: g.rootId, post: viewOne_(full[(m.archive ? 'a' : 'p') + m.rowNo], me.id),
       count: g.count, firstAt: g.firstAt, lastAt: g.lastAt,
       userIds: Object.keys(g.users).map(Number) };
   });
@@ -2952,7 +3718,7 @@ function sendNotify_(to, msg, uid) {
   const jobs = [];
   if (uid) {
     // 웹 푸시는 기기에서만 풀리게 암호화해 보냅니다. 누르면 그 글로 갑니다
-    const hash = msg.postId ? '#/post/' + msg.postId : '';
+    const hash = msg.hash || (msg.postId ? '#/post/' + msg.postId : '');
     pushJobs_(to.push || [], function (t) { return { title: msg.title, body: body(t.preview), hash: hash, tag: msg.tag || 'rp' }; }, results).forEach(function (j) { jobs.push(j); });
   }
   if (!jobs.length) return results;
@@ -3009,7 +3775,10 @@ function notifyNewPost_(post, author) {
       c.put('ntf_' + u.id, '1', NOTIFY_THROTTLE_SEC);
       const missed = Number(c.get('ntfn_' + u.id) || 0);
       c.remove('ntfn_' + u.id);
-      if (authorName === null) authorName = personaName_(author, post.au);
+      if (authorName === null) {
+        authorName = personaName_(author, post.au);
+        if (post.npcName) authorName = { name: post.npcName, au: authorName.au }; // NPC 글은 NPC 이름으로
+      }
       const what = mentioned && post.replyToId ? '답글을 달았습니다' : mentioned ? '나를 멘션했습니다' : '새 글을 올렸습니다';
       let text = (authorName.au ? '[' + authorName.au + '] ' : '') + authorName.name + ' 님이 ' + what + '.';
       if (missed) text += ' (그 전에 놓친 글 ' + missed + '개)';
@@ -3171,10 +3940,10 @@ function apiSaveAuProfile(token, auId, form) {
 
 /** 타래 전체(가져온 글 포함)의 세계관을 바꿉니다. 둘 중 누구나 바꿀 수 있습니다 */
 function apiSetThreadAu(token, postId, auId) {
-  auth_(token);
+  const me = auth_(token);
   const au = auId_(auId);
   const p = readPost_(postId);
-  if (!p) throw new Error('글을 찾을 수 없습니다.');
+  if (!p || hiddenFor_(p, me.id)) throw new Error('글을 찾을 수 없습니다.');
   const rootId = p.rootId;
   return withLock_(function () {
     const changed = [];
@@ -3367,7 +4136,7 @@ function apiSetPublic(token, postId, on) {
     const loc = locate_(postId);
     const p = readPost_(postId);
     if (!loc || !p || p.deleted) throw new Error('글을 찾을 수 없습니다.');
-    if (p.userId !== me.id) throw new Error('공개 링크는 글쓴이만 켜고 끌 수 있습니다.');
+    if (ownerOf_(p) !== me.id) throw new Error('공개 링크는 글쓴이만 켜고 끌 수 있습니다.');
     const cell = loc.sh.getRange(loc.row, (loc.archive ? AI : PI).pub + 1);
     const v = Number(cell.getValue()) || 0;
     const nv = on ? (v > 0 ? v : Math.abs(v) + 1) : (v > 0 ? -v : v);
@@ -3375,7 +4144,7 @@ function apiSetPublic(token, postId, on) {
       cell.setValue(nv);
       bumpRev_([p.id]);
     }
-    return readPost_(postId);
+    return viewOne_(readPost_(postId), me.id);
   });
 }
 
@@ -3398,14 +4167,19 @@ function apiPublicPost(ref) {
   if (p.deleted) throw nope();
   const u = readUsers_().filter(function (x) { return x.id === p.userId; })[0];
   const base = u ? publicUser_(u) : { handle: 'unknown', displayName: '알 수 없음', avatarUrl: '', color: '#8a879c' };
-  const author = { handle: base.handle, displayName: base.displayName, avatarUrl: base.avatarUrl, color: base.color };
+  let author = { handle: base.handle, displayName: base.displayName, avatarUrl: base.avatarUrl, color: base.color };
+  if (p.npc) { // NPC 글: 쓴 멤버는 드러내지 않음
+    const n = p.npc.id ? publicNpcs_(readNpcs_().filter(function (x) { return x.id === p.npc.id; }))[0] : null;
+    author = p.npc.id ? (n ? { handle: n.handle, displayName: n.name, avatarUrl: n.avatarUrl, color: n.color } : { handle: '', displayName: 'NPC', avatarUrl: '', color: NPC_COLOR })
+      : { handle: '', displayName: p.npc.name, avatarUrl: p.npc.avatarUrl, color: p.npc.color };
+  }
   let auName = '';
   if (p.au) {
     const a = liveAus_().filter(function (x) { return x.id === p.au; })[0];
     if (a) {
       const pa = publicAu_(a);
       auName = pa.name;
-      const pr = pa.profiles[p.userId];
+      const pr = p.npc ? null : pa.profiles[p.userId];
       if (pr) {
         if (pr.name) author.displayName = pr.name;
         if (pr.avatarUrl) author.avatarUrl = pr.avatarUrl;
@@ -3759,6 +4533,7 @@ function apiSaveBot(token, form) {
   const handle = String(form.handle || '').trim();
   if (!HANDLE_RE.test(handle)) throw new Error('봇 아이디는 영문, 숫자, _를 사용해 2~20자로 정해 주세요.');
   if (readUsers_().some(function (u) { return u.handle.toLowerCase() === handle.toLowerCase(); })) throw new Error('@' + handle + ' 은(는) 사람 계정이 사용 중인 아이디입니다.');
+  if (npcHandleTaken_(handle, 0)) throw new Error('@' + handle + ' 은(는) NPC가 사용 중인 아이디입니다.');
   const name = cleanLine_(form.name, 30, '봇 이름').trim() || BOT_DEFAULT.name;
   const color = /^#[0-9a-f]{6}$/i.test(String(form.color || '')) ? String(form.color).toLowerCase() : BOT_DEFAULT.color;
   const raw = Array.isArray(form.lists) ? form.lists : [];

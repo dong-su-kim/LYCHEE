@@ -4,7 +4,7 @@ const vm = require('vm');
 module.exports = function wrapExecutions(ctx) {
   const reset = vm.runInContext("(function () { PROPS_SNAP_ = null; if (typeof EXTRAS_SNAP_ !== 'undefined') EXTRAS_SNAP_ = null; })", ctx);
   Object.keys(ctx).forEach(k => {
-    if (!/^(api|menu|do[A-Z]|setup$|dailyBackup$|include$)/.test(k) || typeof ctx[k] !== 'function') return;
+    if (!/^(api|menu|do[A-Z]|setup$|dailyBackup$|runScheduledPosts$|include$)/.test(k) || typeof ctx[k] !== 'function') return;
     const f = ctx[k];
     ctx[k] = function () { reset(); return f.apply(this, arguments); };
   });

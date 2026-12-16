@@ -293,7 +293,7 @@ export async function apiArchive(c, token, offset, order, filter, au) {
   // 묶을 때는 본문 없이 번호·시각만 읽고, 화면에 보낼 첫 글만 풉니다
   const [arch, site] = await batch(env, [
     // 바깥 계정하고만 나눈 남의 DM은 빼고
-    q(env, `SELECT id, user_id, created_at, root_id, au FROM posts WHERE id > ? AND deleted = 0 AND ${VISIBLE_SQL('')}`, ARCHIVE_BASE, me.id),
+    q(env, `SELECT id, user_id, created_at, root_id, au FROM posts WHERE id > ? AND deleted = 0 AND ${VISIBLE_SQL('')}`, ARCHIVE_BASE, me.id, me.id),
     q(env, 'SELECT id, user_id, created_at, root_id, au FROM posts WHERE id < ? AND root_id > ? AND deleted = 0', ARCHIVE_BASE, ARCHIVE_BASE),
   ]);
   if (!arch.length) return res;

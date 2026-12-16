@@ -212,52 +212,56 @@ const getPage = async ref => {
   check('공유 창에 「이미지로 공유」 칸(공개 링크 아래)', /^이미지로 공유/.test(secTitle) && await B.$eval('[data-plugin-share-sec]', e => !!e.previousElementSibling === false && e.parentElement.id === 'share-sections'), secTitle);
   await B.click('[data-ogp-xs]');
   await B.waitForSelector('.oxs-stage canvas');
-  const lineTexts = await B.$$eval('.oxs-line', els => els.map(e => e.textContent));
-  check('문장으로 나눔(문단·따옴표 포함)', lineTexts.length === 7 && lineTexts[3] === '“오늘은 바람이 덜 부네요.”' && lineTexts[6] === '눈이 다시 내리기 시작했다.', lineTexts);
-  const pressed = () => B.$$eval('.oxs-line[aria-pressed="true"]', els => els.map(e => Number(e.dataset.i)));
-  const init = await pressed();
-  check('처음에는 앞 문장들(120자 안쪽)이 골라져 있음', init.length >= 1 && init.every((v, i) => v === i), init);
-  const pickOnly = async (P, want) => {
-    for (const i of await P.$$eval('.oxs-line', els => els.map(e => Number(e.dataset.i)))) {
-      const on = await P.$eval(`.oxs-line[data-i="${i}"]`, e => e.getAttribute('aria-pressed') === 'true');
-      if (want.includes(i) && !on) await P.click(`.oxs-line[data-i="${i}"]`);
+  // 본문에서 글자를 골라 둠(드래그한 것처럼). root 안의 text를 찾아 선택
+  const selectIn = (P, sel, text) => P.evaluate(([sel, text]) => {
+    const root = document.querySelector(sel);
+    if (!root) return false;
+    const a = root.textContent.indexOf(text);
+    if (a < 0) return false;
+    const b = a + text.length;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let pos = 0, sn = null, so = 0, en = null, eo = 0, n;
+    while ((n = w.nextNode())) {
+      const len = n.data.length;
+      if (!sn && a < pos + len) { sn = n; so = a - pos; }
+      if (sn && b <= pos + len) { en = n; eo = b - pos; break; }
+      pos += len;
     }
-    for (const i of await P.$$eval('.oxs-line[aria-pressed="true"]', els => els.map(e => Number(e.dataset.i)))) if (!want.includes(i)) await P.click(`.oxs-line[data-i="${i}"]`);
-  };
+    const r = document.createRange(); r.setStart(sn, so); r.setEnd(en, eo);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    return true;
+  }, [sel, text]);
+  const unselect = P => P.evaluate(() => getSelection().removeAllRanges());
+  const label = () => B.$eval('.oxs-stage canvas', c => c.getAttribute('aria-label').replace(/^발췌 이미지 미리 보기: /, ''));
+  const labelIs = (P, want) => P.waitForFunction(w => (document.querySelector('.oxs-stage canvas').getAttribute('aria-label') || '') === '발췌 이미지 미리 보기: ' + w, want, { timeout: 5000 }).then(() => true).catch(() => false);
+  const markText = P => P.$eval('.oxs-src .oxs-mark', e => e.textContent).catch(() => '');
+  check('본문 전체가 보이고 처음에는 앞 문장들(120자 안쪽)이 형광펜', /눈이 다시 내리기 시작했다\./.test(await B.textContent('.oxs-src')) && /^북쪽 성문은 겨울마다 닫혔다\./.test(await markText(B)) && Array.from(await markText(B)).length <= 120, await markText(B));
+  check('드래그 안내', /드래그해 고르세요/.test(await B.textContent('.oxs-tip')) && /길게 누른 뒤/.test(await B.textContent('.oxs-tip')));
   check('상대에게는 [SNS 미리보기로]가 없음', (await B.$$('[data-x="sns"]')).length === 0 && (await B.$$('[data-x="save"]')).length === 1);
   const cvSig = () => B.$eval('.oxs-stage canvas', c => c.width + 'x' + c.height + ':' + c.toDataURL().length);
   const sig0 = await cvSig();
   check('미리 보기는 정사각(1080×1080)', sig0.startsWith('1080x1080'), sig0);
-  // 문장 고르기: 건너뛰면 (…)
-  await pickOnly(B, [0, 6]);
-  await B.waitForFunction(() => /2문장/.test(document.querySelector('.oxs-meta').textContent));
-  check('건너뛴 문장은 (…)로 이어 붙임', /2문장/.test(await B.textContent('.oxs-meta')) && /북쪽 성문은 겨울마다 닫혔다\. \(…\) 눈이 다시/.test(await B.$eval('.oxs-stage canvas', c => c.getAttribute('aria-label'))), await B.$eval('.oxs-stage canvas', c => c.getAttribute('aria-label')));
-  await B.click('.oxs-line[data-i="6"]');
-  await B.click('.oxs-line[data-i="0"]');
-  check('마지막 한 문장은 끌 수 없음', JSON.stringify(await pressed()) === '[0]');
+  // 문장 가운데 일부만
+  await selectIn(B, '.oxs-src', '성문은 겨울마다');
+  check('고르는 동안 글자 수와 미리 보기', await labelIs(B, '성문은 겨울마다') && (await B.textContent('.oxs-count')) === '8자', await label());
+  await unselect(B);
+  await B.waitForFunction(() => (document.querySelector('.oxs-src .oxs-mark') || {}).textContent === '성문은 겨울마다', null, { timeout: 5000 }).catch(() => {});
+  check('손을 떼면 고른 부분이 형광펜', (await markText(B)) === '성문은 겨울마다', await markText(B));
+  // 문단을 넘어 고르기: 줄바꿈은 하나로
+  await selectIn(B, '.oxs-src', '대답하지 않았다.\n눈이 다시');
+  check('문단을 넘겨 고르면 줄바꿈 하나로', await labelIs(B, '대답하지 않았다.\n눈이 다시'), await label());
+  await unselect(B);
+  // 진짜 마우스로 끌기
+  const srcBox = await (await B.$('.oxs-src')).boundingBox();
+  await B.mouse.move(srcBox.x + 2, srcBox.y + 10);
+  await B.mouse.down();
+  await B.mouse.move(srcBox.x + Math.min(srcBox.width - 4, 160), srcBox.y + 10, { steps: 6 });
+  await B.mouse.up();
+  await B.waitForTimeout(400);
+  const dragged = await label();
+  check('마우스로 끌어 고르기', /^북쪽/.test(dragged) && dragged.length < 20, dragged);
+  await unselect(B);
   await B.waitForFunction(s => { const c = document.querySelector('.oxs-stage canvas'); return c && c.width + 'x' + c.height + ':' + c.toDataURL().length !== s; }, sig0);
-  // 문장의 일부만
-  const label = () => B.$eval('.oxs-stage canvas', c => c.getAttribute('aria-label').replace(/^발췌 이미지 미리 보기: /, ''));
-  const labelIs = want => B.waitForFunction(w => (document.querySelector('.oxs-stage canvas').getAttribute('aria-label') || '') === '발췌 이미지 미리 보기: ' + w, want, { timeout: 5000 }).then(() => true).catch(() => false);
-  check('고른 문장 옆에만 [일부만]', (await B.$$('.oxs-trim')).length === 1 && !!(await B.$('.oxs-trim[data-trim="0"]')));
-  await B.click('.oxs-trim[data-trim="0"]');
-  await B.waitForSelector('.oxs-cut .oxs-word');
-  check('[일부만]: 문장을 낱말로 펼침', JSON.stringify(await B.$$eval('.oxs-cut .oxs-word', els => els.map(e => e.textContent))) === JSON.stringify(['북쪽', '성문은', '겨울마다', '닫혔다.']) && /처음 낱말/.test(await B.textContent('.oxs-cut-tip')));
-  await B.click('.oxs-word[data-w="1"]');
-  check('처음 낱말을 누르면 끝 낱말 안내', /끝 낱말/.test(await B.textContent('.oxs-cut-tip')) && await B.$eval('.oxs-word[data-w="1"]', e => e.classList.contains('is-anchor')));
-  await B.click('.oxs-word[data-w="2"]');
-  check('처음·끝 낱말 사이만 발췌', await labelIs('성문은 겨울마다'), await label());
-  check('문장 줄에는 넣은 부분만 형광펜(잘라 낸 곳은 흐리게)', await B.$eval('.oxs-line[data-i="0"]', e => e.classList.contains('is-trim') && e.querySelector('.oxs-in').textContent === '성문은 겨울마다' && e.querySelectorAll('.oxs-out').length === 2 && e.textContent === '북쪽 성문은 겨울마다 닫혔다.'));
-  await B.click('.oxs-line[data-i="1"]');
-  check('이어진 문장이라도 자른 자리는 (…)', await labelIs('성문은 겨울마다 (…) 로타르는 그 문 앞에서 열 번째 겨울을 맞았다.'), await label());
-  await B.click('.oxs-word[data-w="3"]'); await B.click('.oxs-word[data-w="1"]');
-  check('끝 낱말을 먼저 눌러도 됨(앞만 자르면 맨 앞이라 표시 없음)', await labelIs('성문은 겨울마다 닫혔다. 로타르는 그 문 앞에서 열 번째 겨울을 맞았다.'), await label());
-  await B.click('[data-x="cut-all"]');
-  check('[문장 전체]로 되돌림', await labelIs('북쪽 성문은 겨울마다 닫혔다. 로타르는 그 문 앞에서 열 번째 겨울을 맞았다.'), await label());
-  await B.click('[data-x="cut-done"]');
-  await B.waitForFunction(() => !document.querySelector('.oxs-cut'));
-  await B.click('.oxs-line[data-i="1"]');
-  check('완료하면 칸이 닫힘', JSON.stringify(await pressed()) === '[0]' && !(await B.$('.oxs-line.is-trim')));
   // 배경
   await B.click('.oxs-tab[data-tab="bg"]');
   check('배경: 글쓴이 캐릭터의 색이 처음 값', await B.$eval('.oxs-dot.is-char', e => e.getAttribute('aria-pressed') === 'true' && e.style.getPropertyValue('--dot') === '#8456c2'));
@@ -323,31 +327,35 @@ const getPage = async ref => {
   check('인장·이름 끈 것도 기억', await B.$eval('[data-show="avatar"]', e => !e.checked) && await B.$eval('[data-show="name"]', e => !e.checked) && await B.$eval('[data-show="site"]', e => e.checked));
   await B.keyboard.press('Escape');
 
-  // 아주 긴 문장: 고르면 앞부분만 넣고 일부 고르기를 엶 / 첫 문장이 너무 길면 처음부터 앞부분만
+  // 아주 긴 글: 400자를 넘게 고르면 앞부분만 / 첫 문장이 너무 길면 처음부터 앞부분만
   const longS = '바람이 '.repeat(120) + '불었다.';
-  const p10 = await api('apiCreatePost', tA, '성벽 위의 밤. ' + longS, 0, 0, '');
-  await B.goto(BASE + '#/post/' + p10.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p10.id}"]`);
-  await B.click(`[data-act="share"][data-id="${p10.id}"]`);
-  await B.waitForSelector('[data-ogp-xs]'); await B.click('[data-ogp-xs]');
-  await B.waitForSelector('.oxs-stage canvas');
-  check('짧은 첫 문장만 골라져 있음', JSON.stringify(await pressed()) === '[0]');
-  await B.click('.oxs-line[data-i="1"]');
-  await B.waitForSelector('.oxs-cut[aria-label] .oxs-word');
-  const toastLong = await B.waitForFunction(() => [...document.querySelectorAll('.toast')].some(e => /앞부분만 넣었습니다/.test(e.textContent)), null, { timeout: 5000 }).then(() => true).catch(() => false);
-  const qLong = await label();
-  check('400자를 넘는 문장: 앞부분만 넣고 일부 고르기를 엶', toastLong && JSON.stringify(await pressed()) === '[0,1]' && Array.from(qLong).length <= 400 && /^성벽 위의 밤\. 바람이 /.test(qLong) && await B.$eval('.oxs-line[data-i="1"]', e => e.classList.contains('is-trim')), [toastLong, Array.from(qLong).length]);
-  await B.click('[data-x="cut-all"]');
-  const toastOver = await B.waitForFunction(() => [...document.querySelectorAll('.toast')].some(e => /400자를 넘습니다/.test(e.textContent)), null, { timeout: 5000 }).then(() => true).catch(() => false);
-  check('[문장 전체]가 400자를 넘으면 안내하고 그대로', toastOver && (await label()) === qLong);
-  await B.keyboard.press('Escape');
   const p11 = await api('apiCreatePost', tA, longS, 0, 0, '');
   await B.goto(BASE + '#/post/' + p11.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p11.id}"]`);
   await B.click(`[data-act="share"][data-id="${p11.id}"]`);
   await B.waitForSelector('[data-ogp-xs]'); await B.click('[data-ogp-xs]');
   await B.waitForSelector('.oxs-stage canvas');
   const q11 = await label();
-  check('첫 문장이 400자를 넘으면 처음부터 앞부분만', Array.from(q11).length <= 160 && q11.startsWith('바람이 ') && await B.$eval('.oxs-line[data-i="0"]', e => e.classList.contains('is-trim')), Array.from(q11).length);
+  check('첫 문장이 400자를 넘으면 처음부터 앞부분만', Array.from(q11).length <= 160 && q11.startsWith('바람이 '), Array.from(q11).length);
+  await selectIn(B, '.oxs-src', longS);
+  await B.waitForFunction(() => !document.querySelector('.oxs-over').hidden && (document.querySelector('.oxs-stage canvas').getAttribute('aria-label') || '').length > 300, null, { timeout: 5000 }).catch(() => {});
+  check('400자를 넘게 고르면 앞부분만 넣고 안내', !(await B.$eval('.oxs-over', e => e.hidden)) && Array.from(await label()).length <= 400 && Array.from(await label()).length > 350, Array.from(await label()).length);
   await B.keyboard.press('Escape');
+  // 글에서 바로 드래그하면 [고른 부분 이미지로 공유]
+  await B.goto(BASE + '#/post/' + p7.id); await B.reload(); await B.waitForSelector(`#thread-list .post[data-id="${p7.id}"] .post-text`);
+  await selectIn(B, `#thread-list .post[data-id="${p7.id}"] .post-text`, '엘레나가 등불을 들고 왔다.');
+  await B.waitForSelector('.oxs-fab:not([hidden])', { timeout: 5000 }).catch(() => {});
+  const fabBox = await (await B.$('.oxs-fab')).boundingBox().catch(() => null);
+  check('글에서 고르면 고른 곳 근처에 단추', !!fabBox && /고른 부분 이미지로 공유/.test(await B.textContent('.oxs-fab')) && fabBox.y > 0 && fabBox.x >= 0 && fabBox.x + fabBox.width <= 391, fabBox);
+  await B.click('.oxs-fab');
+  await B.waitForSelector('.oxs-stage canvas');
+  check('누르면 고른 부분으로 발췌 공유가 열림', await labelIs(B, '엘레나가 등불을 들고 왔다.') && (await markText(B)) === '엘레나가 등불을 들고 왔다.', await label());
+  check('단추는 닫힘', await B.$eval('.oxs-fab', e => e.hidden));
+  await B.keyboard.press('Escape');
+  await unselect(B);
+  await selectIn(B, '#thread-list .thread-au, #thread-list .post-head', '로타르').catch(() => {});
+  await B.waitForTimeout(400);
+  check('본문이 아닌 곳을 고르면 단추 없음', await B.$eval('.oxs-fab', e => e.hidden));
+  await unselect(B);
 
   // 열람 주의 글: 문장 칸에 안내 / 사진만 있는 글: 칸 없음
   const p8 = await api('apiCreatePost', tA, '그날 밤 성벽 아래에서 일어난 일.', 0, 0, '부상 묘사');
@@ -371,7 +379,9 @@ const getPage = async ref => {
   await A.waitForSelector('.ogp [data-ogp-hint]');
   await A.waitForSelector('[data-ogp-xs]'); await A.click('[data-ogp-xs]');
   await A.waitForSelector('.oxs-stage canvas');
-  await pickOnly(A, [0, 1, 2, 3, 4, 5]);
+  await selectIn(A, '.oxs-src', '성문은 겨울마다 닫혔다. 로타르는 그 문 앞에서 열 번째 겨울을 맞았다.\n엘레나가 등불을 들고 왔다. “오늘은 바람이 덜 부네요.” 그녀가 말했다. 로타르는 대답하지 않았다.');
+  await A.evaluate(() => getSelection().removeAllRanges());
+  await A.waitForTimeout(300);
   await A.click('.oxs-tab[data-tab="bg"]'); await A.click('.oxs-dot[data-color="#2e4a3b"]');
   await A.click('.oxs-tab[data-tab="type"]'); await A.click('.oxs-font[data-font="display"]');
   await A.waitForTimeout(400);

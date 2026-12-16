@@ -11,6 +11,8 @@ const UPGRADES = [
   'ALTER TABLE posts ADD COLUMN npc_enc TEXT',
   "ALTER TABLE posts ADD COLUMN event TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE posts ADD COLUMN npc_to TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE thread_saves ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE thread_saves ADD COLUMN memo TEXT NOT NULL DEFAULT ''",
 ];
 
 let DONE = false;

@@ -13,6 +13,8 @@ if [ "$R2" = "1" ]; then
 fi
 # 시험은 바깥에 접속하지 않으므로 기본 카탈로그 주소(PLUGIN_CATALOG)를 빼고 띄웁니다(카탈로그는 시험마다 흉내 서버로)
 sed -e 's/^PLUGIN_CATALOG = /# PLUGIN_CATALOG = /' $CONF > .wrangler-test.toml
+# ACCOUNTS=3 ./reset.sh → 계정을 3개까지(세 사람 시험)
+if [ -n "$ACCOUNTS" ]; then sed -i "s/^MAX_ACCOUNTS = \"[0-9]*\"/MAX_ACCOUNTS = \"$ACCOUNTS\"/" .wrangler-test.toml; fi
 CONF=.wrangler-test.toml
 if [ "$OLDDB" = "1" ]; then
   # 옛 표: media 칸, media_files·notif_hidden·bookmarks 표가 없는 0001

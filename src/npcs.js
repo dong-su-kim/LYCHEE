@@ -168,9 +168,15 @@ export async function apiDeleteNpc(c, token, npcId) {
   return { id: npcId, npcs: await publicNpcs(env, await all(env, NPCS_SQL)) };
 }
 
-/** 바깥 계정하고만 나눈 가져온 DM(멘션한 사람만 공개, 사이트 멤버 멘션 없음): 가져온 사람에게만 보냅니다 */
+/**
+ * 가져온 DM('멘션한 사람만' 공개)은 당사자에게만 보냅니다: 가져온 사람과 그 글에서 멘션된 멤버.
+ * 바깥 계정하고만 나눈 DM은 가져온 사람만 봅니다
+ */
 export function hiddenFor(r, uid) {
-  return Number(r.imported) === 1 && String(r.visibility || '') === 'direct' && !r.mentions && Number(r.user_id) !== Number(uid);
+  if (Number(r.imported) !== 1 || String(r.visibility || '') !== 'direct') return false;
+  uid = Number(uid);
+  return Number(r.user_id) !== uid && String(r.mentions || '').indexOf(',' + uid + ',') < 0;
 }
-/** SQL 조건(별칭 a: 'p.' 같은 앞붙임). ?는 보는 멤버 번호 */
-export const VISIBLE_SQL = a => `NOT (${a}imported = 1 AND IFNULL(${a}visibility, '') = 'direct' AND ${a}mentions = '' AND ${a}user_id != ?)`;
+/** SQL 조건(a: 'p.' 같은 앞붙임). ? 두 개 모두 보는 멤버 번호 */
+// (번호는 정수로 바꿔 붙임: 자바스크립트 숫자가 실수로 넘어가면 ',2.0,'이 되어 찾지 못함)
+export const VISIBLE_SQL = a => `NOT (${a}imported = 1 AND IFNULL(${a}visibility, '') = 'direct' AND ${a}user_id != ? AND instr(${a}mentions, ',' || CAST(? AS INTEGER) || ',') = 0)`;

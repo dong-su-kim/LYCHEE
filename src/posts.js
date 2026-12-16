@@ -24,7 +24,10 @@ const MAX_SITE_ID = "SELECT IFNULL(MAX(id), 0) AS n FROM posts WHERE id < " + AR
  * 홈·구분·프로필 목록에 보이는 글: 사이트에서 쓴 글, 그리고 마스토돈에서 가져온 글 중
  * '멘션한 사람만'(DM)이 아닌 글과 상대와 주고받은 멘션(mentions에 사이트 계정이 있음. 공개 범위와 상관없이)
  */
-const FEED_SQL = `(id < ${ARCHIVE_BASE} OR (imported = 1 AND (IFNULL(visibility, '') != 'direct' OR mentions != '')))`;
+// 홈·프로필에 보이는 글: 사이트 글과 가져온 글. 가져온 DM은 당사자(가져온 사람, 멘션된 멤버)에게만,
+// 바깥 계정하고만 나눈 DM은 목록에 넣지 않음. ? 두 개는 보는 사람의 로그인 표시(token_hash)
+const VIEWER_SQL = '(SELECT user_id FROM sessions WHERE token_hash = ?)';
+const FEED_SQL = `(id < ${ARCHIVE_BASE} OR (imported = 1 AND (IFNULL(visibility, '') != 'direct' OR (mentions != '' AND (user_id = ${VIEWER_SQL} OR instr(mentions, ',' || ${VIEWER_SQL} || ',') > 0)))))`;
 /** 목록 순서는 쓴 시각(같으면 번호). 이어 받을 때는 마지막으로 받은 글 번호를 받아 그 글 다음부터 */
 export function afterCursor(beforeId) {
   const b = Number(beforeId) || 0;
@@ -123,12 +126,12 @@ export async function apiPublic(c) {
 // ───── 목록 ─────
 function pageSize(c) { return c.conf.pageSize; }
 
-function timelineStmt(c, beforeId, au) {
+function timelineStmt(c, th, beforeId, au) {
   const cur = afterCursor(beforeId);
   const lim = pageSize(c) + 1;
   const auSql = isAuArg(au) ? 'au = ? AND ' : '';
   const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
-  return q(c.env, `SELECT * FROM posts WHERE ${auSql}deleted = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...auArgs, ...cur.args, lim);
+  return q(c.env, `SELECT * FROM posts WHERE ${auSql}deleted = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...auArgs, th, th, ...cur.args, lim);
 }
 function isAuArg(au) { return !(au === undefined || au === null || au === '' || au === 'all'); }
 
@@ -145,7 +148,7 @@ export async function apiBootstrap(c, token, client) {
     q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v', 'site_lock') OR k LIKE 'pl:%'"),
     q(env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url', 'media_store') OR k = 'pw_temp:' || (SELECT user_id FROM sessions WHERE token_hash = ?)", th),
     liveAusStmt(env),
-    timelineStmt(c, 0),
+    timelineStmt(c, th, 0),
     q(env, MAX_SITE_ID),
     q(env, BOT_META_SQL),
     q(env, PLUGINS_SQL),
@@ -177,7 +180,7 @@ export async function apiBootstrap(c, token, client) {
 }
 
 export async function apiTimeline(c, token, beforeId, au) {
-  await auth(c, token, [timelineStmt(c, beforeId, au), q(c.env, MAX_SITE_ID)]);
+  await auth(c, token, th => [timelineStmt(c, th, beforeId, au), q(c.env, MAX_SITE_ID)]);
   const [rows, last] = c.extra;
   const pg = await page(c, rows);
   const out = { posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore };
@@ -198,15 +201,13 @@ export async function apiUserPosts(c, token, userId, beforeId, au, kind) {
   const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
   if (kind === 'links') return userLinkPosts(c, token, userId, cur, auSql, auArgs);
   const mediaSql = kind === 'media' ? " AND media != ''" : '';
-  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, ...cur.args, lim);
-  await auth(c, token, [stmt]);
+  await auth(c, token, th => [q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, th, th, ...cur.args, lim)]);
   return page(c, c.extra[0]);
 }
 /** 본문은 암호문이라 데이터베이스가 찾을 수 없어, 최근 글부터 조금씩 풀어 보며 고릅니다.
  *  다 못 채우면 어디까지 봤는지(cursor)와 함께 돌려주고, 화면이 이어서 부릅니다 */
 async function userLinkPosts(c, token, userId, cur, auSql, auArgs) {
-  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, ...cur.args, LINK_SCAN + 1);
-  await auth(c, token, [stmt]);
+  await auth(c, token, th => [q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, th, th, ...cur.args, LINK_SCAN + 1)]);
   const rows = c.extra[0];
   const size = pageSize(c);
   const scan = rows.slice(0, LINK_SCAN);
@@ -462,7 +463,7 @@ export async function apiSavedThreads(c, token, offset, order, au) {
     const [st, heads] = await batch(env, [
       // 쓴 사람: NPC로 쓴 글은 빼고(쓴 멤버가 드러나지 않게), 바깥 계정하고만 나눈 남의 DM도 빼고
       q(env, `SELECT root_id, COUNT(*) AS n, MIN(created_at) AS a, MAX(created_at) AS b, GROUP_CONCAT(DISTINCT CASE WHEN npc = 0 THEN user_id END) AS u
-        FROM posts WHERE root_id IN (${marks}) AND deleted = 0 AND ${VISIBLE_SQL('')} GROUP BY root_id`, ...g, me.id),
+        FROM posts WHERE root_id IN (${marks}) AND deleted = 0 AND ${VISIBLE_SQL('')} GROUP BY root_id`, ...g, me.id, me.id),
       q(env, `SELECT id, au FROM posts WHERE id IN (${marks})`, ...g),
     ]);
     const auOf = new Map(heads.map(h => [Number(h.id), Number(h.au) || 0]));
@@ -492,7 +493,7 @@ export async function apiSavedThreads(c, token, offset, order, au) {
   const byId = new Map(rows.map(r => [Number(r.id), r]));
   for (const t of pageList) {
     const r = byId.get(t.rootId);
-    if (!r || Number(r.deleted) || hiddenFor(r, me.id)) byId.set(t.rootId, await first(env, `SELECT * FROM posts WHERE root_id = ? AND deleted = 0 AND ${VISIBLE_SQL('')} ORDER BY created_at, id LIMIT 1`, t.rootId, me.id));
+    if (!r || Number(r.deleted) || hiddenFor(r, me.id)) byId.set(t.rootId, await first(env, `SELECT * FROM posts WHERE root_id = ? AND deleted = 0 AND ${VISIBLE_SQL('')} ORDER BY created_at, id LIMIT 1`, t.rootId, me.id, me.id));
   }
   const heads = await decoratePosts(c, await rowsToPosts(env, pageList.map(t => byId.get(t.rootId)).filter(Boolean)));
   const headOf = new Map(heads.map(p => [p.rootId, p]));

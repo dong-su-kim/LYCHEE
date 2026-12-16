@@ -3,6 +3,7 @@
 import { q, all } from './db.js';
 import { enc, dec } from './crypto.js';
 import { BOT_ID } from './bot.js';
+import { hiddenFor } from './npcs.js';
 
 const YEAR_MAX = 999999;
 const line = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
@@ -39,8 +40,9 @@ export async function decEvent(env, s, postId) {
  * 연표용: 그 구분에서 장소·날짜가 있는 타래(연도가 있는 것). members: 타래에 글을 쓴 멤버(봇·NPC 글은 빼고)
  * excerpt: 첫 글 앞부분(CW 글은 경고 문구만)
  */
-export async function threadEvents(env, au) {
-  const rows = await all(env, "SELECT id, au, event, content, cw, created_at FROM posts WHERE au = ? AND event != '' AND deleted = 0 AND id = root_id ORDER BY id LIMIT 500", Number(au) || 0);
+export async function threadEvents(env, au, viewerId) {
+  const rows = (await all(env, "SELECT id, au, event, content, cw, created_at, imported, visibility, mentions, user_id FROM posts WHERE au = ? AND event != '' AND deleted = 0 AND id = root_id ORDER BY id LIMIT 500", Number(au) || 0))
+    .filter(r => !viewerId || !hiddenFor(r, viewerId)); // 남의 DM 타래는 빼고
   if (!rows.length) return [];
   const ids = rows.map(r => Number(r.id));
   const who = [];

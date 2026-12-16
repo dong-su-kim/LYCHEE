@@ -91,6 +91,21 @@ svg { width: 22px; height: 22px; flex: none; }
 .list-tools { display: flex; justify-content: flex-end; padding: 10px 16px 0; }
 .list-tools .btn { font-size: 0.8667rem; padding: 6px 12px; }
 .list-tools [hidden] { display: none; }
+.list-tools .hint-line { flex: 1; margin: 0 12px 0 0; align-self: center; font-size: 0.8333rem; }
+/* 알림: [알림] [답하지 않은 멘션 n] */
+.notif-tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--rule); }
+.notif-tabs [role="tab"] { padding: 12px 10px 10px; font: 500 0.9333rem var(--font-ui); color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; align-items: center; gap: 6px; }
+.notif-tabs [aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+.notif-todo-n { min-width: 1.4em; padding: 0 6px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.7333rem; font-weight: 700; line-height: 1.6; text-align: center; }
+.notif-todo-n:empty { display: none; }
+.todo-x { width: 28px; height: 28px; margin-left: 2px; border-radius: 50%; color: var(--muted); font-size: 1.15rem; line-height: 1; }
+.todo-x:hover { background: var(--sunk); color: var(--ink); }
+/* 마음 */
+.link-btn.like-btn { display: inline-flex; align-items: center; gap: 4px; }
+.like-btn svg { width: 16px; height: 16px; }
+.like-btn span { font-variant-numeric: tabular-nums; }
+.link-btn.like-btn[aria-pressed="true"] { color: #e0245e; font-weight: 600; }
+.like-btn[aria-pressed="true"] svg path { fill: currentColor; }
 
 /* ── 로그인 ─────────────────────────── */
 .auth { min-height: 100vh; display: grid; place-items: center; padding: 32px 20px; }
@@ -1014,6 +1029,87 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
   font-size: 0.7333rem; font-weight: 700; line-height: 1; color: var(--muted); background: var(--sunk);
 }
 .msg-name .bot-tag { vertical-align: 1px; margin-left: 2px; }
+/* 장소·날짜(타래 첫 글, GitHub판) */
+.ev-btn { display: inline-flex; align-items: center; gap: 4px; }
+.ev-btn svg { width: 15px; height: 15px; }
+.ev-field { display: grid; gap: 8px; margin: 0 0 6px; padding: 10px; border-radius: 10px; background: var(--sunk); }
+.ev-field[hidden] { display: none; }
+.ev-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.ev-field label { display: grid; gap: 3px; font-size: 0.8rem; font-weight: 600; color: var(--muted); min-width: 0; }
+.ev-field label small { font-weight: 400; }
+.ev-field input, .ev-field select { height: 34px; padding: 4px 8px; font-size: 0.9333rem; min-width: 0; }
+.ev-place { flex: 1 1 200px; }
+.ev-title { flex: 1 1 200px; }
+.ev-era { flex: 0 1 110px; }
+.ev-year { flex: 0 1 96px; }
+.ev-month, .ev-day { flex: 0 0 auto; align-self: end; }
+.ev-field .hint-line { margin: 0; font-size: 0.8rem; }
+.post-event { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 2px 0 4px; font-size: 0.8667rem; color: var(--muted); }
+.post-event svg { width: 15px; height: 15px; flex: none; color: color-mix(in srgb, var(--c, var(--accent)) 70%, var(--ink)); }
+.post-event strong { color: var(--ink); font-weight: 700; }
+.msg > .post-event { margin: 0 0 4px; }
+/* 예약 글(GitHub판) */
+.sched-btn { display: inline-flex; align-items: center; gap: 4px; }
+.sched-btn svg { width: 15px; height: 15px; }
+.sched-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 6px; padding: 8px 10px; border-radius: 10px; background: var(--sunk); }
+.sched-field[hidden] { display: none; }
+.sched-at { display: flex; align-items: center; gap: 8px; font-size: 0.8667rem; font-weight: 600; white-space: nowrap; }
+.sched-at input { width: auto; min-width: 0; padding: 5px 8px; font-size: 0.9333rem; }
+.sched-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.sched-field .chip-btn { height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); font: 500 0.8rem var(--font-ui); cursor: pointer; }
+.sched-field .chip-btn:hover { border-color: var(--muted); }
+.sched-list-link { margin-left: auto; font-size: 0.8333rem; }
+.sched-page #sched-list { display: grid; gap: 10px; }
+.sched-item { border: 1px solid var(--rule); border-radius: 14px; background: var(--surface); padding: 12px 16px 10px; }
+.sched-item.is-fail { border-color: color-mix(in srgb, #d0453f 55%, var(--rule)); background: color-mix(in srgb, #d0453f 5%, var(--surface)); }
+.sched-head { display: flex; align-items: baseline; gap: 8px; }
+.sched-head time { font-weight: 700; font-variant-numeric: tabular-nums; }
+.sched-left { font-size: 0.8333rem; color: var(--muted); }
+.sched-state { font-size: 0.8rem; font-weight: 700; color: #c23b35; }
+.sched-ctx { margin: 4px 0 0; font-size: 0.8333rem; color: var(--muted); }
+.sched-ctx .au-tag { display: inline-block; vertical-align: 1px; }
+.sched-ctx b { color: var(--ink); font-weight: 600; }
+.sched-cw { margin: 6px 0 0; font-size: 0.8667rem; font-weight: 600; }
+.sched-body { margin: 6px 0 0; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.sched-media { margin: 4px 0 0; font-size: 0.8333rem; color: var(--muted); }
+.sched-err { margin: 8px 0 0; font-size: 0.8667rem; color: #c23b35; }
+.sched-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.sched-acts .spacer { flex: 1; }
+/* NPC(GitHub판): 회원이 아닌 이름으로 올린 글 */
+.npc-tag { margin-left: 4px; }
+.msg-name .npc-tag { vertical-align: 1px; margin-left: 2px; }
+.npc-pick { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 6px 8px; border-radius: 10px;
+  background: color-mix(in srgb, var(--c, var(--accent)) 10%, var(--surface)); border: 1px dashed color-mix(in srgb, var(--c, var(--accent)) 45%, var(--rule)); }
+.npc-pick[hidden] { display: none; }
+.npc-pick .av { --size: 28px; flex: none; }
+.npc-pick .np-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.npc-pick .np-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.npc-pick strong { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--c) 72%, var(--ink)); }
+.npc-pick .handle { font-size: 0.8667rem; color: var(--muted); white-space: nowrap; margin-left: 2px; }
+.npc-pick .np-sub { font-size: 0.8rem; color: var(--muted); }
+.npc-pick .link-btn { flex: none; font-size: 0.8333rem; }
+.composer.as-npc .persona-chip { opacity: .45; }
+.npc-menu .npc-empty { margin: 6px 10px 0; font-size: 0.8333rem; }
+.npc-menu { width: min(340px, calc(100vw - 16px)); }
+.npc-once { padding: 0 6px 4px; gap: 10px; }
+.npc-once .au-menu-head { padding: 6px 4px 2px; }
+.npc-once label { display: grid; gap: 4px; font-size: 0.8667rem; }
+.npc-once .pf-av .av { --size: 48px; }
+.npc-once .swatch { width: 26px; height: 26px; }
+.npc-sec { margin-top: 28px; }
+.npc-sec h3 { margin: 0 0 4px; font: 600 1.0667rem/1.3 var(--font-display); }
+.npc-sec > .hint-line { margin: 0 0 12px; }
+.npc-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.npc-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); }
+.npc-row .npc-av { flex: none; padding: 0; border: 0; background: none; cursor: pointer; }
+.npc-row .av, .npc-card .av { --size: 40px; }
+.npc-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.npc-row-main strong { font-weight: 700; color: color-mix(in srgb, var(--c) 72%, var(--ink)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.npc-row-main span { font-size: 0.8333rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.npc-card { display: flex; align-items: center; gap: 12px; }
+.npc-card .av { --size: 56px; }
+.npc-bio { margin: 0; white-space: pre-line; }
+.npc-info { padding: 6px 20px 20px; }
 .bot-help { padding: 12px 14px; border-radius: 10px; background: var(--sunk); font-size: 0.9rem; line-height: 1.6; }
 .bot-help p { margin: 0 0 6px; }
 .bot-help p:last-child { margin-bottom: 0; }

@@ -56,6 +56,19 @@ async function adminActor(c, extra) {
   return c.me;
 }
 
+/** 예약 글을 올릴 때(작업용 Durable Object): 로그인 없이 그 멤버로. 계정 목록과 extra를 함께 읽습니다 */
+export async function authAs(c, uid, extra) {
+  const [users, ...rest] = await batch(c.env, [q(c.env, 'SELECT * FROM users ORDER BY id'), ...(extra || [])]);
+  c.extra = rest;
+  c.users = users.map(rowToUser);
+  const me = c.users.find(u => u.id === Number(uid));
+  if (!me) throw new Error('글쓴이 계정을 찾을 수 없습니다.');
+  me.tokenHash = '';
+  c.tokenHash = '';
+  c.me = me;
+  return me;
+}
+
 /** 실시간 연결(Durable Object)에서 쓰는 가벼운 확인 */
 export async function sessionUser(env, token) {
   if (typeof token !== 'string' || token.length < 32 || token.length > 200) return 0;
@@ -154,10 +167,11 @@ export async function apiSignup(c, form) {
   const env = c.env;
   const lc = handle.toLowerCase();
   const max = c.conf.maxAccounts;
-  const n = await first(env, "SELECT COUNT(*) AS n, SUM(handle_lc = ?) AS dup, (SELECT v FROM meta WHERE k = 'bot_handle') AS bot FROM users", lc);
+  const n = await first(env, "SELECT COUNT(*) AS n, SUM(handle_lc = ?) AS dup, (SELECT v FROM meta WHERE k = 'bot_handle') AS bot, (SELECT COUNT(*) FROM npcs WHERE handle_lc = ?1 AND deleted = 0) AS npc FROM users", lc);
   if (max > 0 && Number(n.n) >= max) throw new Error('이 사이트는 계정을 ' + max + '개까지만 만들 수 있습니다.');
   if (Number(n.dup)) throw new Error('@' + handle + ' 은(는) 이미 사용 중인 아이디입니다.');
   if (lc === String(n.bot || BOT_HANDLE_DEFAULT).toLowerCase()) throw new Error('@' + handle + ' 은(는) 자동봇 아이디라서 사용할 수 없습니다. 다른 아이디를 정해 주세요.');
+  if (Number(n.npc)) throw new Error('@' + handle + ' 은(는) NPC가 사용 중인 아이디입니다. 다른 아이디를 정해 주세요.');
   const id = await nextSeq(env, 'user_seq');
   const now = Date.now();
   const color = DEFAULT_COLORS[(id - 1) % DEFAULT_COLORS.length];

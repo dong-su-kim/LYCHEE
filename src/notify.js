@@ -229,6 +229,7 @@ export async function notifyNewPost(c, post, author, looking) {
   if (!go.length) return;
   const [info, auRows] = await Promise.all([siteInfo(c), post.au ? all(env, 'SELECT * FROM aus WHERE id = ? AND deleted = 0', post.au) : []]);
   const who = await personaName(env, author, auRows[0]);
+  if (post.npcName) who.name = post.npcName; // NPC 글: 쓴 멤버 대신 NPC 이름
   await Promise.all(go.map(x => {
     const missed = gate[x.u.id].missed || 0;
     const what = x.mentioned && post.replyToId ? '답글을 달았습니다' : x.mentioned ? '나를 멘션했습니다' : '새 글을 올렸습니다';

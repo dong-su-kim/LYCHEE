@@ -12,6 +12,8 @@ import * as posts from './posts.js';
 import { apiSaveTheme, apiSaveMyTheme } from './theme.js';
 import { appManifest, brandIconGet, apiLogoImage, apiSetBrandIcons } from './brand.js';
 import * as aus from './aus.js';
+import * as npcs from './npcs.js';
+import * as sched from './sched.js';
 import * as notify from './notify.js';
 import * as jobs from './jobs.js';
 import { apiHelperTicket, apiGetHelper, apiSetHelper } from './helper.js';
@@ -43,6 +45,10 @@ const API = {
   apiNotifications: posts.apiNotifications,
   apiUserPosts: posts.apiUserPosts,
   apiHideNotification: posts.apiHideNotification,
+  apiUnanswered: posts.apiUnanswered,
+  apiMentionDone: posts.apiMentionDone,
+  apiMentionDoneAll: posts.apiMentionDoneAll,
+  apiLike: posts.apiLike,
   apiClearNotifications: posts.apiClearNotifications,
   apiBookmark: posts.apiBookmark,
   apiBookmarks: posts.apiBookmarks,
@@ -66,10 +72,18 @@ const API = {
   apiPluginSetCatalogs,
   apiPluginCall,
   apiSaveAu: aus.apiSaveAu,
+  apiSaveNpc: npcs.apiSaveNpc,
+  apiDeleteNpc: npcs.apiDeleteNpc,
+  apiSchedulePost: sched.apiSchedulePost,
+  apiScheduled: sched.apiScheduled,
+  apiEditScheduled: sched.apiEditScheduled,
+  apiCancelScheduled: sched.apiCancelScheduled,
+  apiPublishScheduled: sched.apiPublishScheduled,
   apiDeleteAu: aus.apiDeleteAu,
   apiSaveAuProfile: aus.apiSaveAuProfile,
   apiSetThreadAu: aus.apiSetThreadAu,
   apiSetPublic: posts.apiSetPublic,
+  apiSetPostEvent: posts.apiSetPostEvent,
   apiPublicPost: posts.apiPublicPost,
   apiSaveSiteUrl: posts.apiSaveSiteUrl,
   apiGetNotify: notify.apiGetNotify,
@@ -109,7 +123,7 @@ API.apiAdminSite = async (c, token, name, args) => {
 const LOCK_FREE = new Set([
   'apiPublic', 'apiPublicPost', 'apiLoginSalt', 'apiLogin', 'apiLogout', 'apiChangePassword', 'apiShowKey',
   'apiBootstrap', 'apiTimeline', 'apiPoll', 'apiThread', 'apiNotifications', 'apiUserPosts', 'apiImportCount',
-  'apiHideNotification', 'apiClearNotifications', 'apiBookmark', 'apiBookmarks', 'apiSaveThread', 'apiSavedThreads', 'apiSaveMyTheme',
+  'apiHideNotification', 'apiClearNotifications', 'apiUnanswered', 'apiMentionDone', 'apiMentionDoneAll', 'apiBookmark', 'apiBookmarks', 'apiSaveThread', 'apiSavedThreads', 'apiSaveMyTheme',
   'apiGetNotify', 'apiSaveNotify', 'apiTestNotify', 'apiSavePush', 'apiDeletePush', 'apiSavePushPrefs',
   'apiGetBot', 'apiPlugins', 'apiPluginCatalog', 'apiPluginUpdates', 'apiPluginCall',
   'apiMediaInfo', 'apiGetHelper', 'apiHelperTicket', 'apiBackupInfo',

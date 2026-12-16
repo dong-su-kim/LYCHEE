@@ -76,9 +76,9 @@ check('상대 기록이 들어오면 엘레나 DM도 프로필에', JSON.stringi
 const profA2 = (await call('apiUserPosts', tA, a.me.id, by('팔로워 전용 글').id)).posts.map(p => p.content);
 check('프로필 이어 받기', JSON.stringify(profA2) === JSON.stringify(['조용한 공개 글', '공개 혼잣말']), profA2);
 
-// 4) 알림에는 넣지 않음(옛 멘션)
+// 4) 알림창: 가져온 옛 멘션도 원래 쓴 날짜 자리에 들어감(새 알림으로 세지는 않음: 화면에서)
 const nB = (await call('apiNotifications', tB, 0)).posts;
-check('가져온 멘션은 알림에 안 들어감', !nB.some(p => p.imported), nB.map(p => p.content));
+check('가져온 멘션도 알림창에(쓴 시각 순)', nB.some(p => p.imported) && nB.every((p, i) => i === 0 || nB[i - 1].createdAt >= p.createdAt), nB.map(p => p.content));
 
 // 5) 보관함: 사람마다, 첫 글이 바뀌면 지금 첫 글로
 let svB = await call('apiSavedThreads', tB, 0, 'saved');

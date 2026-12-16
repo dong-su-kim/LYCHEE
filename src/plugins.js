@@ -4,6 +4,7 @@
 // - 코드형: 저장소의 plugins/<id>/ 에 넣고 배포할 때 묶습니다(tools/build-plugins.mjs → plugins.gen.js).
 //   Cloudflare Workers는 실행 중에 문자열을 코드로 바꾸지 못하기 때문입니다. 끈 코드 플러그인은 meta 'plugins_off'.
 // - 카탈로그: index.json 목록(기본값은 설정 PLUGIN_CATALOG 하나, 화면에서 추가·삭제한 목록은 meta 'plugin_catalogs'. 예전 한 개짜리는 'plugin_catalog')
+import { threadEvents } from './events.js';
 import { q, first, all, batch, BUMP_REV, REV_NOW, setMetaStmt, delMetaStmt, takeRate, assertOpen } from './db.js';
 import { auth } from './accounts.js';
 import { enc, dec, b64enc, b64dec } from './crypto.js';
@@ -531,6 +532,8 @@ export function pluginCtx(c, id) {
     users: (c.users || []).map(u => ({ id: Number(u.id), handle: u.handle })),
     randInt,
     now: () => Date.now(),
+    /** 그 구분에서 장소·날짜(연도)가 있는 타래 첫 글 [{ postId, au, title, place, era, year, month, day, members, excerpt, at }] */
+    threadEvents: au => threadEvents(env, au),
     /** 화면으로 가는 글에 이 플러그인의 자료를 붙입니다(post.ext.<id>) */
     setExt(post, data) { if (post && typeof post === 'object') { post.ext = post.ext || {}; post.ext[id] = data; } },
     kv: {

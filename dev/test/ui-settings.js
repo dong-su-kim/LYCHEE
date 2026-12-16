@@ -28,7 +28,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await P.click('.rail [data-nav="settings"]');
   await P.waitForSelector('.set-list');
   const items = await P.$$eval('.set-list [data-set]', els => els.map(el => [el.dataset.set, el.querySelector('b').textContent, el.querySelector('small').textContent]));
-  check('설정은 분류 목록부터', JSON.stringify(items.map(i => i[0])) === JSON.stringify(['profile', 'notify', 'device', 'site', 'bot', 'aus', 'plugins', 'account']), items);
+  check('설정은 분류 목록부터', JSON.stringify(items.map(i => i[0])) === JSON.stringify(['profile', 'notify', 'device', 'site', 'siteadmin', 'bot', 'aus', 'plugins', 'account']), items);
   check('분류마다 들어 있는 설정을 한 줄로 안내', items.every(i => i[1] && i[2].length > 4), items);
   check('목록에는 폼이 없음', !(await P.$('#profile-form, #notify-form, #pw-form')));
   check('목록 제목은 설정, 뒤로 단추 없음', (await title()) === '설정' && !(await backShown()));
@@ -65,6 +65,14 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await P.click('.topbar .back');
   await P.waitForSelector('.set-list');
   check('구분에서 뒤로 가면 설정 목록', (await title()) === '설정');
+  // 사이트 관리도 설정 안에(왼쪽 메뉴에는 없음). 열려 있는 동안 메뉴는 설정에 불
+  check('왼쪽 메뉴에 사이트 관리 없음', !(await P.$('.rail [data-nav="siteadmin"]')));
+  await P.click('.set-list [data-set="siteadmin"]');
+  await P.waitForSelector('#theme-form [name="logo-url"]');
+  check('[사이트 관리]는 사이트 관리 화면으로, 메뉴는 설정에 불', (await title()) === '사이트 관리' && await backShown() && (await P.getAttribute('.rail [data-nav="settings"]', 'aria-current')) === 'page');
+  await P.click('.topbar .back');
+  await P.waitForSelector('.set-list');
+  check('사이트 관리에서 뒤로 가면 설정 목록', (await title()) === '설정');
 
   // 4) 프로필 저장은 그대로
   await P.click('.set-list [data-set="profile"]');
@@ -99,9 +107,10 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   M.on('pageerror', e => errors.push(String(e)));
   await M.goto(BASE + '#/more');
   await M.waitForSelector('.menu-list');
+  check('휴대폰: 더보기에 사이트 관리 없음(설정 안으로)', !(await M.$('.menu-list [data-nav="siteadmin"]')));
   await M.click('.menu-list [data-nav="settings"]');
   await M.waitForSelector('.set-list');
-  check('휴대폰: 더보기 → 설정 → 분류 목록', (await M.$$('.set-list [data-set]')).length === 8);
+  check('휴대폰: 더보기 → 설정 → 분류 목록', (await M.$$('.set-list [data-set]')).length === 9);
   check('휴대폰: 가로로 넘치지 않음', !(await M.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
   await M.screenshot({ path: SHOTS + '/list-mobile.png' });
   // 구글 도우미가 연결되어 긴 주소가 보여도 칸이 화면 밖으로 늘어나지 않음

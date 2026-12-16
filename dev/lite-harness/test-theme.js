@@ -110,10 +110,14 @@ async function setRange(page, name, value) {
   await A.click('.rail [data-nav="theme"]');
   check('draft discarded on return', await A.$eval('[data-preset="auto"]', b => b.getAttribute('aria-pressed')) === 'true');
 
-  // ── 2. 사이트 관리: 로고·이름 ──
-  await A.click('.rail [data-nav="siteadmin"]');
+  // ── 2. 사이트 관리(설정 안의 항목): 로고·이름 ──
+  check('site admin is not in the side menu', !(await A.$('.rail [data-nav="siteadmin"]')));
+  await A.click('.rail [data-nav="settings"]');
+  await A.waitForSelector('.set-list [data-set="siteadmin"]');
+  check('settings list has site admin (after 사이트)', /사이트 관리/.test(await A.textContent('.set-list [data-set="siteadmin"]')) && await A.evaluate(() => { const b = [...document.querySelectorAll('.set-list [data-set]')].map(x => x.dataset.set); return b.indexOf('siteadmin') === b.indexOf('site') + 1; }));
+  await A.click('.set-list [data-set="siteadmin"]');
   await A.waitForSelector('#theme-form [name="logo-url"]');
-  check('site admin page: title, site fields, default look heading', (await A.textContent('#view-title')) === '사이트 관리' && !!(await A.$('#theme-form [name="font-src"]')) && (await A.textContent('.theme-sub')) === '기본 꾸미기');
+  check('site admin page: title, site fields, default look heading, 설정 lit', (await A.textContent('#view-title')) === '사이트 관리' && !!(await A.$('#theme-form [name="font-src"]')) && (await A.textContent('.theme-sub')) === '기본 꾸미기' && (await A.getAttribute('.rail [data-nav="settings"]', 'aria-current')) === 'page');
   await A.fill('#theme-form [name="logo-url"]', 'https://example.com/logo.png');
   await A.fill('#theme-form [name="site-title"]', '로타르와 엘레나의 밤');
   await A.uncheck('#theme-form [name="show-title"]');
@@ -258,7 +262,7 @@ async function setRange(page, name, value) {
   await A.waitForTimeout(500);
   await A.screenshot({ path: SHOTS + '/32-theme-home.png' });
   await B.click('.tabbar [data-nav="more"]');
-  check('more menu has site admin', !!(await B.$('.menu-list [data-nav="siteadmin"]')));
+  check('more menu has no site admin (it is in 설정)', !(await B.$('.menu-list [data-nav="siteadmin"]')) && !!(await B.$('.menu-list [data-nav="settings"]')));
   await B.click('.menu-list [data-nav="theme"]');
   await B.waitForSelector('#theme-form');
   await B.screenshot({ path: SHOTS + '/33-theme-mobile.png' });
@@ -270,7 +274,8 @@ async function setRange(page, name, value) {
   check('HTML log uses theme colors, fonts and title', html.includes('--bg:#15141c') && html.includes('Test Gaegu') && html.includes('로타르와 엘레나의 밤'));
 
   // ── 10. 사이트 관리 기본값으로 → 저장: 기본 꾸미기만 처음 상태, 이름·로고·글꼴은 그대로 ──
-  await A.click('.rail [data-nav="siteadmin"]');
+  await A.click('.rail [data-nav="settings"]');
+  await A.click('.set-list [data-set="siteadmin"]');
   await A.waitForSelector('#theme-form');
   await A.click('[data-act="theme-default"]');
   await A.click('[data-act="theme-save"]');

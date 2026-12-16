@@ -20,6 +20,12 @@ if [ "$OLDDB" = "1" ]; then
   mkdir -p /tmp/olddb-mig && python3 - <<'PY'
 import re
 s=open('migrations/0001_init.sql',encoding='utf-8').read()
+# 마음 칸(likes)·대기열 표(mention_done)·좋아요 가져오기 표(import_likes)도 없던 때
+s=re.sub(r"  media TEXT NOT NULL DEFAULT '',( +-- 붙인 사진 목록[^\n]*)\n  likes [^\n]*\n  npc [^\n]*\n  npc_enc [^\n]*\n  event [^\n]*\n", lambda m: "  media TEXT NOT NULL DEFAULT '' " + m.group(1) + "\n", s)
+s=re.sub(r"-- NPC 목록[\s\S]*?deleted INTEGER NOT NULL DEFAULT 0\n\);\n\n", "", s)
+s=re.sub(r"-- 예약 글: [\s\S]*?CREATE INDEX IF NOT EXISTS scheduled_user ON scheduled \(user_id, at\);\n\n", "", s)
+s=s.replace(", ('npc_seq', 0), ('sched_seq', 0)", "")
+s=re.sub(r"\n-- 답하지 않은 멘션 대기열에서 직접 뺀 것[\s\S]*?PRIMARY KEY \(user_id, source_uri\)\n\);\n","\n",s)
 s=s.replace("source_enc TEXT,                         -- 가져온 글: 원래 주소(암호문)\n  media TEXT NOT NULL DEFAULT ''           -- 붙인 사진 목록(암호문 JSON). 사진 파일 자체는 암호화하지 않음\n);","source_enc TEXT\n);")
 s=re.sub(r"-- (사진|이미지)를 R2에 둘 때[\s\S]*?CREATE INDEX IF NOT EXISTS media_files_post ON media_files \(post_id, created_at\);\n\n","",s)
 # 알림 삭제·북마크 표도 없던 때
@@ -29,7 +35,7 @@ s=re.sub(r"-- 홈·구분·프로필 목록은 쓴 시각 순[\s\S]*?DROP INDEX 
 s=re.sub(r"\n-- 보관함: 사람마다 고른 타래[\s\S]*?CREATE INDEX IF NOT EXISTS thread_saves_time ON thread_saves \(user_id, created_at\);\n","",s)
 # 프로필 항목 칸도 없던 때
 s=s.replace("  fields TEXT NOT NULL DEFAULT '',         -- 프로필 항목(라벨·내용, 3개까지) 암호문 JSON\n","")
-assert 'media' not in s and 'bookmarks' not in s and 'notif_hidden' not in s and 'fields TEXT' not in s and 'thread_saves' not in s and 'posts_time' not in s
+assert 'likes' not in s and 'npc' not in s and 'scheduled' not in s and 'sched_seq' not in s and 'mention_done' not in s and 'import_likes' not in s and 'media' not in s and 'bookmarks' not in s and 'notif_hidden' not in s and 'fields TEXT' not in s and 'thread_saves' not in s and 'posts_time' not in s
 open('/tmp/olddb-mig/0001_init.sql','w',encoding='utf-8').write(s)
 PY
   sed -e 's#^migrations_dir = "migrations"#migrations_dir = "/tmp/olddb-mig"#' $CONF > .wrangler-old.toml

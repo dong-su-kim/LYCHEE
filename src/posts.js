@@ -6,12 +6,15 @@ import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_MAX, CW_IMPORT_MAX, DEFAULT_COLORS,
 import { q, first, all, batch, BUMP_REV, REV_NOW, nextSeq, setMetaStmt, takeRate } from './db.js';
 import { adminOn } from './admin.js';
 import { enc, dec, pubKey } from './crypto.js';
-import { auth, publicUser, publicUsers, rowToUser } from './accounts.js';
+import { auth, authAs, publicUser, publicUsers, rowToUser } from './accounts.js';
 import { liveAusStmt, publicAus, publicAu, rowToAu, auId } from './aus.js';
 import { BOT_ID, BOT_META_SQL, botFromRows, publicBot, callsBot, runCommands } from './bot.js';
 import { PLUGINS_SQL, pluginsFromRows, botExtras, botPrepare, botCommit, publicPlugins, publicCode, decoratePosts } from './plugins.js';
 import { parseTheme, parseLook, MY_THEME_SQL } from './theme.js';
 import { cleanMedia, trackedKeys, encMedia, decMedia, checkOwned, attachStmt, dropMedia, dropPostMedia, mediaInfo } from './media.js';
+import { NPCS_SQL, publicNpcs, npcPost, npcTag, cleanNpcPick, encOneOff, npcMentionUids, npcUseProblem } from './npcs.js';
+import { schedCounts } from './sched.js';
+import { cleanEvent, encEvent, decEvent, setEventStmt } from './events.js';
 
 const POLL_MAX_ROWS = 150; // 한 번에 받을 바뀐 글 수. 넘으면 처음부터 다시 받게 합니다
 /** 응답을 보낸 뒤 할 일(드라이브 사진 정리처럼 오래 걸리는 것) */
@@ -40,6 +43,9 @@ export async function rowToPost(env, r) {
     editedAt: Number(r.edited_at) || 0, deleted, au: Number(r.au) || 0, cw,
   };
   if (media.length) p.media = media; // 사진이 있을 때만(대부분의 글은 없음)
+  if (r.likes && !deleted) { const lk = parseMentions(r.likes); if (lk.length) p.likes = lk; } // 마음을 찍은 멤버(있을 때만)
+  if (Number(r.npc)) await npcPost(env, r, p); // NPC 글: 글쓴이를 NPC로(쓴 멤버는 보내지 않음)
+  if (r.event && !deleted && p.rootId === id) { const ev = await decEvent(env, r.event, id); if (ev) p.event = ev; } // 타래 첫 글의 장소·날짜
   const v = Number(r.pub) || 0;
   p.pub = v > 0 && !deleted;
   p.pubKey = p.pub ? await pubKey(env, id, v) : '';
@@ -66,6 +72,10 @@ export function publicConfig(c, storedSite) {
     importFeed: true, threadSaves: true, // 가져온 글을 홈·프로필에 보여 주고, 보관함은 고른 타래를 보관(lite는 예전대로)
     appUrl: site, siteUrl: site, gasUrl: '', siteFixed: !!C.siteUrl, maxAus: C.maxAus,
     bot: true, plugins: true, edition: 'github', // 자동봇·플러그인(설정형+코드형)
+    likes: true, unanswered: true, // 마음, 답하지 않은 멘션 대기열
+    npc: true, // NPC로 글쓰기
+    postEvent: true, // 타래 첫 글의 장소·날짜(연표)
+    schedule: true, // 예약 글
     backend: 'cf', live: true, pwIt: C.pwIterations,
   };
 }
@@ -141,16 +151,20 @@ export async function apiBootstrap(c, token, client) {
     q(env, 'SELECT b.post_id FROM sessions s JOIN bookmarks b ON b.user_id = s.user_id WHERE s.token_hash = ?', th),
     q(env, MY_THEME_SQL, th),
     q(env, SAVED_ROOTS_SQL, th),
+    q(env, NPCS_SQL),
   ]);
-  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows, savedRows] = c.extra;
+  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows, savedRows, npcRows] = c.extra;
   const C = counterMap(cnt);
   const M = metaMap(meta);
   const remember = rememberSiteStmt(c, client, M.site_url);
   if (remember) { await remember.run(); M.site_url = (await first(env, "SELECT v FROM meta WHERE k = 'site_url'") || {}).v; }
-  const [me, users, ausOut, pg, bot, media] = await Promise.all([publicUser(env, c.me), publicUsers(env, c.users), publicAus(env, aus), page(c, rows), botFromRows(env, botRows), mediaInfo(env, M.media_store)]);
+  const [me, users, ausOut, pg, bot, media, npcs, npcBy] = await Promise.all([publicUser(env, c.me), publicUsers(env, c.users), publicAus(env, aus), page(c, rows), botFromRows(env, botRows), mediaInfo(env, M.media_store),
+    publicNpcs(env, npcRows), npcTag(env, c.me.id)]);
+  const sched = await schedCounts(env, c.me.id).catch(() => ({ wait: 0, fail: 0 }));
+  me.npcBy = npcBy; // 내가 쓴 NPC 글을 알아보는 표시
   const theme = parseTheme(M.theme);
   return {
-    me, users, aus: ausOut, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
+    me, users, aus: ausOut, npcs, sched, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
     posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
     now: Date.now(), cfg: Object.assign(publicConfig(c, M.site_url), { admin: adminOn(env) }), theme, themeV: C.theme_v || 0,
     myTheme: parseLook(myRows[0] && myRows[0].v, theme.fonts),
@@ -184,14 +198,14 @@ export async function apiUserPosts(c, token, userId, beforeId, au, kind) {
   const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
   if (kind === 'links') return userLinkPosts(c, token, userId, cur, auSql, auArgs);
   const mediaSql = kind === 'media' ? " AND media != ''" : '';
-  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND deleted = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, ...cur.args, lim);
+  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, ...cur.args, lim);
   await auth(c, token, [stmt]);
   return page(c, c.extra[0]);
 }
 /** 본문은 암호문이라 데이터베이스가 찾을 수 없어, 최근 글부터 조금씩 풀어 보며 고릅니다.
  *  다 못 채우면 어디까지 봤는지(cursor)와 함께 돌려주고, 화면이 이어서 부릅니다 */
 async function userLinkPosts(c, token, userId, cur, auSql, auArgs) {
-  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql} AND deleted = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, ...cur.args, LINK_SCAN + 1);
+  const stmt = q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, ...cur.args, LINK_SCAN + 1);
   await auth(c, token, [stmt]);
   const rows = c.extra[0];
   const size = pageSize(c);
@@ -210,14 +224,135 @@ async function userLinkPosts(c, token, userId, cur, auSql, auArgs) {
   return { posts: await decoratePosts(c, hits), hasMore: more, cursor: more ? cursor : 0 };
 }
 
+// ───── 알림·마음·답하지 않은 멘션 ─────
+// 알림창은 나를 멘션한 글(답글은 원글 쓴 사람을 멘션한 것으로 침)을 쓴 시각 순으로. 마스토돈에서 가져온 글도 원래 날짜 자리에 들어갑니다
+const notifCursor = (beforeId, n) => {
+  const b = Number(beforeId) || 0;
+  return b > 0 ? { sql: ` AND (p.created_at, p.id) < (IFNULL((SELECT created_at FROM posts WHERE id = ?${n}), 9007199254740991), ?${n})`, args: [b] } : { sql: '', args: [] };
+};
+const MENTION_FROM = `FROM sessions s JOIN mentions m ON m.user_id = s.user_id JOIN posts p ON p.id = m.post_id
+  WHERE s.token_hash = ?1 AND p.deleted = 0 AND p.user_id != s.user_id`;
+// 답하지 않은 멘션: 자동봇 글이 아니고, 마음을 찍지 않았고, 직접 빼지 않았고, 같은 타래에 그 뒤로 내가 쓴 글이 없음
+const UNANSWERED_WHERE = ` AND p.user_id != ${BOT_ID} AND instr(p.likes, ',' || s.user_id || ',') = 0
+  AND NOT EXISTS (SELECT 1 FROM mention_done d WHERE d.user_id = s.user_id AND d.post_id = p.id)
+  AND NOT EXISTS (SELECT 1 FROM posts r WHERE r.root_id = p.root_id AND r.created_at > p.created_at AND r.user_id = s.user_id AND r.deleted = 0)`;
+
+/**
+ * 가져온 글의 멘션 기록 맞추기: 가져온 글은 멘션을 글에만 적어 두었으므로(posts.mentions) 알림용 표(mentions)에도 채웁니다.
+ * 타래를 다시 이을 때(relinkArchive)마다, 그리고 예전 판에서 올라온 사이트는 알림창을 처음 열 때 한 번
+ */
+let ARCH_SYNCED = false;
+export async function syncArchiveMentions(c) {
+  const env = c.env;
+  const [rows, have] = await batch(env, [
+    q(env, "SELECT id, mentions FROM posts WHERE id > ? AND mentions != '' AND deleted = 0", ARCHIVE_BASE),
+    q(env, 'SELECT user_id, post_id FROM mentions WHERE post_id > ?', ARCHIVE_BASE),
+  ]);
+  const want = new Set();
+  rows.forEach(r => parseMentions(r.mentions).forEach(uid => want.add(uid + ':' + r.id)));
+  const got = new Set(have.map(r => r.user_id + ':' + r.post_id));
+  const add = [...want].filter(k => !got.has(k)).map(k => k.split(':').map(Number));
+  const del = [...got].filter(k => !want.has(k)).map(k => k.split(':').map(Number));
+  const stmts = [];
+  for (let i = 0; i < add.length; i += 45) {
+    const part = add.slice(i, i + 45);
+    stmts.push(q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) VALUES ' + part.map(() => '(?, ?)').join(', '), ...part.flat()));
+  }
+  del.forEach(([u, pid]) => stmts.push(q(env, 'DELETE FROM mentions WHERE user_id = ? AND post_id = ?', u, pid)));
+  for (let i = 0; i < stmts.length; i += 200) await batch(env, stmts.slice(i, i + 200));
+  await setMetaStmt(env, 'arch_mentions', '1').run();
+  ARCH_SYNCED = true;
+  return { added: add.length, removed: del.length };
+}
+async function archMentionsReady(c) {
+  if (ARCH_SYNCED) return;
+  const row = await first(c.env, "SELECT v FROM meta WHERE k = 'arch_mentions'");
+  if (row) { ARCH_SYNCED = true; return; }
+  await syncArchiveMentions(c);
+}
+
+/**
+ * 마스토돈 아카이브의 좋아요(import_likes) → 가져온 글의 마음. 들어간 것은 지워서, 나중에 마음을 취소해도 다시 생기지 않게 합니다.
+ * 아직 가져오지 않은 글(상대가 나중에 가져올 글)의 좋아요는 남겨 둡니다
+ */
+export async function applyImportLikes(c) {
+  const env = c.env;
+  const rows = await all(env, 'SELECT l.user_id AS uid, l.source_uri AS su, p.id, p.likes FROM import_likes l JOIN posts p ON p.source_uri = l.source_uri WHERE p.deleted = 0');
+  if (!rows.length) return 0;
+  const byPost = new Map();
+  rows.forEach(r => {
+    const id = Number(r.id);
+    if (!byPost.has(id)) byPost.set(id, { set: new Set(parseMentions(r.likes)), before: String(r.likes || '') });
+    byPost.get(id).set.add(Number(r.uid));
+  });
+  const stmts = [];
+  byPost.forEach((v, id) => {
+    const next = mentionStr([...v.set].sort((a, b) => a - b));
+    if (next !== v.before) stmts.push(q(env, `UPDATE posts SET likes = ?, rev = ${REV_NOW} WHERE id = ?`, next, id));
+  });
+  const done = rows.map(r => [Number(r.uid), r.su]);
+  for (let i = 0; i < done.length; i += 45) {
+    const part = done.slice(i, i + 45);
+    stmts.push(q(env, 'DELETE FROM import_likes WHERE ' + part.map(() => '(user_id = ? AND source_uri = ?)').join(' OR '), ...part.flat()));
+  }
+  let rev = 0;
+  for (let i = 0; i < stmts.length; i += 200) rev = Number((await batch(env, [q(env, BUMP_REV), ...stmts.slice(i, i + 200)]))[0][0].n);
+  if (rev) c.changed(rev);
+  return byPost.size;
+}
+
 export async function apiNotifications(c, token, beforeId) {
-  const before = Math.min(Number(beforeId) || ARCHIVE_BASE, ARCHIVE_BASE);
-  // 로그인 확인과 함께 읽으므로 내 번호는 토큰으로 찾습니다
-  await auth(c, token, th => [q(c.env, `SELECT p.* FROM sessions s JOIN mentions m ON m.user_id = s.user_id JOIN posts p ON p.id = m.post_id
-    WHERE s.token_hash = ?1 AND m.post_id < ?2 AND p.deleted = 0 AND p.user_id != s.user_id
-      AND NOT EXISTS (SELECT 1 FROM notif_hidden h WHERE h.user_id = m.user_id AND h.post_id = m.post_id) ORDER BY m.post_id DESC LIMIT ?3`,
-  th, before, pageSize(c) + 1)]);
+  await archMentionsReady(c);
+  const cur = notifCursor(beforeId, 3);
+  await auth(c, token, th => [q(c.env, `SELECT p.* ${MENTION_FROM}${cur.sql}
+      AND NOT EXISTS (SELECT 1 FROM notif_hidden h WHERE h.user_id = m.user_id AND h.post_id = m.post_id) ORDER BY p.created_at DESC, p.id DESC LIMIT ?2`,
+  th, pageSize(c) + 1, ...cur.args)]);
   return page(c, c.extra[0]);
+}
+
+/** 답하지 않은 멘션(대기열). total: 대기열 전체 수 */
+export async function apiUnanswered(c, token, beforeId) {
+  await archMentionsReady(c);
+  const cur = notifCursor(beforeId, 3);
+  await auth(c, token, th => [
+    q(c.env, `SELECT p.* ${MENTION_FROM}${UNANSWERED_WHERE}${cur.sql} ORDER BY p.created_at DESC, p.id DESC LIMIT ?2`, th, pageSize(c) + 1, ...cur.args),
+    q(c.env, `SELECT COUNT(*) AS n ${MENTION_FROM}${UNANSWERED_WHERE}`, th),
+  ]);
+  const r = await page(c, c.extra[0]);
+  r.total = Number((c.extra[1][0] || {}).n) || 0;
+  return r;
+}
+/** 대기열에서 하나 빼기(알림창의 알림과 글은 그대로) */
+export async function apiMentionDone(c, token, postId) {
+  postId = Number(postId) || 0;
+  const me = await auth(c, token);
+  await q(c.env, 'INSERT OR IGNORE INTO mention_done (user_id, post_id) VALUES (?, ?)', me.id, postId).run();
+  return { id: postId };
+}
+/** 대기열 모두 비우기 */
+export async function apiMentionDoneAll(c, token) {
+  const me = await auth(c, token);
+  const r = await q(c.env, `INSERT OR IGNORE INTO mention_done (user_id, post_id) SELECT s.user_id, p.id ${MENTION_FROM}${UNANSWERED_WHERE}`, me.tokenHash).run();
+  return { ok: true, n: Number((r.meta && r.meta.changes) || 0) };
+}
+
+/** 마음 찍기·취소. 멤버 모두에게 보입니다(글 아래 ♥ 수와 이름) */
+export async function apiLike(c, token, postId, on) {
+  postId = Number(postId) || 0;
+  const me = await auth(c, token, [q(c.env, 'SELECT id, deleted FROM posts WHERE id = ?', postId)]);
+  const row = c.extra[0][0];
+  if (!row || Number(row.deleted)) throw new Error('글을 찾을 수 없습니다.');
+  const tag = ',' + me.id + ',';
+  const set = on
+    ? `CASE WHEN instr(likes, ?2) > 0 THEN likes WHEN likes = '' THEN ?2 ELSE likes || ?3 END`
+    : `CASE WHEN replace(likes, ?2, ',') = ',' THEN '' ELSE replace(likes, ?2, ',') END`;
+  const res = await batch(c.env, [
+    q(c.env, BUMP_REV),
+    q(c.env, `UPDATE posts SET likes = ${set}, rev = ${REV_NOW} WHERE id = ?1 AND deleted = 0 RETURNING likes`, ...(on ? [postId, tag, me.id + ','] : [postId, tag])),
+  ]);
+  c.changed(Number(res[0][0].n));
+  const lk = res[1][0] ? parseMentions(res[1][0].likes) : [];
+  return { id: postId, likes: lk };
 }
 
 /** 알림창에서 알림 하나 삭제(글은 그대로) */
@@ -421,17 +556,19 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
   // 새 글: 브라우저가 마지막으로 받은 뒤에 만들어진 글(crev). 나머지는 고친·지운 글
   const fresh = rows.filter(r => Number(r.crev) > sinceRev && Number(r.id) < ARCHIVE_BASE);
   const upd = rows.filter(r => !(Number(r.crev) > sinceRev && Number(r.id) < ARCHIVE_BASE));
-  const [posts, updated, users, aus, bot] = await Promise.all([
+  const [posts, updated, users, aus, bot, npcs] = await Promise.all([
     rowsToPosts(env, fresh.sort((a, b) => a.id - b.id)), rowsToPosts(env, upd),
     publicUsers(env, c.users), (async () => publicAus(env, (await liveAusStmt(env).all()).results || []))(),
-    botFromRows(env, botRows),
+    botFromRows(env, botRows), (async () => publicNpcs(env, await all(env, NPCS_SQL)))(),
   ]);
+  out.sched = await schedCounts(env, c.me.id).catch(() => ({ wait: 0, fail: 0 }));
   await decoratePosts(c, posts.concat(updated));
   out.posts = posts;
   out.updated = updated;
   out.lastId = posts.reduce((m, p) => Math.max(m, p.id), sinceId);
   out.users = users;
   out.aus = aus;
+  out.npcs = npcs;
   out.bot = publicBot(bot);
   out.plugins = publicPlugins(pluginsFromRows(plugRows));
   out.code = publicCode(pluginsFromRows(plugRows));
@@ -439,22 +576,49 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
 }
 
 // ───── 쓰기 ─────
-export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, mediaArg) {
+/** 구분 이름(오류 문구용) */
+async function auNameOf(env, au) {
+  const r = await first(env, 'SELECT * FROM aus WHERE id = ? AND deleted = 0', au);
+  return r ? (await publicAu(env, rowToAu(r))).name : '';
+}
+/** 멘션 목록에 @NPC로 알림 받을 멤버를 더함(나는 빼고, 번호 순) */
+function withNpcMentions(list, extra, selfId) {
+  if (!extra || !extra.length) return list;
+  const set = new Set(list.concat(extra));
+  set.delete(selfId);
+  return [...set].sort((a, b) => a - b);
+}
+
+export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, mediaArg, npcArg, eventArg) {
+  return createPost(c, { token }, content, replyToId, auIdArg, cw, mediaArg, npcArg, eventArg);
+}
+/**
+ * 글 올리기. who: { token } 또는 예약 글을 올릴 때 { uid, mediaFrom }(mediaFrom: 예약 글에 붙여 둔 사진의 번호 -예약번호)
+ */
+export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaArg, npcArg, eventArg) {
   const env = c.env;
+  const event = Number(replyToId) ? null : cleanEvent(eventArg) || null; // 장소·날짜는 타래 첫 글에만
   content = cleanText(content, c.conf.maxPost, '글');
   const media = cleanMedia(mediaArg);
+  const npcPick = cleanNpcPick(npcArg); // NPC로 올리기(함께 쓰는 NPC 또는 이번 글만 쓴 이름)
+  const needNpcs = !!(npcPick && npcPick.id) || content.indexOf('@') >= 0;
   if (!content.trim() && !media.length) throw new Error('내용을 입력해 주세요.');
   cw = cleanLine(cw, CW_MAX, 'CW 문구');
   replyToId = Number(replyToId) || 0;
   // 명령([ ])이 있을 때만 봇 설정을 함께 읽습니다
   // 봇 명령이 있을 수 있는 글: [명령], 또는 줄 앞·띄어쓰기 뒤의 :이름±값(TRPG 시트의 스테이터스 바꾸기)
   const maybeBot = content.indexOf('[') >= 0 || /(^|\s)[:：][^\s:：]/.test(content);
-  const me = await auth(c, token, [
+  const stmts0 = [
     q(env, 'SELECT id, user_id, root_id, au, deleted, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid FROM posts p WHERE id = ?', replyToId),
     ...(maybeBot ? [q(env, BOT_META_SQL), q(env, PLUGINS_SQL)] : []),
-  ]);
+    ...(needNpcs ? [q(env, NPCS_SQL), q(env, "SELECT v FROM meta WHERE k = 'bot_handle'")] : []),
+  ];
+  const me = who.uid ? await authAs(c, who.uid, stmts0) : await auth(c, who.token, stmts0);
+  const mediaFrom = Number(who.mediaFrom) || 0;
+  const npcRows = needNpcs ? c.extra[maybeBot ? 3 : 1] : [];
+  const botHandle = needNpcs ? ((c.extra[maybeBot ? 4 : 2][0] || {}).v || 'bot') : '';
   const keys = await trackedKeys(env, media);
-  if (keys.length) await checkOwned(env, keys, me.id, 0);
+  if (keys.length) await checkOwned(env, keys, me.id, mediaFrom);
   let parent = null;
   let au = 0;
   if (replyToId) {
@@ -470,19 +634,23 @@ export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, m
   const id = await nextSeq(env, 'post_seq');
   if (id >= ARCHIVE_BASE) throw new Error('글 번호가 가득 찼습니다.');
   const rootId = parent ? parent.rootId : id;
-  const mentions = mentionIds(content, c.users, me.id, parent);
+  const npcBad = npcUseProblem(npcPick, npcRows, au);
+  if (npcBad) throw new Error(`이 NPC는 ‘${(await auNameOf(env, npcBad.au)) || '다른 구분'}’ 구분의 글에서만 쓸 수 있습니다.`);
+  const mentions = withNpcMentions(mentionIds(content, c.users, me.id, parent), await npcMentionUids(env, content, npcRows, parent ? rootId : 0, c.users, botHandle), me.id);
   const now = Date.now();
-  const [encContent, encCw, encM] = await Promise.all([enc(env, content, 'post:' + id), enc(env, cw, 'post:' + id + ':cw'), encMedia(env, media, id)]);
+  const [encContent, encCw, encM, encNpc, encEv] = await Promise.all([enc(env, content, 'post:' + id), enc(env, cw, 'post:' + id + ':cw'), encMedia(env, media, id),
+    npcPick && !npcPick.id ? encOneOff(env, npcPick, id) : null, encEvent(env, event, id)]);
+  const npcCol = npcPick ? (npcPick.id || -1) : 0;
   const stmts = [
     q(env, BUMP_REV),
     // 답글이면 넣는 순간 원글이 아직 있는지 한 번 더 확인합니다
-    q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, au, cw, rev, crev, media)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV_NOW}, ${REV_NOW}, ?
+    q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, au, cw, rev, crev, media, npc, npc_enc, event)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV_NOW}, ${REV_NOW}, ?, ?, ?, ?
       WHERE ? = 0 OR EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0) RETURNING rev`,
-    id, me.id, encContent, now, replyToId, rootId, mentionStr(mentions), au, encCw, encM, replyToId, replyToId),
+    id, me.id, encContent, now, replyToId, rootId, mentionStr(mentions), au, encCw, encM, npcCol, encNpc, encEv, replyToId, replyToId),
     ...mentions.map(uid => q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)', uid, id, id)),
   ];
-  if (keys.length) stmts.push(attachStmt(env, keys, me.id, id));
+  if (keys.length) stmts.push(attachStmt(env, keys, me.id, id, mediaFrom));
   // 자동봇: 이 글이 봇을 불렀고 명령이 있으면, 결과를 서버에서 뽑아 바로 답글로 붙입니다(같은 묶음이라 글이 들어갈 때만 들어감)
   let botPost = null;
   let botAfter = null; // 자동봇 명령이 바꾼 플러그인 자료(글이 들어간 뒤 저장)
@@ -517,7 +685,15 @@ export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, m
     editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '',
   };
   if (media.length) post.media = media;
+  if (event) post.event = event;
+  if (npcPick) {
+    // NPC 글: 앱 알림에도 NPC 이름으로
+    await npcPost(env, { npc: npcCol, npc_enc: encNpc, user_id: me.id }, post);
+    const nr = npcPick.id ? npcRows.find(x => Number(x.id) === npcPick.id) : null;
+    post.npcName = npcPick.id ? ((await publicNpcs(env, nr ? [nr] : []))[0] || {}).name || 'NPC' : npcPick.name;
+  }
   c.changed(Number(res[0][0].n), { newPost: post }); // 알림은 사람이 쓴 글로만
+  if (post.npcName) { c.newPost = Object.assign({}, post); delete post.npcName; }
   if (botPost) post.bot = botPost;
   return post;
 }
@@ -525,7 +701,7 @@ export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, m
 const POST_AND_PARENT = 'SELECT p.*, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid, ' +
   '(SELECT user_id FROM posts WHERE id = (SELECT reply_to FROM posts WHERE id = p.reply_to)) AS gparent_uid FROM posts p WHERE p.id = ?';
 
-export async function apiEditPost(c, token, postId, content, cw, mediaArg) {
+export async function apiEditPost(c, token, postId, content, cw, mediaArg, eventArg) {
   const env = c.env;
   postId = Number(postId) || 0;
   const archived = postId > ARCHIVE_BASE;
@@ -546,7 +722,12 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg) {
   const removed = oldKeys.filter(k => newKeys.indexOf(k) < 0);
   if (added.length) await checkOwned(env, added, me.id, postId);
   const parent = r.parent_uid != null ? { userId: Number(r.parent_uid) === BOT_ID ? Number(r.gparent_uid) || 0 : Number(r.parent_uid) } : null;
-  const mentions = mentionIds(content, c.users, me.id, parent);
+  let npcMent = [];
+  if (!archived && content.indexOf('@') >= 0) {
+    const [npcRows, bh] = await batch(env, [q(env, NPCS_SQL), q(env, "SELECT v FROM meta WHERE k = 'bot_handle'")]);
+    npcMent = await npcMentionUids(env, content, npcRows, Number(r.root_id) || postId, c.users, (bh[0] || {}).v || 'bot');
+  }
+  const mentions = withNpcMentions(mentionIds(content, c.users, me.id, parent), npcMent, me.id);
   const now = Date.now();
   const [encContent, encCw, encM] = await Promise.all([enc(env, content, 'post:' + postId), enc(env, cw, 'post:' + postId + ':cw'), keep ? '' : encMedia(env, media, postId)]);
   const stmts = [
@@ -562,6 +743,10 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg) {
     mentions.forEach(uid => stmts.push(q(env, 'INSERT OR IGNORE INTO mentions (user_id, post_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ? AND deleted = 0)', uid, postId, postId)));
   }
   if (added.length) stmts.push(attachStmt(env, added, me.id, postId));
+  // 장소·날짜(타래 첫 글): 보내지 않으면 그대로, false면 지움
+  const isRoot = (Number(r.root_id) || postId) === postId;
+  const ev = isRoot ? cleanEvent(eventArg) : undefined;
+  if (ev !== undefined) stmts.push(q(env, 'UPDATE posts SET event = ? WHERE id = ?', await encEvent(env, ev, postId), postId));
   const res = await batch(env, stmts);
   if (!res[1].length) throw new Error('글을 찾을 수 없습니다.');
   if (removed.length) await dropMedia(env, removed, later(c));
@@ -569,6 +754,24 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg) {
   const p = await rowToPost(env, r);
   Object.assign(p, { content, cw, mentions, editedAt: now });
   if (media.length) p.media = media; else delete p.media;
+  if (ev !== undefined) { if (ev) p.event = ev; else delete p.event; }
+  return p;
+}
+
+/** 타래 첫 글의 장소·날짜만 바꾸기(멤버 누구나, 연표에서). event가 false나 빈 값이면 지움 */
+export async function apiSetPostEvent(c, token, postId, eventArg) {
+  const env = c.env;
+  postId = Number(postId) || 0;
+  const ev = cleanEvent(eventArg === undefined || eventArg === null ? false : eventArg);
+  await auth(c, token, [q(env, 'SELECT * FROM posts WHERE id = ?', postId)]);
+  const r = c.extra[0][0];
+  if (!r || Number(r.deleted)) throw new Error('글을 찾을 수 없습니다.');
+  if ((Number(r.root_id) || postId) !== postId) throw new Error('장소·날짜는 타래의 첫 글에만 넣을 수 있습니다.');
+  const res = await batch(env, [q(env, BUMP_REV), setEventStmt(env, postId, await encEvent(env, ev, postId), REV_NOW)]);
+  if (!res[1].length) throw new Error('글을 찾을 수 없습니다.');
+  c.changed(Number(res[0][0].n));
+  const p = await rowToPost(env, Object.assign({}, r, { event: await encEvent(env, ev, postId) }));
+  if (!ev) delete p.event;
   return p;
 }
 
@@ -648,6 +851,7 @@ export async function loadPublic(c, ref) {
   for (let i = 0; i < Math.min(want.length, m[2].length); i++) diff |= want.charCodeAt(i) ^ m[2].charCodeAt(i);
   if (diff) return null;
   const p = await rowToPost(env, r);
+  if (p.npc) return { p, author: await npcAuthor(env, p), auName: p.au ? await auNameOf(env, p.au) : '', M: metaMap(meta), themeV: counterMap(cnt).theme_v || 0 };
   const [urow, arow] = await batch(env, [
     q(env, 'SELECT * FROM users WHERE id = ?', p.userId),
     q(env, 'SELECT * FROM aus WHERE id = ? AND deleted = 0', p.au || 0),
@@ -666,6 +870,13 @@ export async function loadPublic(c, ref) {
     }
   }
   return { p, author, auName, M: metaMap(meta), themeV: counterMap(cnt).theme_v || 0 };
+}
+
+/** 공개 링크의 NPC 글쓴이(쓴 멤버는 드러내지 않음) */
+async function npcAuthor(env, p) {
+  if (!p.npc.id) return { handle: '', displayName: p.npc.name, avatarUrl: p.npc.avatarUrl, color: p.npc.color };
+  const n = (await publicNpcs(env, await all(env, 'SELECT * FROM npcs WHERE id = ?', p.npc.id)))[0] || { name: 'NPC', handle: '', avatarUrl: '', color: '#7a7f8c' };
+  return { handle: n.handle, displayName: n.name, avatarUrl: n.avatarUrl, color: n.color };
 }
 
 /** 로그인 없이: 공개 링크로 글 하나 */

@@ -70,6 +70,8 @@ const txt = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); r
   check('다시 그려도 보던 사진(2/3) 그대로, 좋아요 2개', (await txt(A, card(ids.trip) + ' .ig-count')) === '2/3' && (await txt(A, card(ids.trip) + ' .ig-likes')) === '좋아요 2개');
   await B.waitForFunction(id => { const e = document.querySelector(`#feed .skin-insta[data-id="${id}"] .ig-likes`); return e && e.textContent === '좋아요 2개'; }, ids.trip, { timeout: 10000 }).catch(() => {});
   check('상대 화면에도 바로 좋아요 2개', (await txt(B, card(ids.trip) + ' .ig-likes')) === '좋아요 2개');
+  const tripNow = await api('apiThread', tA, ids.trip).then(r => (r.posts || []).find(p => p.id === ids.trip)).catch(() => null);
+  check('하트는 리치의 마음으로 들어감(예전 하트와 함께 셈)', tripNow && (tripNow.likes || []).length === 1 && ((tripNow.ext && tripNow.ext.insta && tripNow.ext.insta.by) || []).length === 1, tripNow && [tripNow.likes, tripNow.ext]);
 
   // 휴대폰: 옆으로 밀기
   const box = await B.$eval(card(ids.trip) + ' .ig-media', e => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });

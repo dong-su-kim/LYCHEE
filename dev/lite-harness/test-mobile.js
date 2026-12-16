@@ -184,7 +184,8 @@ async function signup(page, handle, pw) {
   check('시험 알림 결과는 받는 곳별로 돌려줌', res.ok && res.value.length === 1 && res.value[0].via === 'email' && res.value[0].ok, res.value);
 
   // ── 4. 테마 내보내기/불러오기(사이트 이름·글꼴 추가까지 담기는 사이트 관리에서) ──
-  await A.click('.rail [data-nav="siteadmin"]');
+  await A.click('.rail [data-nav="settings"]');
+  await A.click('.set-list [data-set="siteadmin"]');
   await A.waitForSelector('#theme-form');
   await A.click('[data-preset="forest"]');
   await A.fill('#theme-form [name="site-title"]', '숲속 타래');

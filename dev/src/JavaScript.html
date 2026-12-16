@@ -1896,16 +1896,27 @@ async function deletePost(id) {
   } catch (e) { handleErr(e); }
 }
 
-function replyTo(id) {
+/** 답글 쓰기. text를 주면 입력칸의 커서 자리에 넣어 둡니다(플러그인 api.postAction('reply', 글, { text })) */
+function replyTo(id, text) {
   if (S.view && S.view.name === 'thread' && S.thread && S.thread.ids.indexOf(id) >= 0) {
     // 스킨 타래에서 첫 글(게시물)에 다는 것은 기본 자리(댓글)라 답글 줄을 띄우지 않음
     S.thread.replyTo = S.thread.skin && id === S.thread.rootId ? 0 : id;
     updateThreadTarget();
     const ta = $('#thread-tail textarea');
-    if (ta) { ta.scrollIntoView({ block: 'center' }); ta.focus(); }
+    if (ta) { ta.scrollIntoView({ block: 'center' }); ta.focus(); if (text) insertComposerText(ta, text); }
     return;
   }
   openReply(id);
+  const ta = $('#modal .composer textarea[name="content"]');
+  if (ta && text) insertComposerText(ta, text);
+}
+/** 글쓰기 칸의 커서 자리에 글 넣기(앞 글과 붙지 않게 띄어 씀) */
+function insertComposerText(ta, text) {
+  const a = ta.selectionStart, b = ta.selectionEnd;
+  const before = ta.value.slice(0, a);
+  ta.setRangeText((before && !/\s$/.test(before) ? ' ' : '') + text, a, b, 'end');
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  ta.focus();
 }
 
 // ───────────── 화면 이동 ─────────────
@@ -3798,7 +3809,7 @@ function pluginApi(id) {
     /** 북마크 넣기·빼기. 끝나면 북마크했는지(true·false) */
     bookmark: async pid => { await toggleBookmark(Number(pid)); return !!(S.bookmarks && S.bookmarks.has(Number(pid))); },
     /** 글에 하는 일: reply(타래 화면이면 입력칸이 그 글에 답글, 아니면 답글 창), thread(타래 열기), edit, delete, share, jump(타래 안의 그 글로 옮겨 가 강조) */
-    postAction: (name, pid) => { const f = SKIN_ACTS[name]; if (f) f(Number(pid)); },
+    postAction: (name, pid, opts) => { const f = SKIN_ACTS[name]; if (f) f(Number(pid), opts); },
     /** 이 타래에서 받아 둔 글 수(첫 글·지운 글 빼고) */
     threadCount: rootId => { let n = 0; rootId = Number(rootId); S.posts.forEach(p => { if (p.rootId === rootId && p.id !== rootId && !p.deleted && !p.pending) n++; }); return Math.max(n, S.kids.get(rootId) || 0); },
     /** 이 기기에만 두는 값(보기 방식 같은 것) */
@@ -3968,7 +3979,7 @@ function auViewDesc(v) {
 }
 /** 플러그인 api.postAction: 글에 하는 일 */
 const SKIN_ACTS = {
-  reply: id => replyTo(id),
+  reply: (id, o) => replyTo(id, o && typeof o.text === 'string' ? o.text.slice(0, 500) : ''),
   thread: id => { closeModal(); go('thread', { id }); },
   edit: id => { closeModal(); openEdit(id); },
   delete: id => { closeModal(); deletePost(id); },
@@ -4110,14 +4121,8 @@ function runPluginTool(btn, ta) {
   const t = pl && pl.hooks.composerTools && pl.hooks.composerTools[Number(i)];
   if (!t) return;
   try {
-    if (typeof t.insert === 'string') {
-      const a = ta.selectionStart, b = ta.selectionEnd;
-      const before = ta.value.slice(0, a);
-      const text = (before && !/\s$/.test(before) ? ' ' : '') + t.insert;
-      ta.setRangeText(text, a, b, 'end');
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-      ta.focus();
-    } else if (typeof t.onClick === 'function') t.onClick(ta);
+    if (typeof t.insert === 'string') insertComposerText(ta, t.insert);
+    else if (typeof t.onClick === 'function') t.onClick(ta);
   } catch (e) { console.error('플러그인 버튼 오류: ' + id, e); }
 }
 async function runPluginAct(el) {

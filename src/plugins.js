@@ -151,7 +151,7 @@ export function botExtras(P) {
 }
 /**
  * 자동봇 명령을 굴리기 전(코드형 botPrepare): 이 글을 쓴 사람·구분으로 명령에 쓸 자료를 읽어 둡니다(TRPG 시트의 스탯 등).
- * info: { userId, au, text }. 돌려받은 값은 그 플러그인의 botCommands.run(m, { randInt, state })의 state로 갑니다.
+ * info: { userId, au, text, postId, rootId, replyToId }. 돌려받은 값은 그 플러그인의 botCommands.run(m, { randInt, state })의 state로 갑니다.
  * 돌려주는 것: Map(플러그인 id → state)
  */
 export async function botPrepare(c, P, info) {

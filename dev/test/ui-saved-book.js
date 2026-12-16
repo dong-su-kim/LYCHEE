@@ -2,6 +2,7 @@
 // 빈 DB로 띄운 서버(./reset.sh)에 대고 돌립니다: node ui-saved-book.js
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 const nodeCrypto = require('crypto');
+const { execSync } = require('child_process');
 const BASE = process.env.BASE || 'http://127.0.0.1:8787/';
 const SHOTS = '/home/claude/rp-cf/test/shots';
 const results = [];
@@ -19,6 +20,8 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   let last = root;
   for (let i = 0; i < 9; i++) last = await api('apiCreatePost', i % 2 ? tA : tB, (i % 2 ? '로타르: ' : '엘레나: ') + para.repeat(2) + ` (${i + 1})`, last.id, 0, i === 4 ? '부상 묘사' : '');
   const other = await api('apiCreatePost', tB, '다른 타래', 0, 0, '');
+  // 장(날짜) 나누기를 보려고 앞의 글 넷은 이틀 전, 다음 셋은 하루 전으로
+  const sql = c => execSync(`npx wrangler d1 execute DB --local --command "${c}"`, { cwd: '/home/claude/rp-cf/worker', stdio: ['ignore', 'pipe', 'ignore'] });
 
   // ── 1) 서버: 제목·메모 ──
   await api('apiSaveThread', tA, root.id, true);
@@ -64,44 +67,126 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   const item = `#alist .sv-item:has([data-act="read-book"][data-id="${root.id}"])`;
   const first = await P.textContent(item);
   check('보관함: 제목·메모와 [책으로 읽기]·[제목·메모 수정]', /북쪽 성문의 열 번째 겨울/.test(first) && /첫 장면/.test(first) && /책으로 읽기/.test(first) && /제목·메모 수정/.test(first));
-  // 책으로 읽기
+  // 책으로 읽기(리디 뷰어 참고)
+  const tids = (await api('apiThread', tA, root.id)).posts.map(x => x.id).sort((x, y) => x - y);
+  sql(`UPDATE posts SET created_at = created_at - 172800000 WHERE id IN (${tids.slice(0, 4).join(',')})`);
+  sql(`UPDATE posts SET created_at = created_at - 86400000 WHERE id IN (${tids.slice(4, 7).join(',')})`);
   await P.click(`${item} [data-act="read-book"]`);
   await P.waitForSelector('.reader .rd-cover h1');
   await P.waitForTimeout(500);
-  const pageText = () => P.textContent('.rd-page');
-  const pg = async () => (await pageText()).split('/').map(x => Number(x.trim()));
+  const pg = async () => (await P.textContent('.rd-page')).split('/').map(x => Number(x.trim()));
+  const ui = () => P.$eval('.reader', e => e.classList.contains('ui'));
   let [p1, total] = await pg();
+  await P.screenshot({ path: SHOTS + '/book-0-open.png' });
   check('책: 표지(제목·메모·쓴 사람·기간)', (await P.textContent('.rd-cover h1')) === '북쪽 성문의 열 번째 겨울' && /다시 읽을 것/.test(await P.textContent('.rd-cover')) && /로타르 · 엘레나/.test(await P.textContent('.rd-cover')) && /글 10개/.test(await P.textContent('.rd-cover')));
-  check('책: 쪽으로 나눔(넓은 화면은 두 쪽씩)', p1 === 1 && total >= 2 && (await P.$eval('.rd-flow', e => parseFloat(e.style.columnWidth))) < 640, [p1, total]);
-  check('책: 이름은 캐릭터 색, CW 글은 경고 표시', (await P.$$('.rd-post')).length === 10 && /CW · 부상 묘사/.test(await P.textContent('.rd-flow')) && (await P.$eval('.rd-who', e => getComputedStyle(e).color)) === 'rgb(132, 86, 194)');
+  check('책: 넓은 화면은 두 쪽 펼침, 처음엔 메뉴가 보임', p1 === 1 && total >= 2 && (await P.$eval('.reader', e => e.classList.contains('is-spread'))) && (await P.$eval('.rd-flow', e => e.style.columnCount)) === '2' && await ui(), [p1, total]);
+  check('책: 이름은 캐릭터 색, CW 글은 경고 표시, 날짜가 바뀌는 곳마다 장', (await P.$$('.rd-post')).length === 10 && /CW · 부상 묘사/.test(await P.textContent('.rd-flow')) && (await P.$eval('.rd-who', e => getComputedStyle(e).color)) === 'rgb(132, 86, 194)' && (await P.$$('.rd-day')).length === 3);
+  // 옆 쪽 글이 화면 끝에 걸쳐 보이지 않음(쪽 사이가 딱 화면 폭)
+  const bleed = async Pg => Pg.$$eval('.rd-p, .rd-who', (els, W) => els.some(e => Array.from(e.getClientRects()).some(r => r.width && r.left < W - 1 && r.right > W + 1 || r.left < -1 && r.right > 1)), await Pg.evaluate(() => innerWidth));
+  check('옆 쪽 글이 화면 가장자리에 걸치지 않음', !(await bleed(P)));
   await P.keyboard.press('ArrowRight');
-  check('→로 다음 쪽', (await pg())[0] === 2);
+  check('→로 다음 쪽(메뉴는 닫힘)', (await pg())[0] === 2 && !(await ui()));
+  await P.waitForTimeout(450); // 넘김 효과가 끝난 뒤
+  check('넘긴 뒤에도 걸치지 않음', !(await bleed(P)));
   const vb = await (await P.$('.rd-view')).boundingBox();
   await P.mouse.click(vb.x + vb.width * 0.9, vb.y + vb.height / 2);
   const afterTap = (await pg())[0];
   await P.mouse.click(vb.x + vb.width * 0.1, vb.y + vb.height / 2);
   check('오른쪽을 누르면 다음, 왼쪽은 앞', afterTap === Math.min(3, total) && (await pg())[0] === afterTap - 1);
+  await P.mouse.click(vb.x + vb.width * 0.5, vb.y + vb.height / 2);
+  check('가운데를 누르면 메뉴(쪽은 그대로)', await ui() && (await pg())[0] === afterTap - 1);
+  await P.mouse.click(vb.x + vb.width * 0.5, vb.y + vb.height / 2);
+  check('메뉴가 보일 때 글을 누르면 메뉴만 닫힘', !(await ui()));
+  check('읽는 동안 아래에 장·쪽', /\d+ \/ \d+/.test(await P.textContent('.rd-run-page')) && /년 .*월 .*일/.test(await P.textContent('.rd-run-chap')));
+  await P.mouse.wheel(0, 120);
+  await P.waitForTimeout(400);
+  check('마우스 휠로도 넘김', (await pg())[0] === afterTap);
   await P.screenshot({ path: SHOTS + '/book-1-wide.png' });
-  const sw0 = await P.$eval('.rd-flow', f => [f.scrollWidth, getComputedStyle(f).fontSize]);
-  await P.click('[data-rd="prefs"]');
-  await P.click('[data-rd="bigger"]'); await P.click('[data-rd="bigger"]');
+
+  // 목차
+  await P.mouse.click(vb.x + vb.width * 0.5, vb.y + vb.height / 2);
+  await P.click('[data-rd="toc"]');
+  await P.waitForSelector('.rd-sheet[data-sheet="toc"]:not([hidden]) .rd-item');
+  const tocText = await P.textContent('.rd-sheet[data-sheet="toc"]');
+  check('목차: 표지와 날짜별 장(글 수·쪽)', /표지/.test(tocText) && (await P.$$('.rd-sheet[data-sheet="toc"] [data-go^="d"]')).length === 3 && /글 4개/.test(tocText) && /쪽/.test(tocText));
+  await P.click('.rd-sheet[data-sheet="toc"] [data-go="d2"]');
+  await P.waitForTimeout(400);
+  const d2page = (await pg())[0];
+  check('장을 누르면 그 쪽으로, 창은 닫힘', d2page > 1 && (await P.$eval('.rd-sheet[data-sheet="toc"]', e => e.hidden)) && (await P.textContent('.rd-run-chap')) === (await P.$$eval('.rd-day', e => e[2].textContent)));
+  // 책갈피
+  await P.mouse.click(vb.x + vb.width * 0.5, vb.y + vb.height / 2);
+  await P.click('[data-rd="mark"]');
+  check('책갈피 꽂기: 리본과 단추 표시', !(await P.$eval('.rd-ribbon', e => e.hidden)) && (await P.getAttribute('[data-rd="mark"]', 'aria-pressed')) === 'true');
+  await P.keyboard.press('Home');
+  check('다른 쪽에서는 리본이 없음', (await P.$eval('.rd-ribbon', e => e.hidden)) && (await pg())[0] === 1);
+  await P.mouse.click(vb.x + vb.width * 0.5, vb.y + vb.height / 2);
+  await P.click('[data-rd="toc"]');
+  await P.click('.rd-sheet [data-tab="marks"]');
+  check('책갈피 목록(글 앞부분·쪽)', /책갈피 1/.test(await P.textContent('.rd-sheet [data-tab="marks"]')) && (await P.$$('.rd-mark-item')).length === 1 && new RegExp(d2page + '쪽').test(await P.textContent('.rd-mark-item')));
+  await P.click('.rd-mark-item [data-go-mark]');
   await P.waitForTimeout(300);
-  const bigger = (await pg())[1];
-  const sw1 = await P.$eval('.rd-flow', f => [f.scrollWidth, getComputedStyle(f).fontSize]);
-  check('글자를 키우면 글이 더 많은 단으로(쪽 수 다시 계산)', sw1[0] > sw0[0] && sw1[1] === '22.5px' && bigger >= total && bigger === Math.ceil((sw1[0] + 46) / ((await P.$eval('.rd-view', v => v.clientWidth)) + 48)), [total, bigger, sw0, sw1]);
-  await P.click('.rd-theme[data-theme="night"]');
-  check('밤 바탕', (await P.$eval('.reader', e => e.dataset.theme)) === 'night' && (await P.$eval('.reader', e => getComputedStyle(e).backgroundColor)) === 'rgb(26, 26, 31)');
+  check('책갈피를 누르면 그 쪽으로', (await pg())[0] === d2page && !(await P.$eval('.rd-ribbon', e => e.hidden)));
+  check('창을 닫아도 화면이 위로 밀리지 않음(위 여백 그대로)', await P.evaluate(() => document.querySelector('.rd-flow').getBoundingClientRect().top >= 40 && document.querySelector('.rd-ribbon').getBoundingClientRect().top === 0));
+  await P.screenshot({ path: SHOTS + '/book-2-mark.png' });
+
+  // 보기 설정
+  await P.keyboard.press('ArrowRight');
+  await P.mouse.click(vb.x + vb.width * 0.5, vb.y + vb.height / 2);
+  await P.click('[data-rd="prefs"]');
+  await P.waitForSelector('.rd-sheet[data-sheet="prefs"]:not([hidden])');
+  const chapBefore = await P.textContent('.rd-run-chap');
+  const pagesBefore = (await pg())[1];
+  const sw0 = await P.$eval('.rd-flow', f => f.scrollWidth);
+  await P.click('[data-step="size"][data-d="1"]'); await P.click('[data-step="size"][data-d="1"]');
+  await P.waitForTimeout(300);
+  const sw1 = await P.$eval('.rd-flow', f => f.scrollWidth);
+  check('글자 크기 +2(4→6): 21px, 단이 늘어 쪽 수 다시 계산, 읽던 장 그대로', (await P.textContent('[data-out="size"]')) === '6' && (await P.$eval('.rd-flow', f => getComputedStyle(f).fontSize)) === '21px' && sw1 > sw0 && (await pg())[1] >= pagesBefore && (await pg())[1] === Math.ceil((sw1 + 2 * (await P.$eval('.reader', e => parseFloat(e.style.getPropertyValue('--rd-gutter')))) - 4) / (await P.evaluate(() => innerWidth))) && (await P.textContent('.rd-run-chap')) === chapBefore, [pagesBefore, await pg(), sw0, sw1, chapBefore, await P.textContent('.rd-run-chap')]);
+  await P.click('[data-step="line"][data-d="1"]');
+  check('줄 간격 +1', (await P.$eval('.rd-flow', f => parseFloat(getComputedStyle(f).lineHeight) / parseFloat(getComputedStyle(f).fontSize))).toFixed(2) === '1.90');
+  const gut0 = await P.$eval('.reader', e => parseFloat(e.style.getPropertyValue('--rd-gutter')));
+  await P.click('[data-step="width"][data-d="-1"]'); await P.click('[data-step="width"][data-d="-1"]');
+  check('문단 너비 −: 양옆 여백이 넓어짐', (await P.$eval('.reader', e => parseFloat(e.style.getPropertyValue('--rd-gutter')))) > gut0);
+  await P.click('[data-pick="align"][data-v="justify"]');
+  check('양쪽 정렬', (await P.$eval('.rd-p', e => getComputedStyle(e).textAlign)) === 'justify');
+  await P.click('[data-pick="font"][data-v="sans"]');
+  check('글꼴: 고딕', /IBM Plex Sans KR/.test(await P.$eval('.rd-flow', f => getComputedStyle(f).fontFamily)));
+  await P.click('[data-pick="theme"][data-v="night"]');
+  check('검정 바탕', (await P.$eval('.reader', e => e.dataset.theme)) === 'night' && (await P.$eval('.reader', e => getComputedStyle(e).backgroundColor)) === 'rgb(26, 26, 31)');
+  await P.$eval('.rd-bright', e => { e.value = '50'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  check('밝기 50: 화면을 어둡게 덮음', Math.abs((await P.$eval('.rd-dim', e => Number(getComputedStyle(e).opacity))) - 0.443) < 0.01);
+  await P.screenshot({ path: SHOTS + '/book-3-prefs.png' });
+  // 스크롤 보기
+  await P.click('[data-pick="mode"][data-v="scroll"]');
+  await P.waitForTimeout(300);
+  const sc = await P.$eval('.rd-view', v => [v.scrollHeight > v.clientHeight * 2, v.scrollTop > 0, getComputedStyle(v).overflowY]);
+  check('스크롤 보기: 이어서 스크롤, 읽던 곳 그대로, 쪽 넘김 설정은 숨김', sc[0] && sc[1] && sc[2] === 'auto' && /%$/.test(await P.textContent('.rd-page')) && (await P.$eval('[data-only="page"]', e => e.hidden)), sc);
+  await P.click('[data-pick="mode"][data-v="page"]');
+  await P.waitForTimeout(300);
+  check('쪽 넘김으로 돌아오면 같은 장', (await P.textContent('.rd-run-chap')) === chapBefore);
+  await P.keyboard.press('Escape');
+  check('Esc: 먼저 설정 창만 닫힘', !!(await P.$('.reader')) && (await P.$eval('.rd-sheet[data-sheet="prefs"]', e => e.hidden)));
   await P.keyboard.press('End');
   const endPage = (await pg())[0];
-  check('End로 마지막 쪽(끝)', endPage === (await pg())[1]);
+  check('End로 마지막 쪽(끝)', endPage === (await pg())[1] && /끝/.test(await P.$eval('.rd-end', e => e.textContent)));
   await P.keyboard.press('Escape');
   await P.waitForFunction(() => !document.querySelector('.reader'));
   check('Esc로 닫음(뒤 화면 스크롤 잠금도 풀림)', !(await P.$eval('html', e => e.classList.contains('reading'))));
   await P.click(`${item} [data-act="read-book"]`);
   await P.waitForSelector('.reader .rd-cover h1');
   await P.waitForTimeout(400);
-  check('다시 열면 읽던 곳과 글자·바탕을 기억', (await pg())[0] === (await pg())[1] && (await P.$eval('.reader', e => e.dataset.theme)) === 'night');
+  check('다시 열면 읽던 곳과 보기 설정을 기억', (await pg())[0] === (await pg())[1] && (await P.$eval('.reader', e => e.dataset.theme)) === 'night' && (await P.$eval('.rd-flow', f => getComputedStyle(f).fontSize)) === '21px');
+  await P.click('[data-rd="toc"]').catch(async () => { await P.mouse.click(vb.x + vb.width * 0.5, vb.y + vb.height / 2); await P.click('[data-rd="toc"]'); });
+  await P.click('.rd-sheet [data-tab="marks"]');
+  check('책갈피도 기억', (await P.$$('.rd-mark-item')).length === 1);
+  await P.click('.rd-mark-item [data-del-mark]');
+  check('책갈피 빼기', /책갈피가 없습니다/.test(await P.textContent('.rd-sheet[data-sheet="toc"]')));
+  await P.click('.rd-sheet[data-sheet="toc"] [data-rd="reset"], .rd-sheet[data-sheet="toc"] [data-rd="sheet-close"]');
+  await P.mouse.click(vb.x + vb.width * 0.5, vb.y + vb.height / 2);
+  await P.click('[data-rd="prefs"]').catch(() => {});
+  await P.click('.rd-sheet[data-sheet="prefs"] [data-rd="reset"]').catch(() => {});
   await P.keyboard.press('Escape');
+  await P.keyboard.press('Escape');
+  await P.waitForFunction(() => !document.querySelector('.reader'));
   // 보관 해제: 제목·메모가 있으면 확인
   await P.click(`${item} [data-act="unsave-thread"]`);
   await P.waitForSelector('.confirm');
@@ -109,7 +194,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await P.click('.confirm [data-c="0"]').catch(async () => { await P.keyboard.press('Escape'); });
   await P.waitForTimeout(300);
   check('취소하면 그대로', (await api('apiSavedThreads', tA, 0, 'saved', 'all')).saved === 2);
-  // 휴대폰: 한 쪽씩, 밀어서 넘기기
+  // 휴대폰: 한 쪽씩, 넉넉한 양옆 여백, 눌러서·밀어서 넘기기, 뒤로 가기는 창부터
   const M = await open({ width: 390, height: 844 }, true);
   await M.evaluate(id => { location.hash = '#/post/' + id; }, root.id);
   await M.waitForSelector('.thread-note [data-act="read-book"]');
@@ -117,14 +202,32 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await M.waitForSelector('.reader .rd-cover h1');
   await M.waitForTimeout(400);
   await M.keyboard.press('Home');
-  const mcols = await M.$eval('.rd-flow', e => parseFloat(e.style.columnWidth));
+  const mg = await M.$eval('.rd-flow', f => [f.style.columnCount, f.getBoundingClientRect().left, innerWidth - f.getBoundingClientRect().right]);
+  check('휴대폰: 한 쪽씩, 양옆 여백 24px 이상', mg[0] === '1' && mg[1] >= 24 && mg[2] >= 24, mg);
   const mv = await (await M.$('.rd-view')).boundingBox();
-  check('휴대폰: 한 쪽씩(화면 폭)', Math.abs(mcols - mv.width) < 2, [mcols, mv.width]);
-  const before = Number((await M.textContent('.rd-page')).split('/')[0]);
+  const mpg = async () => Number((await M.textContent('.rd-page')).split('/')[0]);
+  const before = await mpg();
   await M.touchscreen.tap(mv.x + mv.width * 0.85, mv.y + mv.height * 0.5);
+  await M.waitForTimeout(350);
+  check('휴대폰: 오른쪽을 눌러 다음 쪽', (await mpg()) === before + 1);
+  check('휴대폰: 옆 쪽 글이 걸치지 않음', !(await bleed(M)));
+  await M.screenshot({ path: SHOTS + '/book-4-mobile.png' });
+  await M.touchscreen.tap(mv.x + mv.width * 0.5, mv.y + mv.height * 0.5);
   await M.waitForTimeout(300);
-  check('휴대폰: 오른쪽을 눌러 다음 쪽', Number((await M.textContent('.rd-page')).split('/')[0]) === before + 1);
-  await M.screenshot({ path: SHOTS + '/book-2-mobile.png' });
+  await M.screenshot({ path: SHOTS + '/book-4b-mobile-menu.png' });
+  await M.click('[data-rd="toc"]');
+  await M.waitForTimeout(300);
+  await M.screenshot({ path: SHOTS + '/book-4c-mobile-toc.png' });
+  await M.click('.rd-sheet[data-sheet="toc"] [data-rd="sheet-close"]');
+  await M.click('[data-rd="prefs"]');
+  await M.waitForSelector('.rd-sheet[data-sheet="prefs"]:not([hidden])');
+  await M.screenshot({ path: SHOTS + '/book-5-mobile-prefs.png' });
+  await M.goBack();
+  await M.waitForTimeout(350);
+  check('휴대폰 뒤로 가기: 설정 창만 닫힘', !!(await M.$('.reader')) && (await M.$eval('.rd-sheet[data-sheet="prefs"]', e => e.hidden)));
+  await M.goBack();
+  await M.waitForTimeout(350);
+  check('한 번 더: 책을 닫음', !(await M.$('.reader')));
   check('스크립트 오류 없음', errors.length === 0, errors);
   await b.close();
   const ok = results.filter(Boolean).length;

@@ -710,7 +710,8 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
     if (callsBot(content, b, c.users)) {
       const P = pluginsFromRows(c.extra[2]);
       const ex = botExtras(P);
-      ex.states = ex.commands.length ? await botPrepare(c, P, { userId: me.id, au, text: content }) : new Map();
+      // postId: 이 글, rootId: 타래 첫 글(새 타래면 이 글), replyToId: 답글을 단 글(새 타래면 0) — 게임팩처럼 타래마다 상태를 두는 플러그인용
+      ex.states = ex.commands.length ? await botPrepare(c, P, { userId: me.id, au, text: content, postId: id, rootId, replyToId: replyToId || 0 }) : new Map();
       lines = runCommands(content, b, ex);
       if (ex.states.size) botAfter = () => botCommit(c, P, ex.states);
     }

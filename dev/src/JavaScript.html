@@ -800,7 +800,8 @@ function postHTML(p, ctx) {
   }
   if (p.pending) return pendingPostHTML(p, u, replyLine, ctx);
   const kids = ctx.threadCount ? ctx.threadCount - 1 : (S.kids.get(p.id) || 0);
-  const threaded = !ctx.inThread && (p.replyToId || kids > 0);
+  // 보관함 목록(noThreadBtn)은 글을 누르면 타래가 열리고 글 수는 아래 줄에 있어서 [타래 보기]를 두지 않습니다
+  const threaded = !ctx.inThread && !ctx.noThreadBtn && (p.replyToId || kids > 0);
   const cls = ['post'];
   if (toMe && !ctx.inThread) cls.push('is-mention');
   if (ctx.focus) cls.push('is-focus');
@@ -1031,14 +1032,15 @@ function composerHTML(key, o) {
       </div>
     </div>
     <div class="composer-foot">
-      <button type="button" class="cw-btn" data-cw-toggle aria-pressed="${cwOn}" title="내용 경고(CW): 경고 문구만 보이고 본문은 접힙니다.(이미지 포함)">CW</button>
-      ${evOk ? `<button type="button" class="cw-btn ev-btn" data-ev-toggle aria-pressed="${!!o.event}" title="${CF ? '장소·날짜: 타래 첫 글 위에 보이고, 연도까지 적으면 연표에 올라갑니다.' : '장소·날짜: 타래 첫 글 위에 보입니다.'}"><svg aria-hidden="true"><use href="#i-pin"/></svg>장소·날짜</button>` : ''}
-      ${CFG.schedule && !o.noEdit ? '<button type="button" class="cw-btn sched-btn" data-sched-toggle aria-pressed="false" title="예약: 정한 시각에 올라갑니다."><svg aria-hidden="true"><use href="#i-clock"/></svg>예약</button>' : ''}
-      ${npcOn() && !o.noEdit ? '<button type="button" class="cw-btn npc-btn" data-npc-toggle aria-haspopup="dialog" aria-expanded="false" aria-pressed="false" title="NPC로 올리기: 회원이 아닌 이름으로 올리고, 쓴 사람은 보이지 않습니다.">NPC</button>' : ''}
-      ${mediaToolHTML()}
-      ${pluginToolsHTML()}
-      ${o.grow ? '<button type="button" class="grow-btn" data-grow aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>크게 보기</span></button>' : ''}
-      <span class="foot-gap"></span>
+      <div class="foot-tools">
+        <button type="button" class="cw-btn" data-cw-toggle aria-pressed="${cwOn}" title="내용 경고(CW): 경고 문구만 보이고 본문은 접힙니다.(이미지 포함)">CW</button>
+        ${evOk ? `<button type="button" class="cw-btn ev-btn" data-ev-toggle aria-pressed="${!!o.event}" title="${CF ? '장소·날짜: 타래 첫 글 위에 보이고, 연도까지 적으면 연표에 올라갑니다.' : '장소·날짜: 타래 첫 글 위에 보입니다.'}"><svg aria-hidden="true"><use href="#i-pin"/></svg><span class="t">장소·날짜</span></button>` : ''}
+        ${CFG.schedule && !o.noEdit ? '<button type="button" class="cw-btn sched-btn" data-sched-toggle aria-pressed="false" title="예약: 정한 시각에 올라갑니다."><svg aria-hidden="true"><use href="#i-clock"/></svg><span class="t">예약</span></button>' : ''}
+        ${npcOn() && !o.noEdit ? '<button type="button" class="cw-btn npc-btn" data-npc-toggle aria-haspopup="dialog" aria-expanded="false" aria-pressed="false" title="NPC로 올리기: 회원이 아닌 이름으로 올리고, 쓴 사람은 보이지 않습니다.">NPC</button>' : ''}
+        ${mediaToolHTML()}
+        ${pluginToolsHTML()}
+        ${o.grow ? '<button type="button" class="grow-btn" data-grow aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="t">크게 보기</span></button>' : ''}
+      </div>
       <span class="count" aria-live="polite"></span>
       <span class="sr-only" aria-live="polite" data-au-live></span>
       <button class="btn btn-primary" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">${esc(label)}</button>
@@ -1533,7 +1535,7 @@ function eventFieldHTML(ev) {
   const months = ['월 없음'].concat(Array.from({ length: 12 }, (_, i) => `${i + 1}월`));
   const days = ['일 없음'].concat(Array.from({ length: 31 }, (_, i) => `${i + 1}일`));
   return `<div class="ev-field"${ev ? '' : ' hidden'}>
-    <div class="ev-row"><label class="ev-place"><span>장소</span><input name="evPlace" maxlength="40" value="${esc(d.place || '')}" placeholder="예: 라우에 저택 응접실" autocomplete="off"></label>
+    <div class="ev-row"><label class="ev-place"><span>장소</span><input name="evPlace" maxlength="40" value="${esc(d.place || '')}" placeholder="역극 배경이 되는 장소를 작성하세요" autocomplete="off"></label>
       <label class="ev-title"><span>사건 이름 <small>비우면 글 첫 줄</small></span><input name="evTitle" maxlength="60" value="${esc(d.title || '')}" autocomplete="off"></label></div>
     <div class="ev-row ev-date"><label class="ev-era"><span>수식어</span><input name="evEra" maxlength="12" value="${esc(d.era || '')}" placeholder="예: 제국력" autocomplete="off"></label>
       <label class="ev-year"><span>연도</span><input name="evYear" type="number" step="1" inputmode="numeric" value="${d.year == null ? '' : esc(String(d.year))}"></label>
@@ -4981,7 +4983,7 @@ function renderArchiveList() {
     ? emptyHTML('두 사람이 함께 작성한 타래가 아직 없습니다.', '상대도 자신의 마스토돈 아카이브를 가져오면 주고받은 답글이 이어져 이곳에 표시됩니다.')
     : st.threads.length
     ? st.threads.map(t => postHTML(S.posts.get(t.post.id) || t.post, {
-      threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`,
+      threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`, noThreadBtn: true,
     })).join('')
     : emptyHTML('아직 가져온 기록이 없습니다.', '마스토돈 아카이브 파일을 업로드하면 지난 역극을 타래별로 모아 볼 수 있습니다.') +
       '<div class="empty-cta"><button type="button" class="btn btn-primary" data-act="open-import">마스토돈에서 가져오기</button></div>';
@@ -5057,7 +5059,7 @@ function renderSavedList() {
   if (!st.loaded) { list.innerHTML = '<div class="loading">불러오는 중…</div>'; return; }
   list.innerHTML = st.threads.length
     ? st.threads.map(t => postHTML(S.posts.get(t.post.id) || t.post, {
-      threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`, unsave: t.rootId,
+      threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`, unsave: t.rootId, noThreadBtn: true,
     })).join('')
     : st.saved && st.au !== 'all'
     ? emptyHTML(`‘${st.au === '0' ? '기본' : auName(+st.au)}’에 보관한 타래가 없습니다.`)

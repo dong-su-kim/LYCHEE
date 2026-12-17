@@ -1,4 +1,5 @@
-// 장소 보기 플러그인(GitHub판): 장소만 있는 타래도, 같은 장소는 한 핀, 실제 장소 아님, 지도에서 찍기, 찾기(OpenStreetMap)·1초 간격, 지도 타일 규칙
+// 장소 보기 플러그인(GitHub판): 장소만 있는 타래도, 같은 장소는 한 핀, 실제 장소 아님, 지도에서 찍기, 찾기(OpenStreetMap)·1초 간격,
+// 지도(Natural Earth 땅·국경·나라·도시 이름을 SVG로, 타일 없음, 이 기기에 저장, 사이트 색)
 // 플러그인을 plugins/에 넣어 묶고 빈 DB로 띄운 뒤 돌리고, 끝나면 다시 비웁니다: node ui-places.js
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 const nodeCrypto = require('crypto');
@@ -69,15 +70,21 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     check('지도 서비스에 닿지 않으면 안내', /연결하지 못했습니다|지도에서 직접/.test(e1), e1);
     check('사이트 전체에서 1초에 1번까지(두 번째는 기다림)', gap >= 1000 && /연결하지 못했습니다/.test(e2), [gap, e2]);
 
+    // 지도 자료(서버)
+    const G = await pcall(tB, 'geo');
+    check('지도 자료: 땅·국경(넓게·가까이), 나라 이름, 도시(서울은 수도, ‘특별시’ 없이)', G && G.v === 1 && G.q === 32768 && G.lo.land.startsWith('M') && G.hi.land.length > G.lo.land.length && G.hi.border && G.countries.some(c => c[0] === '대한민국') && G.cities.some(c => c[0] === '서울' && (c[4] & 1)) && G.cities.some(c => c[0] === '도쿄') && !G.cities.some(c => /특별시|광역시|직할시/.test(c[0])), G && { v: G.v, n: G.cities.length });
+    check('지도 자료 크기(300KB 이하)', JSON.stringify(G).length < 300 * 1024, JSON.stringify(G).length);
+
     // ── 2) 화면 ──
     const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
     const errors = [];
-    const tiles = [];
+    const tiles = [], geoCalls = [];
     const open = async (vp, mobile) => {
       const ctx = await b.newContext({ viewport: vp, isMobile: !!mobile, hasTouch: !!mobile });
       await ctx.addInitScript(t => localStorage.setItem('rp.token', t), tA);
-      await ctx.route('https://tile.openstreetmap.org/**', r => { tiles.push({ url: r.request().url(), referer: r.request().headers().referer || '' }); r.fulfill({ status: 200, contentType: 'image/png', body: PNG }); });
+      await ctx.route('https://tile.openstreetmap.org/**', r => { tiles.push(r.request().url()); r.fulfill({ status: 200, contentType: 'image/png', body: PNG }); });
       const P = await ctx.newPage();
+      P.on('request', r => { if (r.method() === 'POST' && /"places","geo"/.test(r.postData() || '')) geoCalls.push(r.url()); });
       P.on('pageerror', e => errors.push(String(e)));
       P.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
       await P.goto(BASE);
@@ -92,8 +99,22 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     await P.waitForSelector('.pm-pin');
     await P.waitForTimeout(500);
     check('지도에 핀 하나(명동, 타래 2개)', (await P.$$('.pm-pin')).length === 1 && (await P.getAttribute('.pm-pin', 'aria-label')) === '서울 명동: 타래 2개');
-    check('지도 타일: OpenStreetMap 주소, 사이트 주소를 출처로 보냄', tiles.length > 0 && tiles.every(t => /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/.test(t.url) && t.referer.startsWith('http://127.0.0.1:8787')), tiles.slice(0, 2));
-    check('지도에 OpenStreetMap 출처', /OpenStreetMap/.test(await P.textContent('.pm-attr')) && (await P.getAttribute('.pm-attr a', 'href')) === 'https://www.openstreetmap.org/copyright');
+    await P.waitForSelector('.pm-map.has-geo', { timeout: 10000 });
+    await P.waitForTimeout(300);
+    check('바깥 지도 그림(타일)을 받지 않음', tiles.length === 0, tiles.slice(0, 2));
+    check('지도: 땅·국경을 그림(서버에서 한 번 받음)', (await P.$eval('#pm-geo-1-hi .pm-land', e => e.getAttribute('d').length)) > 100000 && !!(await P.$('#pm-geo-1-hi .pm-border')) && geoCalls.length === 1, geoCalls.length);
+    const labels = await P.$$eval('.pm-labels > span:not([hidden])', es => es.map(e => e.textContent));
+    check('나라·도시 이름(한국어, 겹치지 않는 것만)', labels.length >= 4 && labels.some(t => /^(대한민국|인천|대전|평양|부산|수원)$/.test(t)) && !labels.some(t => /특별시|광역시/.test(t)), labels);
+    const overlap = await P.$$eval('.pm-labels > span:not([hidden])', es => { const r = es.map(e => e.getBoundingClientRect()); for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) { const a = r[i], b = r[j]; if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) return [es[i].textContent, es[j].textContent]; } return null; });
+    check('이름끼리 겹치지 않음', !overlap, overlap);
+    const look = await P.evaluate(() => { const cs = getComputedStyle(document.documentElement), land = document.querySelector('#pm-geo-1-hi .pm-land'); return { surface: cs.getPropertyValue('--surface').trim(), land: getComputedStyle(land).fill, sea: getComputedStyle(document.querySelector('.pm-map')).backgroundColor }; });
+    const hex = h => { const m = h.replace('#', '').match(/../g).map(x => parseInt(x, 16)); return `rgb(${m[0]}, ${m[1]}, ${m[2]})`; };
+    check('색은 사이트 꾸미기를 따름(땅 = 바탕 카드 색, 바다는 다른 색)', look.land === hex(look.surface) && look.sea !== look.land, look);
+    check('지도 자료 출처: Natural Earth', /Natural Earth/.test(await P.textContent('.pm-attr')) && (await P.getAttribute('.pm-attr a', 'href')) === 'https://www.naturalearthdata.com');
+    check('지도 자료를 이 기기에 저장', await P.evaluate(() => { try { const g = JSON.parse(localStorage.getItem('rp.pl.places.geo')); return g && g.v === 1 && !!g.hi; } catch (e) { return false; } }));
+    await P.reload();
+    await P.waitForSelector('.pm-map.has-geo', { timeout: 10000 });
+    check('다시 열면 저장해 둔 지도 자료를 씀(서버에 다시 묻지 않음)', geoCalls.length === 1, geoCalls.length);
     const side = await P.textContent('.pm-side');
     check('목록: 지도에 아직 없는 장소(Paris)·있는 장소(명동)·실제 장소 아님(접힘)', /지도에 아직 없는 장소\s*1/.test(side) && /Paris/.test(side) && /지도에 있는 장소\s*1/.test(side) && /실제 장소가 아닌 것\s*1/.test(side), side.replace(/\s+/g, ' ').slice(0, 300));
     check('요약', /지도에 1곳 · 장소가 있는 타래 4개/.test(await P.textContent('.pm-sum')));
@@ -123,10 +144,16 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     await P.mouse.move(box.x + 200, box.y + 200); await P.mouse.down(); await P.mouse.move(box.x + 260, box.y + 240, { steps: 5 }); await P.mouse.up();
     const after = await P.$eval('.pm-pin.is-sel', e => e.style.transform).catch(() => '');
     check('끌어서 옮기면 핀도 함께', before && after && before !== after, [before, after]);
-    const tileZ = () => P.$eval('.pm-tiles img', i => Number(i.src.split('/').slice(-3)[0]));
-    const z0 = await tileZ();
+    const scale = () => P.$eval('.pm-world', g => Number((g.getAttribute('transform') || '').match(/scale\(([\d.e-]+)\)/)[1]));
+    const s0 = await scale();
     await P.click('.pm-zoom [data-z="1"]');
-    check('확대 단추', (await tileZ()) === z0 + 1);
+    await P.waitForTimeout(450);
+    const s1 = await scale();
+    check('확대 단추(부드럽게 두 배)', s1 / s0 > 1.6 && s1 / s0 < 2.6, [s0, s1]);
+    await P.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await P.mouse.wheel(0, 240);
+    await P.waitForTimeout(250);
+    check('휠로 축소', (await scale()) < s1 * 0.75, [s1, await scale()]);
     await P.click('.pm-zoom [data-z="fit"]');
     // 지도에서 빼기·되돌리기
     await P.click('.pm-pin.is-sel');

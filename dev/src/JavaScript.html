@@ -813,6 +813,7 @@ function postHTML(p, ctx) {
   return `<article class="${cls.join(' ')}" data-id="${p.id}" style="--c:${c}">
     <button type="button" class="post-av" data-act="profile" data-uid="${u.id}"${auAttr} aria-label="${esc(u.displayName)} 프로필">${avatar(u)}</button>
     <div class="post-main">
+      ${ctx.pinned ? '<p class="pin-line"><svg aria-hidden="true"><use href="#i-tack"/></svg>고정한 글</p>' : ''}
       <header class="post-head">
         <button type="button" class="name" data-act="profile" data-uid="${u.id}"${auAttr}><strong>${esc(u.displayName)}</strong><span class="handle">@${esc(u.handle)}</span></button>
         ${botTag(u)}${npcTagHTML(u)}${auTag}<time data-ts="${p.createdAt}" title="${fullTime(p.createdAt)}">${relTime(p.createdAt)}</time>
@@ -834,6 +835,7 @@ function postHTML(p, ctx) {
         ${likeBtnHTML(p)}
         ${bookmarkBtnHTML(p)}
         ${p.id ? `<button type="button" class="link-btn" data-act="share" data-id="${p.id}">공유</button>` : ''}
+        ${pinBtnHTML(p, ctx)}
         ${mine ? `<button type="button" class="link-btn" data-act="edit" data-id="${p.id}">수정</button><button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${isMyBot(p) ? `<button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${ctx.notif ? `<button type="button" class="link-btn" data-act="notif-hide" data-id="${p.id}">알림 삭제</button>` : ''}
@@ -971,7 +973,8 @@ function feedCtx(list) {
   if (!list) return {};
   if (list.id === 'thread-list') return { inThread: true, hideAu: true };
   if (list.id === 'feed') return { hideAu: S.homeAu !== 'all' };
-  if (list.id === 'plist') return { hideAu: !!(S.prof && S.prof.au != null) };
+  if (list.id === 'plist') return { hideAu: !!(S.prof && S.prof.au != null), prof: true };
+  if (list.id === 'ppins') return { hideAu: !!(S.prof && S.prof.au != null), prof: true, pinned: true };
   if (list.id === 'nlist') return { notif: true };
   if (list.id === 'qlist') return { todo: true };
   return {};
@@ -3181,6 +3184,7 @@ function renderProfile(el, params) {
         ? `<button type="button" class="p-tab-go p-tab-run" data-act="pl-run" data-pl="${esc(b.pl)}" data-i="${b.i}" data-au="${au || 0}" data-id="${u.id}">${b.icon ? `<svg aria-hidden="true"><use href="#${b.icon}"/></svg>` : ''}${esc(b.label)}</button>`
         : `<button type="button" class="p-tab-go" data-nav="x:${esc(b.pl)}:${esc(b.page)}" data-au="${au || 0}" data-id="${u.id}">${esc(b.label)}<svg><use href="#i-back"/></svg></button>`).join('')}</div>
     </div>
+    <div class="feed pin-feed" id="ppins" hidden></div>
     <div class="feed" id="plist"><div class="loading">불러오는 중…</div></div>
     <div class="feed-more" id="pmore"></div>`;
   const myView = S.view;
@@ -3190,6 +3194,7 @@ function renderProfile(el, params) {
     return;
   }
   S.prof = { uid: u.id, au, tab: tab.id, ids: [], hasMore: false, cursor: 0, loaded: false };
+  if (!tab.id) { S.prof.pins = (S.pinSeen && S.pinSeen.get(pinKey(S.prof)) || []).slice(); renderProfPins(); }
   const prov = cachedIds(p => p.userId === u.id && feedable(p) && (au == null || (p.au || 0) === au) && profMatch(p, tab.id));
   if (prov.length) { S.prof.ids = prov; renderProfList(); listLoading('#plist', true); }
   fetchProf(true).then(() => {
@@ -3214,6 +3219,7 @@ async function fetchProf(first) {
     const r = await call('apiUserPosts', S.token, st.uid, cursor, st.au, st.tab || '');
     if (S.view !== myView || S.prof !== st) return;
     ingest(r.posts);
+    if (first && rounds === 0 && Array.isArray(r.pinned)) { ingest(r.pinned); st.pins = r.pinned.map(p => p.id); rememberPins(st); }
     found = found.concat(r.posts.map(p => p.id));
     cursor = r.cursor;
     hasMore = r.hasMore;
@@ -3223,7 +3229,19 @@ async function fetchProf(first) {
   found.forEach(id => addSorted(st.ids, id));
   Object.assign(st, { hasMore, cursor, loaded: true });
 }
+/** 프로필마다(사람·구분) 마지막으로 받은 고정한 글: 다시 열 때 목록이 밀려 내려가지 않게 먼저 보여 줍니다 */
+function pinKey(st) { return st.uid + ':' + (st.au == null ? 'all' : st.au); }
+function rememberPins(st) { if (!S.pinSeen) S.pinSeen = new Map(); S.pinSeen.set(pinKey(st), st.pins.slice()); }
+function renderProfPins() {
+  const box = $('#ppins');
+  if (!box || !S.prof) return;
+  const posts = (S.prof.pins || []).map(id => S.posts.get(id)).filter(p => p && !p.deleted && feedable(p));
+  box.hidden = !posts.length;
+  const ctx = feedCtx(box);
+  box.innerHTML = posts.map(p => postHTML(p, ctx)).join('');
+}
 function renderProfList() {
+  renderProfPins();
   renderIdList('#plist', S.prof.ids, profTab(S.prof.tab).empty);
   const m = $('#pmore');
   if (m) m.innerHTML = S.prof.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="prof">이전 글 더 보기</button>' : '';
@@ -3436,6 +3454,51 @@ function paintBookmark(id) {
   const on = S.bookmarks.has(id);
   $$(`[data-act="bookmark"][data-id="${id}"]`).forEach(b => { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '북마크 해제' : '북마크'; });
 }
+// ───────────── 프로필에 고정한 글(메인트) ─────────────
+const PIN_MAX = 5;
+/** 고정할 수 있는 글: 내가 쓴 글(NPC로 쓴 글·DM은 빼고), 프로필 목록에 보이는 글 */
+function pinnable(p) { return !!(S.me && p && p.id && !p.pending && !p.deleted && p.userId === S.me.id && !p.npc && !p.direct && feedable(p)); }
+/** [고정] 단추: 내 프로필 목록과 타래 화면에서만(다른 목록은 단추가 많아서) */
+function pinBtnHTML(p, ctx) {
+  if (!(ctx.inThread || (ctx.prof && S.prof && S.me && S.prof.uid === S.me.id)) || !pinnable(p)) return '';
+  const on = !!(S.pins && S.pins.has(p.id));
+  return `<button type="button" class="link-btn pin-btn" data-act="pin" data-id="${p.id}" aria-pressed="${on}">${on ? '고정 해제' : '고정'}</button>`;
+}
+function paintPin(id) {
+  const on = S.pins.has(id);
+  $$(`[data-act="pin"][data-id="${id}"]`).forEach(b => { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '고정 해제' : '고정'; });
+}
+/** 보고 있는 내 프로필의 고정한 글 칸을 맞춥니다 */
+function syncProfPins(id, on) {
+  const st = S.prof;
+  if (!st || st.plugin || st.tab || !st.pins || !S.me || st.uid !== S.me.id) return;
+  const p = S.posts.get(id);
+  removeId(st.pins, id);
+  if (on && p && (st.au == null || (p.au || 0) === st.au)) st.pins.unshift(id);
+  rememberPins(st);
+  renderProfPins();
+}
+async function togglePin(id) {
+  if (!S.pins) S.pins = new Set();
+  const on = !S.pins.has(id);
+  if (on) {
+    const live = Array.from(S.pins).filter(x => { const p = S.posts.get(x); return !p || !p.deleted; });
+    if (live.length >= PIN_MAX) { toast(`프로필에는 글을 ${PIN_MAX}개까지 고정할 수 있습니다. 고정한 글 하나를 해제한 뒤 다시 시도해 주세요.`); return; }
+  }
+  if (on) S.pins.add(id); else S.pins.delete(id);
+  paintPin(id);
+  syncProfPins(id, on);
+  try {
+    await call('apiPinPost', S.token, id, on);
+    toast(on ? '프로필 맨 위에 고정했습니다.' : '고정을 해제했습니다.');
+  } catch (e) {
+    if (on) S.pins.delete(id); else S.pins.add(id);
+    paintPin(id);
+    syncProfPins(id, !on);
+    handleErr(e);
+  }
+}
+
 async function toggleBookmark(id) {
   if (!S.bookmarks) S.bookmarks = new Set();
   const on = !S.bookmarks.has(id);
@@ -8819,7 +8882,7 @@ function applyChanges(fresh, upd) {
   ingest(fresh);
   ingest(upd);
   fresh.forEach(p => { if (!p.deleted) addSorted(S.home.ids, p.id); });
-  upd.forEach(p => { if (p.deleted) removeId(S.home.ids, p.id); });
+  upd.forEach(p => { if (p.deleted) { removeId(S.home.ids, p.id); if (S.pins) S.pins.delete(p.id); } });
   upd.forEach(p => fitImported(S.home, p, () => true));
   // 세계관별 목록(불러온 것만): 새 글은 맞는 목록에, 세계관이 바뀐 글은 옮깁니다
   Object.keys(S.lists).forEach(k => {
@@ -8910,6 +8973,11 @@ function patchView(fresh, upd, incoming) {
   }
   if (v.name === 'profile' && S.prof && S.prof.loaded) {
     let changed = false;
+    if (S.prof.pins) all.forEach(p => {
+      if (S.prof.pins.indexOf(p.id) < 0) return;
+      if (p.deleted || (S.prof.au != null && (p.au || 0) !== S.prof.au)) removeId(S.prof.pins, p.id);
+      changed = true;
+    });
     all.forEach(p => {
       if (p.userId !== S.prof.uid) return;
       if (S.prof.au != null && (p.au || 0) !== S.prof.au) { changed = removeId(S.prof.ids, p.id) || changed; return; }
@@ -9004,6 +9072,7 @@ function loadBootstrap(r, merge) {
   S.unread = r.posts.filter(p => !isMine(p) && p.id < ARCH_BASE() && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead).length;
   S.bookmarks = new Set(r.bookmarks || []);
   S.saved = new Set(r.savedThreads || []);
+  S.pins = new Set(r.pins || []);
   S.locked = Number(r.locked) || 0; // 관리 계정이 사이트를 잠금(GitHub판)
   S.pwTemp = !!r.pwTemp;            // 관리 계정이 만든 임시 비밀번호로 들어옴
   renderNotice();
@@ -9029,6 +9098,9 @@ async function boot(isNew, refresh) {
     } else if (v && v.name === 'thread') { renderThreadList(); updateThreadTarget(); }
     // 프로필 화면 등: 저장해 둔 뒤 이름·소개·프로필 항목·구분이 바뀌었으면 다시 그립니다
     else if (peopleChanged) repaintUsers();
+    // 저장해 둔 화면에는 북마크·고정 표시가 없으므로 보이는 단추를 맞춥니다
+    $$('#view [data-act="bookmark"][data-id]').forEach(b => paintBookmark(+b.dataset.id));
+    $$('#view [data-act="pin"][data-id]').forEach(b => paintPin(+b.dataset.id));
     schedulePoll(300);
     liveStart();
     pluginStart();
@@ -9094,6 +9166,7 @@ function writeSnap() {
     code: PLUG.list.map(pl => ({ id: pl.id, on: !PLUG.off.has(pl.id) })),
     rev: S.rev, lastId: S.lastId, now: now(), hasMore: S.home.hasMore || S.home.ids.length > ids.length,
     posts: ids.map(id => S.posts.get(id)).filter(Boolean),
+    pins: Array.from(S.pins || []), // 프로필에 고정한 글(몇 개뿐)
   };
   const json = JSON.stringify({ v: 1, tag: tokenTag(S.token), at: Date.now(), r });
   if (json.length > 2e6) { clearSnap(); return; }
@@ -9328,6 +9401,7 @@ function onAct(act, el) {
     case 'install-now': return installNow();
     case 'share': return openShare(id);
     case 'bookmark': return toggleBookmark(id);
+    case 'pin': return togglePin(id);
     case 'notif-hide': return hideNotif(id);
     case 'like': return toggleLike(id);
     case 'npc-new': return openNpcEditor(0);

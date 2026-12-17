@@ -165,7 +165,7 @@ function apiTable_() {
     apiBootstrap: apiBootstrap, apiTimeline: apiTimeline, apiPoll: apiPoll, apiCreatePost: apiCreatePost,
     apiEditPost: apiEditPost, apiDeletePost: apiDeletePost, apiThread: apiThread, apiNotifications: apiNotifications,
     apiUserPosts: apiUserPosts, apiHideNotification: apiHideNotification, apiClearNotifications: apiClearNotifications,
-    apiBookmark: apiBookmark, apiBookmarks: apiBookmarks, apiExport: apiExport, apiSaveBackupFile: apiSaveBackupFile, apiDriveBackup: apiDriveBackup,
+    apiBookmark: apiBookmark, apiBookmarks: apiBookmarks, apiPinPost: apiPinPost, apiExport: apiExport, apiSaveBackupFile: apiSaveBackupFile, apiDriveBackup: apiDriveBackup,
     apiImportMastodon: apiImportMastodon, apiImportFinish: apiImportFinish, apiArchive: apiArchive,
     apiClearMyImport: apiClearMyImport, apiSaveTheme: apiSaveTheme, apiSaveMyTheme: apiSaveMyTheme, apiGetNotify: apiGetNotify,
     apiSaveNotify: apiSaveNotify, apiTestNotify: apiTestNotify, apiSavePush: apiSavePush, apiDeletePush: apiDeletePush, apiSavePushPrefs: apiSavePushPrefs,
@@ -1916,6 +1916,7 @@ function apiBootstrap(token, client) {
     themeV: themeV_(),
     myTheme: readMyTheme_(me.id, theme.fonts),
     bookmarks: bookmarkIds_(me.id),
+    pins: pinIds_(me.id),
   };
 }
 
@@ -2427,7 +2428,43 @@ function apiUserPosts(token, userId, beforeId, au, kind) {
   const me = auth_(token);
   const r = userPosts_(userId, beforeId, au, kind);
   r.posts = view_(r.posts, me.id);
+  // 글 탭 첫 쪽이면 고정한 글도 같이
+  if (!kind && !Number(beforeId)) r.pinned = view_(pinnedPosts_(Number(userId), au), me.id);
   return r;
+}
+
+// ── 프로필에 고정한 글(메인트, Marks 시트의 'pin') ──
+const PIN_MAX = 5;
+/** 고정한 글(지운 글은 빼고), 최근에 고정한 것부터 */
+function pinnedPosts_(uid, au) {
+  let list;
+  try { list = marks_(uid, 'pin'); } catch (e) { return []; }
+  const pick = au !== undefined && au !== null && au !== '' && au !== 'all';
+  return list.sort(function (a, b) { return b.at - a.at; })
+    .map(function (m) { return m.postId < ARCHIVE_BASE ? readPost_(m.postId) : null; })
+    .filter(function (p) { return p && !p.deleted && p.userId === uid && (!pick || (p.au || 0) === (Number(au) || 0)); })
+    .slice(0, PIN_MAX);
+}
+function pinIds_(uid) { return pinnedPosts_(uid, null).map(function (p) { return p.id; }); }
+/** 내 글을 프로필 맨 위에 고정(on) / 해제. 내가 쓴 사이트 글만(NPC로 쓴 글은 빼고), PIN_MAX개까지 */
+function apiPinPost(token, postId, on) {
+  const me = auth_(token);
+  postId = Number(postId) || 0;
+  return withLock_(function () {
+    const mine = marks_(me.id, 'pin');
+    if (!on) {
+      dropMarks_(mine.filter(function (m) { return m.postId === postId; }));
+      return { id: postId, on: false };
+    }
+    const p = postId > 0 && postId < ARCHIVE_BASE ? readPost_(postId) : null;
+    if (!p || p.deleted) throw new Error('글을 찾을 수 없습니다.');
+    if (p.npc) throw new Error('NPC로 쓴 글은 프로필에 고정할 수 없습니다.');
+    if (p.userId !== me.id) throw new Error('내가 쓴 글만 프로필에 고정할 수 있습니다.');
+    if (mine.some(function (m) { return m.postId === postId; })) return { id: postId, on: true };
+    if (pinIds_(me.id).length >= PIN_MAX) throw new Error('프로필에는 글을 ' + PIN_MAX + '개까지 고정할 수 있습니다. 고정한 글 하나를 해제한 뒤 다시 시도해 주세요.');
+    addMark_(me.id, postId, 'pin');
+    return { id: postId, on: true };
+  });
 }
 function userPosts_(userId, beforeId, au, kind) {
   userId = Number(userId);

@@ -410,10 +410,14 @@ export async function apiBookmarks(c, token, before) {
 }
 
 // ───── 보관함: 타래 통째로 보관(사람마다) ─────
-const SAVE_MAX = 2000;
+const SAVE_MAX = 5000;
+// 시험용(.dev.vars의 DEV_ALLOW_LOCAL과 DEV_SAVE_MAX): 한도를 작게
+const saveMax = env => (env.DEV_ALLOW_LOCAL && Number(env.DEV_SAVE_MAX) > 0 ? Number(env.DEV_SAVE_MAX) : SAVE_MAX);
 const SAVE_PAGE = 30;
 /** 내가 보관한 타래의 지금 첫 글 번호(가져온 기록이 이어져 첫 글이 바뀌었어도 지금 것으로) */
 const SAVED_ROOTS_SQL = 'SELECT DISTINCT p.root_id AS r FROM sessions s JOIN thread_saves t ON t.user_id = s.user_id JOIN posts p ON p.id = t.root_id WHERE s.token_hash = ?';
+/** 사람(?)이 보관한 타래의 지금 첫 글 번호들(하위 질의) */
+const SAVED_ROOTS_OF = 'SELECT DISTINCT sp.root_id FROM thread_saves st JOIN posts sp ON sp.id = st.root_id WHERE st.user_id = ?';
 
 /** 글이 속한 타래를 보관(on) 또는 보관 해제 */
 export async function apiSaveThread(c, token, postId, on) {
@@ -429,7 +433,7 @@ export async function apiSaveThread(c, token, postId, on) {
   // 예전 첫 글 번호로 보관해 둔 것도 함께 지웁니다
   await q(env, 'DELETE FROM thread_saves WHERE user_id = ? AND (root_id = ? OR root_id IN (SELECT id FROM posts WHERE root_id = ?))', me.id, root, root).run();
   if (!on) return { rootId: root, on: false };
-  if (Number(c.extra[1][0].n) >= SAVE_MAX) throw new Error(`타래는 ${SAVE_MAX.toLocaleString('ko-KR')}개까지 보관할 수 있습니다. 보관함에서 오래된 타래를 정리해 주세요.`);
+  if (Number(c.extra[1][0].n) >= saveMax(env)) throw new Error(`타래는 ${saveMax(env).toLocaleString('ko-KR')}개까지 보관할 수 있습니다. 보관함에서 오래된 타래를 정리해 주세요.`);
   await q(env, 'INSERT OR REPLACE INTO thread_saves (user_id, root_id, created_at) VALUES (?, ?, ?)', me.id, root, Date.now()).run();
   return { rootId: root, on: true };
 }
@@ -458,24 +462,19 @@ export async function apiSavedThreads(c, token, offset, order, au) {
     }
   });
   if (fix.length) await batch(env, fix);
-  const roots = Array.from(savedAt.keys());
   const info = new Map();
-  for (let i = 0; i < roots.length; i += 90) {
-    const g = roots.slice(i, i + 90);
-    const marks = g.map(() => '?').join(',');
-    const [st, heads] = await batch(env, [
-      // 쓴 사람: NPC로 쓴 글은 빼고(쓴 멤버가 드러나지 않게), 바깥 계정하고만 나눈 남의 DM도 빼고
-      q(env, `SELECT root_id, COUNT(*) AS n, MIN(created_at) AS a, MAX(created_at) AS b, GROUP_CONCAT(DISTINCT CASE WHEN npc = 0 THEN user_id END) AS u
-        FROM posts WHERE root_id IN (${marks}) AND deleted = 0 AND ${VISIBLE_SQL('')} GROUP BY root_id`, ...g, me.id, me.id),
-      q(env, `SELECT id, au FROM posts WHERE id IN (${marks})`, ...g),
-    ]);
-    const auOf = new Map(heads.map(h => [Number(h.id), Number(h.au) || 0]));
+  if (savedAt.size) {
+    // 타래마다 글 수·기간·쓴 사람·구분(첫 글 기준)을 한 번에. 쓴 사람: NPC로 쓴 글은 빼고(쓴 멤버가 드러나지 않게), 바깥 계정하고만 나눈 남의 DM도 빼고
+    const st = await all(env, `SELECT p.root_id, COUNT(*) AS n, MIN(p.created_at) AS a, MAX(p.created_at) AS b,
+        GROUP_CONCAT(DISTINCT CASE WHEN p.npc = 0 THEN p.user_id END) AS u, (SELECT h.au FROM posts h WHERE h.id = p.root_id) AS au
+      FROM posts p WHERE p.root_id IN (${SAVED_ROOTS_OF}) AND p.deleted = 0 AND ${VISIBLE_SQL('p.')} GROUP BY p.root_id`, me.id, me.id, me.id);
     st.forEach(x => {
       const root = Number(x.root_id);
+      if (!savedAt.has(root)) return;
       info.set(root, {
         rootId: root, count: Number(x.n) || 0, firstAt: Number(x.a) || 0, lastAt: Number(x.b) || 0,
         userIds: String(x.u || '').split(',').filter(Boolean).map(Number).sort((a, b) => a - b),
-        au: auOf.get(root) || 0, savedAt: savedAt.get(root) || 0,
+        au: Number(x.au) || 0, savedAt: savedAt.get(root) || 0,
       });
     });
   }
@@ -502,6 +501,64 @@ export async function apiSavedThreads(c, token, offset, order, au) {
   const headOf = new Map(heads.map(p => [p.rootId, p]));
   res.threads = await Promise.all(pageList.filter(t => headOf.has(t.rootId)).map(async t => Object.assign({ post: headOf.get(t.rootId) }, t, await openNote(env, me.id, noteOf.get(t.rootId)))));
   return res;
+}
+
+// ───── 한꺼번에 보관: 조건에 맞는 타래를 SQL 한 문장으로 넣습니다(타래가 수천 개여도 DB 호출 몇 번) ─────
+/**
+ * 조건에 맞는 타래(하위 질의). 반환 칸: r(첫 글 번호), b(마지막 글 시각)
+ * scope: 'import'(가져온 타래: 첫 글이 가져온 글) | 'all', shared: 멤버 두 사람 이상이 쓴 타래만(기본), au: 구분(첫 글 기준, 없으면 모두)
+ */
+function bulkThreads(opts, uid) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const scope = o.scope === 'all' ? 'all' : 'import';
+  const args = [uid, uid];
+  let where = `p.deleted = 0 AND ${VISIBLE_SQL('p.')}`; // 바깥 계정하고만 나눈 남의 DM은 빼고
+  if (scope === 'import') { where += ' AND p.root_id > ?'; args.push(ARCHIVE_BASE); }
+  let having = 'COUNT(DISTINCT CASE WHEN p.user_id > 0 THEN p.user_id END) >= ?'; // 멤버만 셉니다(봇 답글은 빼고). NPC로 쓴 글은 쓴 멤버로
+  args.push(o.shared === false ? 1 : 2);
+  if (isAuArg(o.au)) { having += ' AND (SELECT h.au FROM posts h WHERE h.id = p.root_id) = ?'; args.push(Number(o.au) || 0); }
+  return { sql: `SELECT p.root_id AS r, MAX(p.created_at) AS b FROM posts p WHERE ${where} GROUP BY p.root_id HAVING ${having}`, args };
+}
+
+/**
+ * 타래 한꺼번에 보관. go가 아니면 세어 보기만 합니다.
+ * 이미 보관한 타래는 그대로 두고(제목·메모도), 한도를 넘으면 최근에 글이 달린 타래부터 넣습니다.
+ * 한 번에 넣은 타래는 같은 시각(at)으로 넣어 '되돌리기'로 그만큼만 뺄 수 있습니다.
+ * 반환: match(조건에 맞는 타래) had(그중 이미 보관) add(넣을/넣은 수) over(한도 때문에 못 넣는 수) saved(보관한 타래 수) room(남은 자리) max,
+ *   imports(사이트에 가져온 글이 있는지) at(넣은 시각) roots(넣은 타래)
+ */
+export async function apiSaveThreadsBulk(c, token, opts, go) {
+  const me = await auth(c, token);
+  const env = c.env;
+  const t = bulkThreads(opts, me.id);
+  const [cnt, have, imp] = await batch(env, [
+    q(env, `SELECT COUNT(*) AS n, SUM(CASE WHEN g.r IN (${SAVED_ROOTS_OF}) THEN 1 ELSE 0 END) AS had FROM (${t.sql}) g`, me.id, ...t.args),
+    q(env, 'SELECT COUNT(*) AS n FROM thread_saves WHERE user_id = ?', me.id),
+    q(env, 'SELECT EXISTS (SELECT 1 FROM posts WHERE id > ? AND deleted = 0) AS x', ARCHIVE_BASE),
+  ]);
+  const match = Number(cnt[0].n) || 0;
+  const had = Number(cnt[0].had) || 0;
+  const saved = Number(have[0].n) || 0;
+  const max = saveMax(env);
+  const room = Math.max(0, max - saved);
+  const want = match - had;
+  const res = { match, had, add: Math.min(want, room), over: Math.max(0, want - room), saved, room, max, imports: !!Number(imp[0].x) };
+  if (!go || !res.add) return Object.assign(res, { at: 0, roots: [] });
+  const at = Date.now();
+  const rows = await all(env, `INSERT OR IGNORE INTO thread_saves (user_id, root_id, created_at)
+    SELECT ?, g.r, ? FROM (${t.sql}) g WHERE g.r NOT IN (${SAVED_ROOTS_OF}) ORDER BY g.b DESC, g.r DESC LIMIT ? RETURNING root_id`,
+  me.id, at, ...t.args, me.id, res.add);
+  const roots = rows.map(r => Number(r.root_id));
+  return Object.assign(res, { add: roots.length, saved: saved + roots.length, room: Math.max(0, room - roots.length), at, roots });
+}
+
+/** 한꺼번에 보관한 것 되돌리기: 그때(at) 넣은 타래 중 아직 제목·메모를 넣지 않은 것만 뺍니다 */
+export async function apiUndoSaveThreadsBulk(c, token, at) {
+  const me = await auth(c, token);
+  at = Number(at);
+  if (!Number.isSafeInteger(at) || at <= 0) throw new Error('되돌릴 보관 기록이 없습니다.');
+  const rows = await all(c.env, `DELETE FROM thread_saves WHERE user_id = ? AND created_at = ? AND title = '' AND memo = '' RETURNING root_id`, me.id, at);
+  return { removed: rows.length, roots: rows.map(r => Number(r.root_id)) };
 }
 
 // 보관한 타래의 제목·메모: 보관한 사람만 봅니다. 글처럼 암호화하고, 타래 첫 글이 바뀌어도(가져온 기록이 이어짐) 따라가도록 사람 기준으로 묶습니다
@@ -532,7 +589,7 @@ export async function apiSaveThreadNote(c, token, postId, title, memo) {
   const root = Number(r.root_id) || Number(r.id);
   const [encT, encM] = await Promise.all([title ? enc(env, title, 'tsave:' + me.id) : '', memo ? enc(env, memo, 'tsave:' + me.id + ':memo') : '']);
   const had = await first(env, 'SELECT 1 AS x FROM thread_saves WHERE user_id = ? AND root_id = ?', me.id, root);
-  if (!had && Number(c.extra[1][0].n) >= SAVE_MAX) throw new Error(`타래는 ${SAVE_MAX.toLocaleString('ko-KR')}개까지 보관할 수 있습니다. 보관함에서 오래된 타래를 정리해 주세요.`);
+  if (!had && Number(c.extra[1][0].n) >= saveMax(env)) throw new Error(`타래는 ${saveMax(env).toLocaleString('ko-KR')}개까지 보관할 수 있습니다. 보관함에서 오래된 타래를 정리해 주세요.`);
   await batch(env, [
     q(env, 'INSERT OR IGNORE INTO thread_saves (user_id, root_id, created_at) VALUES (?, ?, ?)', me.id, root, Date.now()),
     q(env, 'UPDATE thread_saves SET title = ?, memo = ? WHERE user_id = ? AND root_id = ?', encT, encM, me.id, root),

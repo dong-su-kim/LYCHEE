@@ -94,7 +94,7 @@ try {
   const idx = fs.readFileSync(path.join(WORKER, 'public', 'index.html'), 'utf8');
   check('서버 묶음에 세 플러그인', /import s0 from '..\/plugins\/link-preview\/server.js'/.test(gen) && /"id":"zz-test"/.test(gen));
   check('화면 묶음: 플러그인마다 따로 감싸고 폴더 id로 등록', (pjs.match(/window\.lychee\.plugin\("/g) || []).length === 3 && /__lycheeCode = \["link-preview","poll","zz-test"\]/.test(pjs));
-  check('index.html의 묶음 주소에 내용 해시', /plugins\.js\?v=[0-9a-f]{10}/.test(idx) && /plugins\.css\?v=[0-9a-f]{10}/.test(idx));
+  check('index.html의 묶음 주소에 내용 해시', /plugins\.js\?h=[0-9a-f]{10}/.test(idx) && /plugins\.css\?h=[0-9a-f]{10}/.test(idx));
   const again = build();
   check('같은 내용이면 파일을 다시 쓰지 않음(개발 서버가 계속 다시 묶지 않게)', again.status === 0 && fs.statSync(path.join(WORKER, 'src', 'plugins.gen.js')).mtimeMs <= Date.now());
 

@@ -46,6 +46,9 @@ PY
 else
   npx wrangler d1 migrations apply DB --local -c $CONF >/dev/null 2>&1
 fi
-(npx wrangler dev -c $CONF --port $PORT --local --ip 127.0.0.1 --test-scheduled > /tmp/wrangler.log 2>&1 &)
+# SAVEMAX=6 ./reset.sh → 보관함 한도를 작게(시험용 DEV_SAVE_MAX)
+EXTRA=""
+if [ -n "$SAVEMAX" ]; then EXTRA="--var DEV_SAVE_MAX:$SAVEMAX"; fi
+(npx wrangler dev -c $CONF --port $PORT --local --ip 127.0.0.1 --test-scheduled $EXTRA > /tmp/wrangler.log 2>&1 &)
 for i in $(seq 1 60); do sleep 1; curl -s http://127.0.0.1:$PORT/ >/dev/null && exit 0; done
 echo "wrangler dev가 뜨지 않았습니다"; exit 1

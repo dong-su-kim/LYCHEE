@@ -112,6 +112,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await A.fill('#thread-tail textarea', '');
   // 답글 창에서 실패하면 임시 저장 → 다시 열면 채워짐
   await A.goto(BASE);
+  // 홈은 4개 이상 이어진 타래의 가운데를 접으므로(첫 글 · 접힌 줄 · 마지막 두 글) 펼친 뒤에 r1을 누릅니다
+  await A.waitForSelector('#feed > .feed-fold');
+  check('홈: 4개 넘게 이어진 타래는 가운데가 접힘(r1이 숨음)', !(await A.isVisible(`#feed .post[data-id="${r1.id}"]`)) && await A.isVisible(`#feed .post[data-id="${root.id}"]`));
+  while (await A.$('#feed > .feed-fold')) await A.click('#feed > .feed-fold');
   await A.waitForSelector(`#feed .post[data-id="${r1.id}"]`);
   await knob('__fail?fn=apiCreatePost&n=1');
   await A.click(`#feed .post[data-id="${r1.id}"] [data-act="reply"]`);

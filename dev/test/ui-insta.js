@@ -35,6 +35,11 @@ const txt = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); r
   // ── 1. 타임라인 카드 ──
   const kinds = await A.$$eval('#feed > .post', els => els.map(e => (e.classList.contains('ig-root') ? 'R' : e.classList.contains('ig-reply') ? 'c' : 'n') + e.dataset.id));
   check('구분의 첫 글은 사진 카드, 답글은 댓글 줄, 다른 구분은 기본 카드', ['R' + ids.trip, 'c' + ids.c1, 'c' + ids.c2, 'c' + ids.c3, 'R' + ids.cafe, 'R' + ids.text, 'R' + ids.cw, 'n' + ids.other].every(k => kinds.includes(k)), kinds);
+  // 게시물+댓글 3개(4개)라 홈에서는 첫 댓글이 접힘: 인스타그램처럼 짧은 줄과 글자만, 누르면 펼침
+  const igFold = await A.$eval('#feed > .feed-fold', e => ({ skin: e.dataset.skin, text: e.textContent.trim(), next: +e.nextElementSibling.dataset.id, hid: !!document.querySelector('#feed > .post.fold-hid[data-id="' + e.previousElementSibling.dataset.id + '"]'), line: getComputedStyle(e, '::before').width, pad: getComputedStyle(e).paddingLeft })).catch(() => null);
+  check('홈: 접힌 댓글은 인스타그램식 한 줄(짧은 줄 + 문구)', !!igFold && igFold.skin === 'insta' && igFold.text === '이어진 글 1개 더 보기' && igFold.next === ids.c2 && igFold.hid && igFold.line === '24px' && igFold.pad === '58px', igFold);
+  await A.click('#feed > .feed-fold');
+  await A.waitForTimeout(200);
   check('게시물 바로 아래 댓글 줄은 "어느 게시물" 줄을 숨김', await A.$eval(card(ids.c1), e => e.classList.contains('th-cont') && getComputedStyle(e.querySelector('.ig-ctx')).display === 'none'));
   check('답글의 답글은 들여 씀', await A.$eval(card(ids.c2), e => e.classList.contains('ig-nested') && parseFloat(getComputedStyle(e.querySelector('.ig-c')).marginLeft) > 30));
   check('머리: 구분 이름(전체 보기에서)·시간·메뉴', /lothar\.vdl\s?인스타 AU/.test(await txt(A, card(ids.trip) + ' .ig-head')) && !!(await A.$(card(ids.trip) + ' .ig-head time[data-ts]')) && !!(await A.$(card(ids.trip) + ' [data-ig="more"]')), await txt(A, card(ids.trip) + ' .ig-head'));

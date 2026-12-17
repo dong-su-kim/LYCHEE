@@ -6589,7 +6589,13 @@ const THEME_DEFAULT = {
   bg: { url: '', fit: 'cover', fixed: true, dim: 0, panel: 100 },
   fonts: [],
   type: { body: { font: 'gowun-batang', size: 16.5, line: 1.75, track: 0 }, ui: { font: 'ibm-plex', size: 15, track: 0 }, display: { font: 'gowun-batang' } },
+  shape: { round: 100 }, // 모서리 둥글기(%): 0 각지게, 100 리치 기본, 200 두 배
 };
+/** 모서리 둥글기 배율(0~2). 값이 없거나 이상하면 1 */
+function themeRound(t) {
+  const v = Number(t && t.shape && t.shape.round);
+  return Number.isFinite(v) ? Math.min(200, Math.max(0, v)) / 100 : 1;
+}
 // CSS 안에 들어가는 주소(배경·로고·글꼴 파일)는 따옴표·괄호·역슬래시 금지, 링크로만 쓰는 CSS 주소는 조금 느슨하게
 const SAFE_URL = /^https:\/\/[^\s"'<>()\;{}`]+$/;
 const SAFE_LINK = /^https:\/\/[^\s"'<>\\`]+$/;
@@ -6793,6 +6799,10 @@ function applyTheme(t) {
   st.setProperty('--body-track', ty.body.track + 'em');
   st.setProperty('--ui-size', ty.ui.size + 'px');
   st.setProperty('--ui-track', ty.ui.track + 'em');
+  // 모서리: 원래 값 × --round. 알약 모양(태그·칩)은 100% 이상이면 그대로 둥글고, 그보다 작으면 모서리만 둥글게
+  const round = themeRound(t);
+  st.setProperty('--round', String(round));
+  st.setProperty('--pill', round >= 1 ? '999px' : Math.round(round * 160) / 10 + 'px');
 
   const bg = t.bg || THEME_DEFAULT.bg;
   const bs = document.body.style;
@@ -6993,11 +7003,16 @@ function rememberBrand(logo, title, badge) {
 // ───────────── 사이트 꾸미기와 내 꾸미기 ─────────────
 // S.theme: 사이트 꾸미기(사이트 이름·로고·추가한 글꼴 + 기본 꾸미기, 두 사람 공용). 로그인 화면도 이것으로 그립니다.
 // S.mine: 내 꾸미기(색·배경·글꼴 고르기·글자 크기와 간격). 없으면(null) 사이트 기본 꾸미기를 씁니다.
-const LOOK_KEYS = ['preset', 'colors', 'colors2', 'scheme', 'bg', 'type'];
+const LOOK_KEYS = ['preset', 'colors', 'colors2', 'scheme', 'bg', 'type', 'shape'];
 // 예전에 저장한 내 꾸미기에는 colors2·scheme이 없음 → null(정하지 않음: 명도 반전, 색의 밝기 그대로). 사이트 꾸미기 값이 섞여 들지 않게
 function lookOf(t) { const o = {}; LOOK_KEYS.forEach(k => { o[k] = t[k] === undefined ? null : clone(t[k]); }); return o; }
-/** 지금 화면에 입힐 꾸미기: 사이트 꾸미기 위에 내 꾸미기 */
-function shownTheme() { return S.token && S.mine ? Object.assign(clone(S.theme), lookOf(S.mine)) : S.theme; }
+/** 지금 화면에 입힐 꾸미기: 사이트 꾸미기 위에 내 꾸미기. 모서리를 정하기 전의 내 꾸미기(shape 없음)는 사이트 것을 따름 */
+function shownTheme() {
+  if (!(S.token && S.mine)) return S.theme;
+  const look = lookOf(S.mine);
+  if (!look.shape) delete look.shape;
+  return Object.assign(clone(S.theme), look);
+}
 function setMine(m) {
   S.mine = m || null;
   if (S.mine) store.set(K.mine, JSON.stringify(S.mine)); else store.del(K.mine);
@@ -7315,6 +7330,14 @@ function renderThemeForm() {
       ${slider('b-track', '본문 자간', d.type.body.track, -0.1, 0.3, 0.005, 'em')}
       ${slider('u-size', '화면 글자 크기', d.type.ui.size, 12, 20, 0.5, 'px')}
       ${slider('u-track', '화면 자간', d.type.ui.track, -0.05, 0.15, 0.005, 'em')}
+
+      <h3>모서리</h3>
+      <div class="shape-sample" aria-hidden="true">
+        <span class="btn btn-primary">단추</span><span class="btn">단추</span><span class="au-tag">구분 이름</span>
+        <span class="shape-field">입력 칸</span><span class="shape-card">글 상자·창</span>
+      </div>
+      ${slider('r-round', '모서리 둥글기', Math.round(themeRound(d) * 100), 0, 200, 10, '%')}
+      <p class="hint-line">단추, 입력 칸, 상자, 창, 태그의 모서리가 함께 바뀝니다. 0%면 각지고, 100%가 리치 기본입니다. 프로필 사진은 늘 원입니다.</p>
     </form>`;
   bindThemeForm($('#theme-form'));
   themeState();
@@ -7346,6 +7369,7 @@ function readThemeForm(form) {
     ui: { font: f['f-ui'].value, size: Number(f['u-size'].value), track: Number(f['u-track'].value) },
     display: { font: f['f-display'].value },
   };
+  if (f['r-round']) d.shape = { round: Number(f['r-round'].value) };
 }
 
 function themeChanged() {
@@ -7622,6 +7646,8 @@ function normalizeTheme(raw) {
     ui: { font: fontOk(u.font) || 'ibm-plex', size: num(u.size, 12, 20, 15), track: num(u.track, -0.05, 0.15, 0) },
     display: { font: fontOk(d.font) || 'gowun-batang' },
   };
+  const sh = t.shape || {};
+  out.shape = { round: Math.round(num(sh.round, 0, 200, 100) / 10) * 10 };
   return out;
 }
 

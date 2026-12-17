@@ -55,7 +55,7 @@ const iconFiles = s => s.files.filter(f => /^icon_/.test(f.name) && !f.trashed);
   check('올린 원본으로 만들어 로고를 다시 받지 않음', logoCalls === 0, logoCalls);
   let s = await state();
   const files = iconFiles(s);
-  check('드라이브 이미지 폴더에 아이콘 두 장(링크 공개)', files.length === 2 && files.every(f => f.mime === 'image/png' && f.sharing && f.folder === s.props.IMAGE_FOLDER_ID), files);
+  check('드라이브 이미지 폴더에 아이콘 두 장 + 알림 배지(링크 공개)', files.length === 3 && files.some(f => /^icon_badge-96_/.test(f.name)) && files.every(f => f.mime === 'image/png' && f.sharing && f.folder === s.props.IMAGE_FOLDER_ID), files);
 
   const px = (url, pts) => P.evaluate(async ([u, pts]) => {
     const img = new Image();
@@ -74,6 +74,9 @@ const iconFiles = s => s.files.filter(f => /^icon_/.test(f.name) && !f.trashed);
   check('아이폰 아이콘: 180px, 투명한 곳에 사이트 배경색', ap.w === 180 && ap.p[0].join() === '230,238,232,255' && ap.p[1][0] > 150, ap);
   const brand = await P.evaluate(() => caches.open('lychee-meta').then(c => c.match('brand')).then(x => (x ? x.json() : null)));
   check('앱 알림 아이콘도 만든 아이콘', brand && brand.logo === ic.fav, brand);
+  check('알림 배지: 드라이브에 올린 배지 주소를 꾸미기와 서비스 워커에', typeof ic.badge === 'string' && /^https:\/\//.test(ic.badge) && brand.badge === ic.badge, [ic.badge, brand]);
+  const bd = await px(ic.badge, [[0.02, 0.02], [0.5, 0.5]]);
+  check('배지: 96px, 로고 윤곽은 흰색, 바깥은 투명', bd.w === 96 && bd.p[0][3] === 0 && bd.p[1].slice(0, 3).join() === '255,255,255' && bd.p[1][3] > 200, bd);
 
   // 2) 서버: 로고 원본 읽기(이 사이트가 올린 로고는 드라이브에서), 검사
   const logo = await api('apiLogoImage', tA);
@@ -93,7 +96,7 @@ const iconFiles = s => s.files.filter(f => /^icon_/.test(f.name) && !f.trashed);
   await P.goto(BASE);
   await P.waitForSelector('#feed');
   await P.waitForTimeout(5000);
-  check('이미 있으면 다시 만들지 않음', logoCalls === 0 && iconFiles(await state()).length === 2, logoCalls);
+  check('이미 있으면 다시 만들지 않음', logoCalls === 0 && iconFiles(await state()).length === 3, logoCalls);
 
   // 5) 로고를 다른 주소로 바꾸면 아이콘 정보를 지우고 예전 아이콘 파일도 삭제
   const swapped = await api('apiSaveTheme', tA, Object.assign({}, saved.theme, { logoUrl: 'https://logo.test/other.png' }));

@@ -59,6 +59,7 @@ export async function rowToPost(env, r) {
     p.sourceUri = (await dec(env, r.source_enc, 'post:' + id + ':uri')) || (/^https?:\/\//.test(legacy) ? legacy : '');
     if (!p.replyToId && r.source_reply) p.orphan = true;
     p.inFeed = String(r.visibility || '') !== 'direct' || p.mentions.length > 0; // 홈·프로필에 보이는 글(FEED_SQL과 같은 기준)
+    if (String(r.visibility || '') === 'direct') p.direct = true; // 마스토돈 DM(프로필에 고정할 수 없음)
   }
   return p;
 }
@@ -156,8 +157,9 @@ export async function apiBootstrap(c, token, client) {
     q(env, MY_THEME_SQL, th),
     q(env, SAVED_ROOTS_SQL, th),
     q(env, NPCS_SQL),
+    q(env, MY_PINS_SQL, th),
   ]);
-  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows, savedRows, npcRows] = c.extra;
+  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows, savedRows, npcRows, pinRows] = c.extra;
   const C = counterMap(cnt);
   const M = metaMap(meta);
   const remember = rememberSiteStmt(c, client, M.site_url);
@@ -176,6 +178,7 @@ export async function apiBootstrap(c, token, client) {
     plugRev: plugRevs(cnt),
     bookmarks: bmRows.map(r => Number(r.post_id)),
     savedThreads: savedRows.map(r => Number(r.r)),
+    pins: pinRows.map(r => Number(r.post_id)),
   };
 }
 
@@ -201,8 +204,43 @@ export async function apiUserPosts(c, token, userId, beforeId, au, kind) {
   const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
   if (kind === 'links') return userLinkPosts(c, token, userId, cur, auSql, auArgs);
   const mediaSql = kind === 'media' ? " AND media != ''" : '';
-  await auth(c, token, th => [q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, th, th, ...cur.args, lim)]);
-  return page(c, c.extra[0]);
+  // 글 탭 첫 쪽이면 고정한 글도 같이(고정한 순서: 최근에 고정한 것부터). 구분을 골랐으면 그 구분의 것만
+  const pinned = !kind && !Number(beforeId);
+  await auth(c, token, th => [
+    q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, th, th, ...cur.args, lim),
+    pinned ? q(c.env, `SELECT * FROM posts WHERE id IN (SELECT post_id FROM pins WHERE user_id = ?) AND user_id = ?${auSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}
+      ORDER BY (SELECT created_at FROM pins WHERE post_id = posts.id) DESC LIMIT ${PIN_MAX}`, userId, userId, ...auArgs, th, th) : null,
+  ].filter(Boolean));
+  const out = await page(c, c.extra[0]);
+  if (pinned) out.pinned = await decoratePosts(c, await rowsToPosts(c.env, c.extra[1]));
+  return out;
+}
+
+// ───── 프로필에 고정한 글(메인트) ─────
+const PIN_MAX = 5;
+const MY_PINS_SQL = 'SELECT n.post_id FROM sessions s JOIN pins n ON n.user_id = s.user_id JOIN posts p ON p.id = n.post_id WHERE s.token_hash = ? AND p.deleted = 0 ORDER BY n.created_at DESC';
+/** 내 글을 프로필 맨 위에 고정(on) / 해제. 내가 쓴 글만(NPC로 쓴 글·DM은 빼고), 한 사람에 PIN_MAX개까지 */
+export async function apiPinPost(c, token, postId, on) {
+  postId = Number(postId) || 0;
+  const env = c.env;
+  const me = await auth(c, token, th => [
+    q(env, 'SELECT id, user_id, deleted, npc, imported, visibility FROM posts WHERE id = ?', postId),
+    q(env, MY_PINS_SQL, th),
+  ]);
+  if (!on) {
+    await q(env, 'DELETE FROM pins WHERE post_id = ? AND user_id = ?', postId, me.id).run();
+    return { id: postId, on: false };
+  }
+  const r = c.extra[0][0];
+  if (!r || r.deleted) throw new Error('글을 찾을 수 없습니다.');
+  if (Number(r.user_id) !== me.id) throw new Error('내가 쓴 글만 프로필에 고정할 수 있습니다.');
+  if (Number(r.npc)) throw new Error('NPC로 쓴 글은 프로필에 고정할 수 없습니다.');
+  if (Number(r.imported) && String(r.visibility || '') === 'direct') throw new Error('다이렉트 메시지는 프로필에 고정할 수 없습니다.');
+  const mine = c.extra[1].map(x => Number(x.post_id));
+  if (mine.indexOf(postId) >= 0) return { id: postId, on: true };
+  if (mine.length >= PIN_MAX) throw new Error(`프로필에는 글을 ${PIN_MAX}개까지 고정할 수 있습니다. 고정한 글 하나를 해제한 뒤 다시 시도해 주세요.`);
+  await q(env, 'INSERT OR IGNORE INTO pins (post_id, user_id, created_at) VALUES (?, ?, ?)', postId, me.id, Date.now()).run();
+  return { id: postId, on: true };
 }
 /** 본문은 암호문이라 데이터베이스가 찾을 수 없어, 최근 글부터 조금씩 풀어 보며 고릅니다.
  *  다 못 채우면 어디까지 봤는지(cursor)와 함께 돌려주고, 화면이 이어서 부릅니다 */
@@ -905,6 +943,7 @@ export function clearPostStmts(env, postId, hadMedia) {
     q(env, 'DELETE FROM mentions WHERE post_id = ?', postId),
     q(env, 'DELETE FROM notif_hidden WHERE post_id = ?', postId),
     q(env, 'DELETE FROM bookmarks WHERE post_id = ?', postId),
+    q(env, 'DELETE FROM pins WHERE post_id = ?', postId),
   ];
 }
 

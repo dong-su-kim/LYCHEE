@@ -286,6 +286,10 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
   cursor: pointer;
 }
 .post + .post { border-top: 1px solid var(--rule); }
+/* 프로필에 고정한 글(메인트): 글 목록 위에 따로, 아래에 구분선 */
+.pin-feed { border-bottom: 1px solid var(--rule); }
+.pin-line { display: flex; align-items: center; gap: 4px; margin: -2px 0 3px; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.pin-line svg { width: 14px; height: 14px; flex: none; }
 .post.ln-top { border-top-color: transparent !important; }
 .post:hover { background: color-mix(in srgb, var(--sunk) 60%, var(--surface)); }
 .post.is-mention { background: color-mix(in srgb, var(--c) 6%, var(--surface)); }

@@ -109,11 +109,13 @@ const cssText = css.join('\n') + '\n';
 writeIfChanged(path.join(ROOT, 'public', 'plugins.js'), jsText);
 writeIfChanged(path.join(ROOT, 'public', 'plugins.css'), cssText);
 
-// index.html의 plugins.js·plugins.css 주소에 내용 해시를 붙여 브라우저가 새 묶음을 받게 합니다
-const v = crypto.createHash('sha256').update(jsText + cssText).digest('hex').slice(0, 10);
+// index.html의 plugins.js·plugins.css 주소에 각 파일 내용의 해시(?h=)를 붙여 브라우저가 새 묶음을 받게 합니다.
+// 서비스 워커는 받은 파일이 이 해시와 맞을 때만 저장합니다(배포가 퍼지는 사이 앞 판 파일이 굳지 않게). 예전 판의 ?v= 자리도 바꿉니다
+const h = text => crypto.createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 10);
+const hv = { js: h(jsText), css: h(cssText) };
 const idx = path.join(ROOT, 'public', 'index.html');
 if (fs.existsSync(idx)) {
-  const html = fs.readFileSync(idx, 'utf8').replace(/plugins\.(js|css)\?v=[A-Za-z0-9]*/g, (_, ext) => `plugins.${ext}?v=${v}`);
+  const html = fs.readFileSync(idx, 'utf8').replace(/plugins\.(js|css)\?[vh]=[A-Za-z0-9]*/g, (_, ext) => `plugins.${ext}?h=${hv[ext]}`);
   writeIfChanged(idx, html);
 }
 console.log(found.length ? `코드 플러그인 ${found.length}개를 묶었습니다: ${found.map(p => p.m.id).join(', ')}` : '코드 플러그인 없음(plugins/ 폴더가 비어 있습니다)');

@@ -1,9 +1,13 @@
 // 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
-const CACHE = 'rp-d116e509a4';
-const SHELL = ['./', 'index.html', 'app.js?v=d116e509a4', 'style.css?v=d116e509a4', 'config.js?v=d116e509a4', 'app.webmanifest', 'icons/icon-192.png'];
+const CACHE = 'rp-c83a7d48c3';
+const SHELL = ['./', 'index.html', 'app.js?h=4986376bb0', 'style.css?h=b9f3ccece5', 'config.js?v=c83a7d48c3', 'app.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
+  // 내용 해시가 붙은 파일은 해시를 확인하며 받습니다(배포가 퍼지는 사이 앞 판 파일이 굳지 않게)
+  e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => {
+    const m = /[?&]h=([0-9a-f]{10})$/.exec(u);
+    return (m ? fetchChecked(new Request(u), m[1]) : c.add(u)).catch(() => {});
+  }))).catch(() => {}).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
@@ -24,6 +28,14 @@ self.addEventListener('fetch', e => {
     if (res.ok && res.type === 'basic' && !res.redirected) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
     return res;
   };
+  // 내용 해시(?h=)가 붙은 화면 파일(app.js·style.css·plugins.js·plugins.css): 저장해 둔 것을 먼저 쓰고, 처음 받을 때는 내용이
+  // 해시와 맞는지 확인해서 맞을 때만 저장합니다. 배포가 퍼지는 사이 바로 앞 판의 파일이 오면(브라우저 캐시에 남은 것 포함)
+  // 브라우저 캐시를 건너뛰고 잠시 뒤 다시 받습니다. 끝내 맞지 않으면 저장하지 않아 다음에 열 때 다시 받습니다
+  const h = url.searchParams.get('h') || '';
+  if (/^[0-9a-f]{10}$/.test(h) && /\/(app\.js|style\.css|plugins\.js|plugins\.css)$/.test(url.pathname)) {
+    e.respondWith(caches.match(req).then(hit => hit || fetchChecked(req, h)));
+    return;
+  }
   // config.js는 사이트 주인이 직접 고치는 파일이라(판 번호는 그대로) 언제나 새로 받습니다
   if (/^[0-9a-f]{6,64}$/.test(url.searchParams.get('v') || '') && url.pathname.slice(-10) !== '/config.js') {
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(save)));
@@ -32,6 +44,21 @@ self.addEventListener('fetch', e => {
   e.respondWith(fetch(req).then(save).catch(() => caches.match(req).then(hit => hit || (req.mode === 'navigate' ? caches.match('index.html') : undefined))
     .then(hit => hit || Response.error())));
 });
+
+const sha10 = res => res.clone().arrayBuffer().then(b => crypto.subtle.digest('SHA-256', b))
+  .then(d => Array.from(new Uint8Array(d), x => x.toString(16).padStart(2, '0')).join('').slice(0, 10));
+const usable = res => res && res.ok && res.type === 'basic' && !res.redirected;
+async function fetchChecked(req, h) {
+  let res = await fetch(req);
+  for (let i = 0; i < 3 && usable(res); i++) {
+    if (await sha10(res) === h) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); return res; }
+    if (i) await new Promise(r => setTimeout(r, 1500 * i));
+    const again = await fetch(new Request(req.url, { cache: 'reload', credentials: 'same-origin' })).catch(() => null);
+    if (!again) break;
+    res = again;
+  }
+  return res;
+}
 
 // 알림 아이콘: 사이트 관리에 로고를 넣었으면 로고로 만든 아이콘(아직 없으면 로고. 화면이 열릴 때 적어 둠), 아니면 기본 아이콘
 // 알림 배지(안드로이드 상태 표시줄의 작은 단색 아이콘): 로고 윤곽으로 만든 배지가 있으면 그것, 아니면 기본 배지

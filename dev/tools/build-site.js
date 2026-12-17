@@ -22,13 +22,19 @@ const brandExtra = fs.readFileSync(__filename, 'utf8') +
 const version = crypto.createHash('sha256').update(css + js + read('Index.html') + brandExtra).digest('hex').slice(0, 10);
 // 프로그램 이름: Cloudflare(GitHub)판은 리치, 구글 시트(Apps Script)판은 리치 lite. 로고·색·아이콘은 같습니다
 const TITLE = CF_MODE ? '리치' : '리치 lite';
+// app.js·style.css는 주소에 그 파일 내용의 해시(?h=)를 붙입니다. 서비스 워커가 받은 파일이 그 해시와 맞을 때만 저장해서,
+// 배포가 퍼지는 사이 바로 앞 판의 파일을 받아도 그대로 굳지 않게 합니다(맞지 않으면 다시 받음)
+const hashOf = text => crypto.createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 10);
+const cssOut = minify(css, 'css');
+const jsOut = minify(CF_MODE ? js.replace("title: '리치 lite'", "title: '리치'") : js, 'js');
+const hCss = hashOf(cssOut), hJs = hashOf(jsOut);
 
 let html = read('Index.html')
   .replace(/\s*<base target="_top">/, '')
-  .replace(/<\?!= include\('Stylesheet'\); \?>/, `<link rel="stylesheet" href="style.css?v=${version}">`)
+  .replace(/<\?!= include\('Stylesheet'\); \?>/, `<link rel="stylesheet" href="style.css?h=${hCss}">`)
   .replace(/<\?= siteTitle \?>/g, TITLE)
   .replace(/\s*<script>window\.APP_CONFIG = <\?!= cfgJson \?>; window\.APP_THEME = <\?!= themeJson \?>;<\/script>/, '')
-  .replace(/<\?!= include\('JavaScript'\); \?>/, `<script src="config.js?v=${version}"></script>\n  <script src="app.js?v=${version}"></script>`)
+  .replace(/<\?!= include\('JavaScript'\); \?>/, `<script src="config.js?v=${version}"></script>\n  <script src="app.js?h=${hJs}"></script>`)
   .replace('<meta charset="utf-8">', [
     '<meta charset="utf-8">',
     '  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
@@ -52,14 +58,14 @@ let html = read('Index.html')
     '  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" data-default-href="icons/apple-touch-icon.png">',
   ].join('\n'));
 // 리치(GitHub판): 코드 플러그인 묶음(public/plugins.js·plugins.css)을 app.js보다 먼저 불러 둡니다.
-// 배포할 때 tools/build-plugins.mjs가 내용을 채우고 ?v= 를 내용 해시로 바꿉니다
+// 배포할 때 tools/build-plugins.mjs가 내용을 채우고 ?h= 를 각 파일의 내용 해시로 바꿉니다
 if (CF_MODE) {
-  html = html.replace(`<link rel="stylesheet" href="style.css?v=${version}">`, `<link rel="stylesheet" href="style.css?v=${version}">\n  <link rel="stylesheet" href="plugins.css?v=0">`)
-    .replace(`<script src="app.js?v=${version}"></script>`, `<script src="plugins.js?v=0"></script>\n  <script src="app.js?v=${version}"></script>`);
-  if (!html.includes('plugins.js?v=') || !html.includes('plugins.css?v=')) throw new Error('index.html에 플러그인 묶음 자리를 넣지 못했습니다');
+  html = html.replace(`<link rel="stylesheet" href="style.css?h=${hCss}">`, `<link rel="stylesheet" href="style.css?h=${hCss}">\n  <link rel="stylesheet" href="plugins.css?h=0">`)
+    .replace(`<script src="app.js?h=${hJs}"></script>`, `<script src="plugins.js?h=0"></script>\n  <script src="app.js?h=${hJs}"></script>`);
+  if (!html.includes('plugins.js?h=') || !html.includes('plugins.css?h=')) throw new Error('index.html에 플러그인 묶음 자리를 넣지 못했습니다');
 }
 if (/<\?/.test(html)) throw new Error('Apps Script 템플릿 표시가 남았습니다');
-for (const must of ['style.css?v=', 'config.js?v=', 'app.js?v=', CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest']) {
+for (const must of ['style.css?h=', 'config.js?v=', 'app.js?h=', CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest']) {
   if (!html.includes(must)) throw new Error('index.html에 ' + must + ' 가 없습니다');
 }
 
@@ -104,10 +110,14 @@ const manifest = {
 
 const sw = `// 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
 const CACHE = 'rp-${version}';
-const SHELL = ['./', 'index.html', 'app.js?v=${version}', 'style.css?v=${version}', 'config.js?v=${version}', '${CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest'}', 'icons/icon-192.png'];
+const SHELL = ['./', 'index.html', 'app.js?h=${hJs}', 'style.css?h=${hCss}', 'config.js?v=${version}', '${CF_MODE ? 'app.webmanifest' : 'manifest.webmanifest'}', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
+  // 내용 해시가 붙은 파일은 해시를 확인하며 받습니다(배포가 퍼지는 사이 앞 판 파일이 굳지 않게)
+  e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => {
+    const m = /[?&]h=([0-9a-f]{10})$/.exec(u);
+    return (m ? fetchChecked(new Request(u), m[1]) : c.add(u)).catch(() => {});
+  }))).catch(() => {}).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
@@ -128,6 +138,14 @@ self.addEventListener('fetch', e => {
     if (res.ok && res.type === 'basic' && !res.redirected) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
     return res;
   };
+  // 내용 해시(?h=)가 붙은 화면 파일(app.js·style.css·plugins.js·plugins.css): 저장해 둔 것을 먼저 쓰고, 처음 받을 때는 내용이
+  // 해시와 맞는지 확인해서 맞을 때만 저장합니다. 배포가 퍼지는 사이 바로 앞 판의 파일이 오면(브라우저 캐시에 남은 것 포함)
+  // 브라우저 캐시를 건너뛰고 잠시 뒤 다시 받습니다. 끝내 맞지 않으면 저장하지 않아 다음에 열 때 다시 받습니다
+  const h = url.searchParams.get('h') || '';
+  if (/^[0-9a-f]{10}$/.test(h) && /\\/(app\\.js|style\\.css|plugins\\.js|plugins\\.css)$/.test(url.pathname)) {
+    e.respondWith(caches.match(req).then(hit => hit || fetchChecked(req, h)));
+    return;
+  }
   // config.js는 사이트 주인이 직접 고치는 파일이라(판 번호는 그대로) 언제나 새로 받습니다
   if (/^[0-9a-f]{6,64}$/.test(url.searchParams.get('v') || '') && url.pathname.slice(-10) !== '/config.js') {
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(save)));
@@ -136,6 +154,21 @@ self.addEventListener('fetch', e => {
   e.respondWith(fetch(req).then(save).catch(() => caches.match(req).then(hit => hit || (req.mode === 'navigate' ? caches.match('index.html') : undefined))
     .then(hit => hit || Response.error())));
 });
+
+const sha10 = res => res.clone().arrayBuffer().then(b => crypto.subtle.digest('SHA-256', b))
+  .then(d => Array.from(new Uint8Array(d), x => x.toString(16).padStart(2, '0')).join('').slice(0, 10));
+const usable = res => res && res.ok && res.type === 'basic' && !res.redirected;
+async function fetchChecked(req, h) {
+  let res = await fetch(req);
+  for (let i = 0; i < 3 && usable(res); i++) {
+    if (await sha10(res) === h) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); return res; }
+    if (i) await new Promise(r => setTimeout(r, 1500 * i));
+    const again = await fetch(new Request(req.url, { cache: 'reload', credentials: 'same-origin' })).catch(() => null);
+    if (!again) break;
+    res = again;
+  }
+  return res;
+}
 
 // 알림 아이콘: 사이트 관리에 로고를 넣었으면 로고로 만든 아이콘(아직 없으면 로고. 화면이 열릴 때 적어 둠), 아니면 기본 아이콘
 // 알림 배지(안드로이드 상태 표시줄의 작은 단색 아이콘): 로고 윤곽으로 만든 배지가 있으면 그것, 아니면 기본 배지
@@ -249,8 +282,8 @@ ${CF_MODE ? `/plugins.js
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(path.join(OUT, 'icons'), { recursive: true });
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
-fs.writeFileSync(path.join(OUT, 'style.css'), minify(css, 'css'));
-fs.writeFileSync(path.join(OUT, 'app.js'), minify(CF_MODE ? js.replace("title: '리치 lite'", "title: '리치'") : js, 'js'));
+fs.writeFileSync(path.join(OUT, 'style.css'), cssOut);
+fs.writeFileSync(path.join(OUT, 'app.js'), jsOut);
 fs.writeFileSync(path.join(OUT, 'config.js'), CF_MODE ? configCf : config);
 // 템플릿 문자열 안의 역슬래시가 빠져 문법이 깨지는 일이 있어 올리기 전에 읽어 봅니다(실행하지 않고 문법만)
 try { new Function(sw); } catch (e) { throw new Error('sw.js 문법 오류: ' + e.message); }

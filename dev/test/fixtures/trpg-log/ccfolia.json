@@ -1,0 +1,6 @@
+{"messages":[
+ {"name":"로타르","text":"첫 대사입니다.","channel":"main","channelName":"メイン","color":"#e91e63","createdAt":1700000000000,"iconImage":"h1","type":"text"},
+ {"name":"엘레나","text":"CC<=50 【SAN】","channel":"main","channelName":"メイン","color":"#2196f3","createdAt":1700000001000,"extend":{"roll":{"result":"(1D100<=50) ＞ 96 ＞ 致命的失敗","fumble":true}}},
+ {"type":"system","name":"system","text":"[ 엘레나 ] SAN : 50 → 45","channel":"main","createdAt":1700000002000},
+ {"name":"로타르","text":"다음 날 이야기","channel":"main","channelName":"メイン","color":"#e91e63","createdAt":1700100000000,"iconImage":"h1"}
+],"images":{"h1":"https://storage.ccfolia-cdn.net/users/x/files/lothar.png"}}

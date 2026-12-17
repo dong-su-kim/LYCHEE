@@ -382,7 +382,7 @@ export async function apiExportPage(c, token, cursor) {
 }
 
 // ───── 통째 백업(암호문 그대로) → 구글 드라이브 ─────
-const BACKUP_TABLES = ['counters', 'meta', 'users', 'posts', 'mentions', 'notif_hidden', 'mention_done', 'import_likes', 'bookmarks', 'thread_saves', 'aus', 'npcs', 'scheduled', 'settings', 'media_files'];
+const BACKUP_TABLES = ['counters', 'meta', 'users', 'posts', 'mentions', 'notif_hidden', 'mention_done', 'import_likes', 'bookmarks', 'thread_saves', 'pins', 'aus', 'npcs', 'scheduled', 'settings', 'media_files'];
 
 function stamp() {
   const d = new Date(Date.now() + 9 * 3600e3); // 한국 시각

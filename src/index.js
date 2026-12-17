@@ -56,6 +56,7 @@ const API = {
   apiSaveThreadNote: posts.apiSaveThreadNote,
   apiSavedThreads: posts.apiSavedThreads,
   apiSaveThreadsBulk: posts.apiSaveThreadsBulk,
+  apiPinPost: posts.apiPinPost,
   apiUndoSaveThreadsBulk: posts.apiUndoSaveThreadsBulk,
   apiImportCount: posts.apiImportCount,
   apiSaveTheme,

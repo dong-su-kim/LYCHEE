@@ -6659,7 +6659,7 @@ function applyTheme(t) {
   if (S.theme) {
     const ic = themeIcons(S.theme);
     const saved = S.theme.logoUrl && SAFE_URL.test(S.theme.logoUrl) ? S.theme.logoUrl : '';
-    rememberBrand((ic && absUrl(iconUrl(ic, 'any-192'))) || saved, S.theme.siteTitle || CFG.title);
+    rememberBrand((ic && absUrl(iconUrl(ic, 'any-192'))) || saved, S.theme.siteTitle || CFG.title, (ic && absUrl(iconUrl(ic, BADGE))) || '');
   }
 }
 
@@ -6686,9 +6686,52 @@ const ICON_SET = CF ? { 'any-192': 192, 'any-512': 512, 'maskable-512': 512, 'ap
 /** 지금 로고로 만든 아이콘 정보. 로고가 바뀌었으면(저장 전 미리 보기 포함) null */
 function themeIcons(t) { return t && t.icons && t.logoUrl && t.icons.for === t.logoUrl ? t.icons : null; }
 function iconUrl(ic, kind) {
+  if (kind === BADGE) {
+    if (CF) return ic.badge === true && ic.v ? API_BASE + '/brand-icon/' + BADGE + '.png?v=' + encodeURIComponent(ic.v) : '';
+    return typeof ic.badge === 'string' && SAFE_URL.test(ic.badge) ? ic.badge : '';
+  }
   if (CF) return ic.v ? API_BASE + '/brand-icon/' + kind + '.png?v=' + encodeURIComponent(ic.v) : '';
   const u = kind === 'apple-180' ? ic.apple : ic.fav;
   return u && SAFE_URL.test(u) ? u : '';
+}
+// 알림 배지(안드로이드 상태 표시줄·알림 머리의 작은 단색 아이콘): 로고의 윤곽만 흰색으로. 윤곽을 뽑지 못하면 기본 배지
+const BADGE = 'badge-96';
+/** 로고 그림 → 배지 PNG(data URL). 투명한 로고는 투명도 그대로, 배경이 있는 로고는 모서리 색과 다른 곳만. 알아보기 어려우면 null */
+function drawBadge(img) {
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  if (!W || !H) return null;
+  const n = 96, c = document.createElement('canvas');
+  c.width = c.height = n;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingEnabled = true;
+  x.imageSmoothingQuality = 'high';
+  const k = Math.min(n * 0.9 / W, n * 0.9 / H);
+  x.drawImage(img, (n - W * k) / 2, (n - H * k) / 2, W * k, H * k);
+  const d = x.getImageData(0, 0, n, n), px = d.data;
+  // 그림 안의 투명한 곳(모서리 쪽)이 있으면 투명도로, 아니면 바탕색(네 모서리)과의 차이로 윤곽을 잡음
+  const m = Math.round(n * 0.05) + 1, a0 = (W * k < n - 2 * m && H * k < n - 2 * m) ? null : 1;
+  let transparent = 0, total = 0;
+  for (let i = 3; i < px.length; i += 4) { if (px[i] > 0) { total++; if (px[i] < 250) transparent++; } }
+  const useAlpha = transparent > total * 0.02 || a0 === null;
+  let bg = null;
+  if (!useAlpha) {
+    const at = (cx, cy) => { const i = (cy * n + cx) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+    const cs = [at(m, m), at(n - 1 - m, m), at(m, n - 1 - m), at(n - 1 - m, n - 1 - m)];
+    bg = [0, 1, 2].map(j => cs.reduce((s2, q) => s2 + q[j], 0) / 4);
+    if (cs.some(q => Math.hypot(q[0] - bg[0], q[1] - bg[1], q[2] - bg[2]) > 40)) return null; // 모서리 색이 제각각이면(사진 등) 윤곽을 알 수 없음
+  }
+  let on = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    let a = px[i + 3];
+    if (bg) { const dist = Math.hypot(px[i] - bg[0], px[i + 1] - bg[1], px[i + 2] - bg[2]); a = Math.round(Math.max(0, Math.min(1, (dist - 36) / 54)) * 255); }
+    px[i] = px[i + 1] = px[i + 2] = 255;
+    px[i + 3] = a;
+    if (a > 127) on++;
+  }
+  const r = on / (n * n);
+  if (r < 0.04 || r > 0.78) return null; // 거의 비었거나 거의 꽉 차면(네모로만 보임) 기본 배지
+  x.putImageData(d, 0, 0);
+  return c.toDataURL('image/png');
 }
 function absUrl(u) { try { return u ? new URL(u, location.href).href : ''; } catch (e) { return ''; } }
 /** 홈 화면 아이콘 배경: 사이트 기본 꾸미기의 배경색(자동이면 밝은 바탕) */
@@ -6734,10 +6777,11 @@ function drawIcons(img, bg, kinds) {
   });
   return out;
 }
-/** 지금 로고로 만든 아이콘이 없으면 만들어 서버에 맡깁니다. force: 사이트 관리를 저장한 직후(실패했던 것도 다시) */
+/** 지금 로고로 만든 아이콘이 없으면(또는 알림 배지를 아직 만들어 보지 않았으면) 만들어 서버에 맡깁니다. force: 사이트 관리를 저장한 직후(실패했던 것도 다시) */
 async function ensureBrandIcons(force) {
   const t = S.theme;
-  if (!STATIC || !(S.token || ADM.on) || !t || !t.logoUrl || !SAFE_URL.test(t.logoUrl) || themeIcons(t)) return;
+  const have = themeIcons(t);
+  if (!STATIC || !(S.token || ADM.on) || !t || !t.logoUrl || !SAFE_URL.test(t.logoUrl) || (have && have.badge !== undefined)) return;
   if (!force && S.iconTry === t.logoUrl) return; // 접속마다 한 번만 시도
   S.iconTry = t.logoUrl;
   try {
@@ -6745,7 +6789,9 @@ async function ensureBrandIcons(force) {
     const img = f ? await loadImageEl(f) : await loadImageSrc(await call('apiLogoImage', S.token));
     if (S.theme.logoUrl !== t.logoUrl) return;
     const bg = iconBg(S.theme);
-    gotBrandIcons(await call('apiSetBrandIcons', S.token, { logo: t.logoUrl, bg, icons: drawIcons(img, bg, ICON_SET) }));
+    let badge = null;
+    try { badge = drawBadge(img); } catch (e) { badge = null; }
+    gotBrandIcons(await call('apiSetBrandIcons', S.token, { logo: t.logoUrl, bg, icons: drawIcons(img, bg, ICON_SET), badge }));
   } catch (e) {
     console.warn('로고로 아이콘을 만들지 못했습니다(로고를 그대로 씁니다).', e);
   }
@@ -6757,13 +6803,13 @@ function gotBrandIcons(r) {
   if (S.themeDraft) S.themeDraft.icons = clone(r.theme.icons || null);
   applyTheme(S.view && isThemeEditor(S.view.name) && S.themeDraft ? S.themeDraft : shownTheme());
 }
-/** 앱 알림 아이콘에 쓰도록 서비스 워커 저장소에 로고를 적어 둡니다(바뀌었을 때만) */
-function rememberBrand(logo, title) {
+/** 앱 알림 아이콘·배지에 쓰도록 서비스 워커 저장소에 로고로 만든 아이콘 주소를 적어 둡니다(바뀌었을 때만) */
+function rememberBrand(logo, title, badge) {
   if (!STATIC || !('caches' in window)) return;
-  const key = logo + '\n' + title;
+  const key = logo + '\n' + title + '\n' + badge;
   if (S.brandSaved === key) return;
   S.brandSaved = key;
-  caches.open('lychee-meta').then(c => c.put('brand', new Response(JSON.stringify({ logo, title })))).catch(() => {});
+  caches.open('lychee-meta').then(c => c.put('brand', new Response(JSON.stringify({ logo, title, badge })))).catch(() => {});
 }
 
 // ───────────── 사이트 꾸미기와 내 꾸미기 ─────────────
@@ -7028,6 +7074,9 @@ function renderThemeForm() {
       ${imgField('logo-url', 'logo', d.logoUrl, 'logo-prev', '또는 로고 이미지 주소 (https://…)')}
       <label>사이트 이름 <small>비워 두면 ‘${esc(CFG.title)}’</small><input name="site-title" maxlength="30" value="${esc(d.siteTitle)}"></label>
       <label class="check"><input type="checkbox" name="show-title"${d.showTitle !== false ? ' checked' : ''}><span>로고를 넣었을 때 사이트 이름도 함께 표시</span></label>
+      <p class="hint-line">${CF
+        ? '로고는 브라우저 탭, 설치한 앱, 앱 알림의 아이콘에도 쓰입니다. 이미 설치한 앱의 아이콘은 바로 바뀌지 않습니다. 안드로이드(크롬)는 앱을 다시 열 때 새 아이콘을 확인하고 사용자가 확인하면 바뀌며, 아이폰·아이패드는 홈 화면에서 지우고 다시 추가해야 바뀝니다.'
+        : '로고는 브라우저 탭, 앱 알림, 아이폰 홈 화면 아이콘에도 쓰입니다(안드로이드에 설치한 앱은 기본 아이콘). 아이폰·아이패드는 홈 화면에 추가할 때의 아이콘을 계속 쓰므로, 로고를 바꾸면 지우고 다시 추가해야 바뀝니다.'}</p>
 
       <h3>글꼴 추가</h3>
       <p class="hint-line">추가한 글꼴은 두 사람 모두 꾸미기에서 고를 수 있습니다.</p>

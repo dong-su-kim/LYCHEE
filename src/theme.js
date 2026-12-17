@@ -12,6 +12,8 @@ const THEME_COLOR_KEYS = ['bg', 'surface', 'ink', 'muted', 'accent', 'rule'];
 /** 로고로 만든 아이콘의 종류와 크기(px). 그림은 화면이 그려 apiSetBrandIcons로 보내고 meta 'brand_icon:<종류>'에 둡니다 */
 export const ICON_KINDS = { 'any-192': 192, 'any-512': 512, 'maskable-512': 512, 'apple-180': 180 };
 export const iconMetaKey = kind => 'brand_icon:' + kind;
+/** 알림 배지(로고 윤곽, 흰색 96px). 로고로 윤곽을 뽑지 못하면 만들지 않음(icons.badge = false) */
+export const BADGE_KIND = 'badge-96';
 
 export function themeDefault() {
   return {
@@ -98,7 +100,7 @@ export function sanitizeTheme(t) {
   // 로고로 만든 아이콘: 지금 로고로 만든 것만 남깁니다(값은 서버가 apiSetBrandIcons에서만 정함)
   const ic = t.icons;
   out.icons = ic && typeof ic === 'object' && out.logoUrl && ic.for === out.logoUrl && /^[0-9a-f]{12}$/.test(String(ic.v || '')) && hex(ic.bg)
-    ? { for: out.logoUrl, v: String(ic.v), bg: hex(ic.bg) } : null;
+    ? Object.assign({ for: out.logoUrl, v: String(ic.v), bg: hex(ic.bg) }, typeof ic.badge === 'boolean' ? { badge: ic.badge } : {}) : null;
   const bg = t.bg || {};
   out.bg = {
     url: cssUrl(bg.url, '배경 이미지 주소'),
@@ -179,7 +181,7 @@ export async function apiSaveTheme(c, token, theme) {
   clean.icons = stored.icons && stored.icons.for === clean.logoUrl ? stored.icons : null;
   const json = JSON.stringify(clean);
   if (json.length > 8500) throw new Error('꾸미기 설정이 너무 깁니다. 추가한 글꼴 수나 주소 길이를 줄여 주세요.');
-  const drop = stored.icons && !clean.icons ? Object.keys(ICON_KINDS).map(k => delMetaStmt(c.env, iconMetaKey(k))) : [];
+  const drop = stored.icons && !clean.icons ? Object.keys(ICON_KINDS).concat(BADGE_KIND).map(k => delMetaStmt(c.env, iconMetaKey(k))) : [];
   // 변경 번호도 올려 상대 화면이 바로 받아 가게 합니다(실시간 신호)
   const [, v, rev] = await batch(c.env, [
     setMetaStmt(c.env, 'theme', json),

@@ -2,8 +2,8 @@
 // 로그인 화면에도 보이는 정보(사이트 이름·로고)만 씁니다.
 // 아이콘은 화면이 로고로 그려 보낸 것(정사각형에 맞추고, 투명한 로고는 홈 화면용만 사이트 배경색을 깔아 줌)을 이 서버 주소로 줍니다.
 // 아직 없으면(로고 주소를 직접 입력해 그리지 못한 경우 등) 예전처럼 정사각형 144px 이상인 로고만 그대로 씁니다.
-import { readTheme, ICON_KINDS, iconMetaKey } from './theme.js';
-import { getMeta, setMetaStmt, q, batch, takeRate, BUMP_REV } from './db.js';
+import { readTheme, ICON_KINDS, iconMetaKey, BADGE_KIND } from './theme.js';
+import { getMeta, setMetaStmt, delMetaStmt, q, batch, takeRate, BUMP_REV } from './db.js';
 import { b64enc, b64dec, concat, utf8, sha256, hex } from './crypto.js';
 
 const DEFAULT_ICONS = [
@@ -16,7 +16,7 @@ const READ_MAX = 256 * 1024;       // 크기는 파일 앞부분에 있으므로
 const LOGO_MAX = 4 * 1024 * 1024;  // 아이콘을 그리려고 로고를 통째로 받을 때
 const ICON_MAX = 900 * 1024;       // 아이콘 한 장
 /** 만든 아이콘이 아직 없을 때 대신 주는 기본 아이콘 */
-const ICON_FALLBACK = { 'any-192': 'icons/icon-192.png', 'any-512': 'icons/icon-512.png', 'maskable-512': 'icons/maskable-512.png', 'apple-180': 'icons/apple-touch-icon.png' };
+const ICON_FALLBACK = { 'any-192': 'icons/icon-192.png', 'any-512': 'icons/icon-512.png', 'maskable-512': 'icons/maskable-512.png', 'apple-180': 'icons/apple-touch-icon.png', [BADGE_KIND]: 'icons/badge-72.png' };
 
 /** 이미지 파일 앞부분 → { type, w, h } (PNG·JPEG·GIF·WebP). 모르면 null */
 export function imageSize(b) {
@@ -140,7 +140,7 @@ export async function appManifest(env, ctx) {
 export async function brandIconGet(req, env, kind) {
   const url = new URL(req.url);
   const [t, b64] = await Promise.all([readTheme(env), getMeta(env, iconMetaKey(kind))]);
-  if (!t.icons || !b64) return Response.redirect(new URL('/' + ICON_FALLBACK[kind], url).toString(), 302);
+  if (!t.icons || !b64 || (kind === BADGE_KIND && t.icons.badge !== true)) return Response.redirect(new URL('/' + ICON_FALLBACK[kind], url).toString(), 302);
   const body = b64dec(b64);
   return new Response(req.method === 'HEAD' ? null : body, {
     headers: {
@@ -166,7 +166,7 @@ export async function apiLogoImage(c, token) {
 }
 
 /**
- * 로고로 만든 아이콘 저장. p: { logo: 로고 주소, bg: '#rrggbb', icons: { 'any-192': 'data:image/png;base64,…', … } }
+ * 로고로 만든 아이콘 저장. p: { logo: 로고 주소, bg: '#rrggbb', icons: { 'any-192': 'data:image/png;base64,…', … }, badge: 알림 배지(96px PNG) 또는 null }
  * 그사이 로고가 바뀌었으면 사이트 꾸미기에는 붙이지 않습니다(새 로고로 다시 만들어 보냄)
  */
 export async function apiSetBrandIcons(c, token, p) {
@@ -186,10 +186,23 @@ export async function apiSetBrandIcons(c, token, p) {
     if (!info || info.type !== 'image/png' || info.w !== size || info.h !== size) throw new Error('아이콘 이미지가 올바르지 않습니다.');
     bytes[kind] = b;
   }
+  // 알림 배지: 화면이 로고 윤곽을 뽑았을 때만(없으면 기본 배지)
+  let badge = null;
+  if (p.badge != null && p.badge !== '') {
+    const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(p.badge));
+    const b = m && m[1].length <= 200 * 1024 ? b64dec(m[1]) : null;
+    const info = b ? imageSize(b) : null;
+    if (!info || info.type !== 'image/png' || info.w !== 96 || info.h !== 96) throw new Error('알림 배지 이미지가 올바르지 않습니다.');
+    badge = b;
+  }
+  // 판 번호는 앱 아이콘만으로(배지만 더해도 설치한 앱의 아이콘 주소가 바뀌지 않게: 크롬은 아이콘 주소가 바뀌면 업데이트를 묻습니다)
   const v = hex(await sha256(concat(...Object.values(bytes), utf8(bg)))).slice(0, 12);
+  // badge: true(만듦) · false(로고로 윤곽을 뽑지 못함). 배지를 모르는 예전 화면이 보낸 것이면 비워 두어 새 화면이 한 번 만들게 함
   const icons = { for: theme.logoUrl, v, bg };
+  if (p.badge !== undefined) icons.badge = !!badge;
   const res = await batch(c.env, [
     ...Object.keys(bytes).map(k => setMetaStmt(c.env, iconMetaKey(k), b64enc(bytes[k]))),
+    badge ? setMetaStmt(c.env, iconMetaKey(BADGE_KIND), b64enc(badge)) : delMetaStmt(c.env, iconMetaKey(BADGE_KIND)),
     // 다른 값은 건드리지 않고 아이콘만, 로고가 그대로일 때만
     q(c.env, "UPDATE meta SET v = json_set(v, '$.icons', json(?)) WHERE k = 'theme' AND json_extract(v, '$.logoUrl') = ?", JSON.stringify(icons), theme.logoUrl),
     q(c.env, "UPDATE counters SET n = n + 1 WHERE k = 'theme_v' RETURNING n"),

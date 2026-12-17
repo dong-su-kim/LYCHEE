@@ -2,6 +2,7 @@
 // 쓰는 법: node tools/plugin-get.mjs <원본> [카탈로그 주소]
 //   <원본>: 카탈로그 id(예: poll) · 카탈로그 주소#id(예: https://github.com/계정/저장소#poll)
 //           · plugin.json 주소 · 플러그인 폴더 주소 · GitHub 폴더 주소(https://github.com/계정/저장소/tree/main/plugins/poll)
+//           · all(카탈로그의 코드 플러그인 모두. tools/plugin-get-all.mjs)
 //   카탈로그 id만 주고 카탈로그 주소를 안 주면 wrangler.toml의 PLUGIN_CATALOG를 씁니다
 // 카탈로그로 받으면 카탈로그(index.json)에 적힌 파일별 sha256과 받은 파일을 맞춰 보고, 다르면 설치하지 않습니다.
 // 폴더 주소로 받거나 카탈로그에 해시가 없으면 맞춰 볼 수 없어 그렇다고 알립니다.
@@ -60,6 +61,12 @@ function catalogFromToml() {
 
 const src = String(process.argv[2] || '').trim();
 if (!src) fail('카탈로그 id나 플러그인 폴더 주소를 넣어 주세요.');
+// all(또는 모두): 카탈로그의 코드 플러그인을 모두(tools/plugin-get-all.mjs). 예전에 만든 '플러그인 설치' 워크플로에서도 쓸 수 있게
+if (/^(all|모두|\*)$/i.test(src)) {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'tools/plugin-get-all.mjs'), ...process.argv.slice(3)], { cwd: ROOT, stdio: 'inherit' });
+  process.exit(r.status == null ? 1 : r.status);
+}
 let base;
 let cat = '', pid = '', want = null;
 const hashed = /^(https?:\/\/[^\s#]+)#([a-z0-9][a-z0-9-]{1,38}[a-z0-9])$/.exec(src);

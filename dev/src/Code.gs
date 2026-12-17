@@ -3503,7 +3503,12 @@ function cleanIcons_(ic, logoUrl) {
   if (!ic || typeof ic !== 'object' || !logoUrl || ic.for !== logoUrl || !/^#[0-9a-f]{6}$/.test(String(ic.bg || ''))) return null;
   try {
     const fav = cssUrl_(ic.fav, '아이콘 주소'), apple = cssUrl_(ic.apple, '아이콘 주소');
-    return fav && apple ? { for: logoUrl, bg: String(ic.bg), fav: fav, apple: apple } : null;
+    if (!fav || !apple) return null;
+    const out = { for: logoUrl, bg: String(ic.bg), fav: fav, apple: apple };
+    // 알림 배지: 주소(만듦) 또는 false(로고로 윤곽을 뽑지 못해 기본 배지). 없으면 아직 만들어 보지 않음
+    if (ic.badge === false) out.badge = false;
+    else if (typeof ic.badge === 'string') { const b = cssUrl_(ic.badge, '아이콘 주소'); if (b) out.badge = b; }
+    return out;
   } catch (e) {
     return null;
   }
@@ -3539,7 +3544,7 @@ function ownImageFile_(url, prefix) {
 }
 
 function dropIconFiles_(ic) {
-  [ic && ic.fav, ic && ic.apple].forEach(function (u) {
+  [ic && ic.fav, ic && ic.apple, ic && typeof ic.badge === 'string' ? ic.badge : ''].forEach(function (u) {
     const f = ownImageFile_(u, 'icon_');
     if (f) { try { deleteForever_(f); } catch (e) { /* 그대로 둠 */ } }
   });
@@ -3565,7 +3570,7 @@ function apiLogoImage(token) {
   return 'data:' + type + ';base64,' + Utilities.base64Encode(bytes);
 }
 
-/** 로고로 만든 아이콘 저장. p: { logo: 로고 주소, bg: '#rrggbb', icons: { 'any-192': 'data:image/png;base64,…', 'apple-180': … } } */
+/** 로고로 만든 아이콘 저장. p: { logo: 로고 주소, bg: '#rrggbb', icons: { 'any-192': 'data:image/png;base64,…', 'apple-180': … }, badge: 알림 배지(96px PNG) 또는 null } */
 function apiSetBrandIcons(token, p) {
   const me = auth_(token);
   takeRate_('brand_' + me.id, 20, 3600);
@@ -3583,6 +3588,14 @@ function apiSetBrandIcons(token, p) {
     if (!size || size.w !== ICON_KINDS[kind] || size.h !== ICON_KINDS[kind]) throw new Error('아이콘 이미지가 올바르지 않습니다.');
     bytes[kind] = b;
   });
+  // 알림 배지: 화면이 로고 윤곽을 뽑았을 때만(없으면 기본 배지)
+  if (p.badge != null && p.badge !== '') {
+    const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(p.badge));
+    const b = m && m[1].length < 280000 ? Utilities.base64Decode(m[1]) : null;
+    const size = b ? pngSize_(b) : null;
+    if (!size || size.w !== 96 || size.h !== 96) throw new Error('알림 배지 이미지가 올바르지 않습니다.');
+    bytes['badge-96'] = b;
+  }
   const folder = folder_('IMAGE_FOLDER_ID', CONFIG.IMAGE_FOLDER_NAME);
   const made = [];
   const urls = {};
@@ -3598,6 +3611,8 @@ function apiSetBrandIcons(token, p) {
     throw new Error('아이콘을 드라이브에 저장하지 못했습니다. 이 구글 계정은 링크 공개 공유가 막혀 있을 수 있습니다.');
   }
   const icons = { for: theme.logoUrl, bg: bg, fav: urls['any-192'], apple: urls['apple-180'] };
+  // badge: 주소(만듦) · false(로고로 윤곽을 뽑지 못함). 배지를 모르는 예전 화면이 보낸 것이면 비워 두어 새 화면이 한 번 만들게 함
+  if (p.badge !== undefined) icons.badge = urls['badge-96'] || false;
   let old = null, stale = false;
   const out = withLock_(function () {
     const props = props_();

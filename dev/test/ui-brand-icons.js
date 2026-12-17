@@ -37,6 +37,7 @@ const LOGO2 = 'https://logo.test/solid.png';
   check('크기가 다르면 거절', /아이콘 이미지가 올바르지/.test(await apiErr('apiSetBrandIcons', tA, { logo: LOGO, bg: '#ffffff', icons: Object.assign({}, good, { 'apple-180': png(192) }) })));
   check('PNG가 아니면 거절', /아이콘 이미지가 올바르지/.test(await apiErr('apiSetBrandIcons', tA, { logo: LOGO, bg: '#ffffff', icons: Object.assign({}, good, { 'any-192': 'data:image/png;base64,' + Buffer.from('<svg/>').toString('base64') }) })));
   check('배경색 형식 검사', /배경색/.test(await apiErr('apiSetBrandIcons', tA, { logo: LOGO, bg: 'red', icons: good })));
+  check('알림 배지 크기·형식 검사', /알림 배지 이미지가 올바르지/.test(await apiErr('apiSetBrandIcons', tA, { logo: LOGO, bg: '#ffffff', icons: good, badge: good['any-192'] })));
   check('로그인 없이 거절', !!(await apiErr('apiSetBrandIcons', 'nope', { logo: LOGO, bg: '#ffffff', icons: good })));
   check('로고를 받지 못하면 알아볼 수 있는 안내', /로고 이미지를 받지 못했습니다/.test(await apiErr('apiLogoImage', tA)));
   let m = await manifest();
@@ -99,6 +100,23 @@ const LOGO2 = 'https://logo.test/solid.png';
   const th = await api('apiPublic');
   check('사이트 꾸미기에 아이콘 정보', th.theme.icons && th.theme.icons.for === LOGO && th.theme.icons.v === v && th.theme.icons.bg === '#e6eee8', th.theme.icons);
 
+  // 3b) 알림 배지(안드로이드 상태 표시줄의 작은 단색 아이콘): 로고 윤곽만 흰색으로
+  check('알림 배지도 만듦', th.theme.icons.badge === true, th.theme.icons);
+  check('앱 알림 배지 주소도 서비스 워커에(전체 주소)', brand && /^http:\/\/127\.0\.0\.1:8787\/brand-icon\/badge-96\.png\?v=/.test(brand.badge || ''), brand);
+  const bd = await px(BASE + 'brand-icon/badge-96.png?v=' + v, [[0.02, 0.02], [0.5, 0.5]]);
+  check('배지: 96px, 로고 윤곽은 흰색, 바깥은 투명', bd.w === 96 && bd.h === 96 && bd.p[0][3] === 0 && bd.p[1].slice(0, 3).join() === '255,255,255' && bd.p[1][3] > 200, bd);
+  // 배지를 모르던 예전 판으로 만든 아이콘: 한 번만 다시 만들고, 설치 앱 아이콘 주소(판)는 그대로(크롬이 업데이트를 묻지 않게)
+  sql("UPDATE meta SET v = json_remove(v, '$.icons.badge') WHERE k = 'theme'");
+  sql("DELETE FROM meta WHERE k = 'brand_icon:badge-96'");
+  const r404 = await fetch(BASE + 'brand-icon/badge-96.png?v=' + v, { redirect: 'manual' });
+  check('배지가 없으면 기본 배지로 넘김', r404.status === 302 && /\/icons\/badge-72\.png$/.test(r404.headers.get('location') || ''), r404.status);
+  logoCalls = 0;
+  await P.goto(BASE);
+  await P.waitForSelector('#feed');
+  let th2 = null;
+  for (let i = 0; i < 30; i++) { th2 = await api('apiPublic'); if (th2.theme.icons && th2.theme.icons.badge === true) break; await new Promise(r => setTimeout(r, 500)); }
+  check('예전 아이콘이면 배지를 한 번 만들고 설치 앱 아이콘 판은 그대로', th2.theme.icons.badge === true && th2.theme.icons.v === v && logoCalls === 1, [th2.theme.icons, logoCalls]);
+
   // 4) 사이트 관리를 저장해도(로고 그대로) 아이콘 유지, 화면이 보낸 아이콘 정보는 무시
   let saved = await api('apiSaveTheme', tA, Object.assign({}, th.theme, { siteTitle: '성문 기록 2', icons: { for: LOGO, v: 'ffffffffffff', bg: '#000000' } }));
   check('로고가 그대로면 아이콘 유지(화면이 보낸 값은 무시)', saved.theme.icons && saved.theme.icons.v === v && saved.theme.icons.bg === '#e6eee8', saved.theme.icons);
@@ -124,6 +142,9 @@ const LOGO2 = 'https://logo.test/solid.png';
   check('배경이 있는 정사각형 로고는 아이폰 아이콘을 꽉 채움', ap2.p[0].join() === '30,80,200,255' && ap2.p[1].join() === '255,255,255,255', ap2);
   const any2 = await px(BASE + 'brand-icon/any-192.png?v=' + v2, [[0.02, 0.02]]);
   check('탭 아이콘도 로고 그대로', any2.p[0].join() === '30,80,200,255', any2);
+  const th3 = await api('apiPublic');
+  const bd2 = await px(BASE + 'brand-icon/badge-96.png?v=' + v2, [[0.1, 0.1], [0.5, 0.5]]);
+  check('배경이 있는 로고의 배지: 바탕색(모서리 색)과 다른 곳만 흰색', th3.theme.icons.badge === true && bd2.p[0][3] === 0 && bd2.p[1].slice(0, 3).join() === '255,255,255' && bd2.p[1][3] > 200, [th3.theme.icons, bd2]);
 
   // 6) 사이트 관리에서 로고 주소를 고치는 중(저장 전)에는 미리 보기로 로고 그대로
   await P.evaluate(() => { location.hash = '#/siteadmin'; });

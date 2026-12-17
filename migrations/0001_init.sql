@@ -145,6 +145,14 @@ CREATE TABLE IF NOT EXISTS thread_saves (
 );
 CREATE INDEX IF NOT EXISTS thread_saves_time ON thread_saves (user_id, created_at);
 
+-- 프로필에 고정한 글(메인트): 내가 쓴 글만, 한 사람에 몇 개까지(posts.js PIN_MAX)
+CREATE TABLE IF NOT EXISTS pins (
+  post_id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pins_user ON pins (user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS aus (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,                      -- 암호문

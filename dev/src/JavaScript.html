@@ -171,6 +171,7 @@ const S = {
   usersSig: '',
   posts: new Map(),
   kids: new Map(),
+  feedOpen: new Set(), // 홈에서 접힌 가운데를 펼친 타래(첫 글 번호)
   home: { ids: [], hasMore: false, loading: false, loaded: true },
   lists: {},
   aus: new Map(),
@@ -910,12 +911,18 @@ function arrangeFeed(list) {
 }
 function linkLines(list) {
   if (!list) return;
-  if (list.id === 'feed') arrangeFeed(list);
-  const els = $$(':scope > .post', list);
-  els.forEach(el => el.classList.remove('ln-top', 'ln-bottom'));
-  // 바로 위 칸이 같은 타래의 글인지(th-cont): 스킨이 '어느 게시물의 댓글'인지 보여 줄지 정할 때 씁니다
-  els.forEach((el, i) => {
-    const p = S.posts.get(+el.dataset.id), q = i ? S.posts.get(+els[i - 1].dataset.id) : null;
+  const isFeed = list.id === 'feed';
+  if (isFeed) {
+    $$(':scope > .feed-fold', list).forEach(el => el.remove());
+    arrangeFeed(list);
+  }
+  const all = $$(':scope > .post', list);
+  all.forEach(el => el.classList.remove('ln-top', 'ln-bottom', 'fold-hid'));
+  const folds = isFeed ? foldFeed(all) : [];
+  const els = all.filter(el => !el.classList.contains('fold-hid'));
+  // 바로 위 칸이 같은 타래의 글인지(th-cont): 스킨이 '어느 게시물의 댓글'인지 보여 줄지 정할 때 씁니다(접혀 숨은 칸도 포함)
+  all.forEach((el, i) => {
+    const p = S.posts.get(+el.dataset.id), q = i ? S.posts.get(+all[i - 1].dataset.id) : null;
     el.classList.toggle('th-cont', !!(p && q && (q.rootId || q.id) === (p.rootId || p.id)));
   });
   for (let i = 0; i < els.length - 1; i++) {
@@ -927,7 +934,40 @@ function linkLines(list) {
       els[i + 1].classList.add('ln-top');
     }
   }
+  // 접은 자리: 위아래 글을 접힌 줄로 잇습니다
+  folds.forEach(([a, b]) => { a.classList.add('ln-bottom'); b.classList.add('ln-top'); });
 }
+/** 홈: 한 타래의 글이 4개 이상 이어지면 첫 글과 마지막 두 글만 두고 가운데를 접습니다(트위터·마스토돈처럼).
+ *  접힌 줄을 누르면 그 타래는 이번 접속 동안 펼쳐 둡니다. 돌려주는 값: 접힌 줄 위아래 글 칸의 짝 */
+const FOLD_MIN = 4;
+function foldFeed(els) {
+  const out = [];
+  for (let i = 0; i < els.length;) {
+    const root = rootOfEl(els[i]);
+    let j = i + 1;
+    while (root && j < els.length && rootOfEl(els[j]) === root) j++;
+    if (root && j - i >= FOLD_MIN && !S.feedOpen.has(root)) {
+      const hide = els.slice(i + 1, j - 2);
+      hide.forEach(el => el.classList.add('fold-hid'));
+      const a = els[i], b = els[j - 2];
+      const sk = / skin-(?!card(?:\s|$))([a-z0-9-]+)/.exec(' ' + a.className);
+      b.insertAdjacentHTML('beforebegin', `<button type="button" class="feed-fold" data-act="feed-unfold" data-root="${root}"${sk ? ` data-skin="${sk[1]}"` : ''}><span>이어진 글 ${hide.length}개 더 보기</span></button>`);
+      out.push([a, b]);
+    }
+    i = j;
+  }
+  return out;
+}
+/** 접힌 가운데를 펼칩니다. 단추가 사라지므로 처음 드러난 글로 초점을 옮깁니다 */
+function unfoldFeed(btn) {
+  const list = btn.closest('.feed');
+  const first = btn.parentNode && $$(':scope > .post.fold-hid', list).find(el => rootOfEl(el) === +btn.dataset.root);
+  S.feedOpen.add(+btn.dataset.root);
+  linkLines(list);
+  const f = first && first.querySelector('button, a[href]');
+  if (f) f.focus({ preventScroll: true });
+}
+function rootOfEl(el) { const p = S.posts.get(+el.dataset.id); return p ? (p.rootId || p.id) : 0; }
 
 /** 목록에 글을 번호 순서대로 넣거나 바꿉니다 */
 function placePost(list, p, order, allowInsert, ctx) {
@@ -9388,6 +9428,7 @@ function onAct(act, el) {
     case 'close': return closeModal();
     case 'reply': return replyTo(id);
     case 'thread': closeModal(); return go('thread', { id });
+    case 'feed-unfold': return unfoldFeed(el);
     case 'profile': {
       closeModal();
       if (+el.dataset.uid === BOT_ID) return botInfo();

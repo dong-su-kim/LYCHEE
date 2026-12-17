@@ -3355,6 +3355,7 @@ function themeDefault_() {
       ui: { font: 'ibm-plex', size: 15, track: 0 },
       display: { font: 'gowun-batang' },
     },
+    shape: { round: 100 }, // 모서리 둥글기(%): 0 각지게, 100 리치 기본, 200 두 배
   };
 }
 
@@ -3456,6 +3457,8 @@ function sanitizeTheme_(t) {
     },
     display: { font: fontOk(d.font) ? d.font : D.type.display.font },
   };
+  const sh = t.shape || {};
+  out.shape = { round: themeNum_(sh.round, 0, 200, 100, 10) };
   return out;
 }
 
@@ -3479,7 +3482,7 @@ function themeV_() {
 
 // 내 꾸미기: 색·배경·글꼴 고르기·글자 크기와 간격만, 사람마다 따로(속성 THEME_<번호>). 없으면 사이트 기본 꾸미기.
 // 사이트 이름·로고·추가한 글꼴은 사이트 꾸미기(THEME)를 따르며, 글꼴은 사이트에 추가한 것만 고를 수 있습니다.
-const LOOK_KEYS = ['preset', 'colors', 'colors2', 'scheme', 'bg', 'type'];
+const LOOK_KEYS = ['preset', 'colors', 'colors2', 'scheme', 'bg', 'type', 'shape'];
 function sanitizeLook_(t, fonts) {
   const src = {};
   Object.keys(t && typeof t === 'object' ? t : {}).forEach(function (k) { src[k] = t[k]; });
@@ -3487,6 +3490,8 @@ function sanitizeLook_(t, fonts) {
   const clean = sanitizeTheme_(src);
   const out = { v: 1 };
   LOOK_KEYS.forEach(function (k) { out[k] = clean[k]; });
+  // 모서리를 정하기 전에 저장한 내 꾸미기는 정하지 않음(null: 사이트 꾸미기를 따름)
+  if (!t || typeof t !== 'object' || !t.shape || typeof t.shape !== 'object') out.shape = null;
   return out;
 }
 function readMyTheme_(uid, fonts) {

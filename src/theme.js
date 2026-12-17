@@ -26,6 +26,7 @@ export function themeDefault() {
       ui: { font: 'ibm-plex', size: 15, track: 0 },
       display: { font: 'gowun-batang' },
     },
+    shape: { round: 100 }, // 모서리 둥글기(%): 0 각지게, 100 리치 기본, 200 두 배
   };
 }
 
@@ -128,16 +129,20 @@ export function sanitizeTheme(t) {
     },
     display: { font: fontOk(d.font) ? d.font : D.type.display.font },
   };
+  const sh = t.shape || {};
+  out.shape = { round: themeNum(sh.round, 0, 200, 100, 10) };
   return out;
 }
 
 /** 내 꾸미기에 들어가는 값(나머지는 사이트 꾸미기를 따름) */
-const LOOK_KEYS = ['preset', 'colors', 'colors2', 'scheme', 'bg', 'type'];
+const LOOK_KEYS = ['preset', 'colors', 'colors2', 'scheme', 'bg', 'type', 'shape'];
 /** 내 꾸미기 검사: 글꼴은 사이트에 추가한 글꼴(fonts)만 고를 수 있습니다 */
 export function sanitizeLook(t, fonts) {
   const clean = sanitizeTheme(Object.assign({}, t && typeof t === 'object' ? t : {}, { fonts: fonts || [], siteTitle: '', logoUrl: '' }));
   const out = { v: 1 };
   LOOK_KEYS.forEach(k => { out[k] = clean[k]; });
+  // 모서리를 정하기 전에 저장한 내 꾸미기는 정하지 않음(null: 사이트 꾸미기를 따름)
+  if (!t || typeof t !== 'object' || !t.shape || typeof t.shape !== 'object') out.shape = null;
   return out;
 }
 /** 저장된 내 꾸미기 → 검사 통과한 값, 없으면 null(사이트 기본 꾸미기) */

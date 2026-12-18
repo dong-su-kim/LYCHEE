@@ -2,7 +2,7 @@
 //   POST /api  {fn, args} → {ok:true, value} | {ok:false, error}   (시트 버전 Apps Script와 같은 약속)
 //   GET  /ws   실시간 연결(WebSocket) → Durable Object 'Room'
 import { Room, roomStub } from './room.js';
-import { Job, HEAVY, jobStub } from './job.js';
+import { Job, HEAVY, SEARCH_FNS, jobStub, searchStub } from './job.js';
 import { makeCtx, afterWrite } from './context.js';
 import { q, batch } from './db.js';
 import { publicError } from './util.js';
@@ -165,14 +165,14 @@ async function rpc(req, env, ctx, cors) {
     // 무거운 일은 내용을 풀지 않고 그대로 작업용 Durable Object로 넘깁니다(이 Worker의 계산 시간 아끼기)
     const peek = text.slice(0, 80).match(/^\{\s*"fn"\s*:\s*"(\w+)"/);
     if (peek && Object.prototype.hasOwnProperty.call(HEAVY, peek[1])) {
-      return json(await jobStub(env).rpc(text, req.url), cors);
+      return json(await (SEARCH_FNS.has(peek[1]) ? searchStub(env) : jobStub(env)).rpc(text, req.url), cors);
     }
     body = JSON.parse(text);
   } catch (e) {
     return json({ ok: false, error: '요청 형식이 올바르지 않거나 너무 큽니다.' }, cors);
   }
   const name = body && body.fn;
-  if (typeof name === 'string' && Object.prototype.hasOwnProperty.call(HEAVY, name)) return json(await jobStub(env).rpc(text, req.url), cors);
+  if (typeof name === 'string' && Object.prototype.hasOwnProperty.call(HEAVY, name)) return json(await (SEARCH_FNS.has(name) ? searchStub(env) : jobStub(env)).rpc(text, req.url), cors);
   const fn = typeof name === 'string' && Object.prototype.hasOwnProperty.call(API, name) ? API[name] : null;
   if (!fn || !Array.isArray(body.args) || body.args.length > 10) return json({ ok: false, error: '지원하지 않는 기능입니다: ' + String(name).slice(0, 40) }, cors);
   const c = makeCtx(req, env, ctx);
@@ -228,7 +228,7 @@ export default {
     return new Response('not found', { status: 404 });
   },
 
-  /** 하루 한 번: 만료된 로그인·시도 기록 정리, 글에 붙지 않은 사진 정리(R2·기록된 드라이브 사진), (켜 두었으면) 드라이브에 통째 백업, 코드 플러그인의 정리(daily) */
+  /** 하루 한 번: 만료된 로그인·시도 기록 정리, 글에 붙지 않은 사진 정리(R2·기록된 드라이브 사진), (켜 두었으면) 드라이브에 통째 백업, 코드 플러그인의 정리(daily), 검색 색인 이어 넣기 */
   async scheduled(_event, env, ctx) {
     const now = Date.now();
     await batch(env, [
@@ -237,6 +237,7 @@ export default {
     ]);
     ctx.waitUntil(cleanOrphans(env).catch(e => console.error('media cleanup', e)));
     ctx.waitUntil(jobStub(env).daily(String(env.SITE_URL || '')));
+    ctx.waitUntil(searchStub(env).searchKick().catch(e => console.error('search kick', e))); // 검색 색인: 남은 예전 글을 오늘 몫만큼
     ctx.waitUntil(pluginsDaily(env).catch(e => console.error('plugins daily', e)));
   },
 };

@@ -31,7 +31,7 @@ const CONFIG = {
 const DEFAULT_COLORS = ['#c8456b', '#2f78b7', '#2b9468', '#b9800f', '#8456c2', '#1a8790', '#b4479a', '#5d6b7c'];
 
 // ─────────────────────────────── 시트 구조 ───────────────────────────────
-const SH = { USERS: 'Users', POSTS: 'Posts', SESSIONS: 'Sessions', ARCHIVE: 'Archive', AUS: 'Aus', MARKS: 'Marks', NPCS: 'Npcs', SCHED: 'Sched', ILIKES: 'ImportLikes' };
+const SH = { USERS: 'Users', POSTS: 'Posts', SESSIONS: 'Sessions', ARCHIVE: 'Archive', AUS: 'Aus', MARKS: 'Marks', NPCS: 'Npcs', SCHED: 'Sched', ILIKES: 'ImportLikes', SEARCH: 'Search' };
 const COLS = {
   Users: ['id', 'handle', 'displayName', 'bio', 'avatarUrl', 'headerUrl', 'color', 'pwHash', 'salt', 'createdAt', 'updatedAt', 'fields'],
   // au: 세계관 번호(비어 있으면 기본). 타래 안의 글은 모두 같은 값입니다
@@ -56,6 +56,9 @@ const COLS = {
   Sched: ['id', 'userId', 'at', 'replyTo', 'au', 'data', 'createdAt', 'updatedAt', 'state', 'error'],
   // 마스토돈 좋아요(likes.json) 중 아직 가져오지 않은 글(상대가 나중에 가져올 글). sourceUri는 원래 주소의 HMAC
   ImportLikes: ['userId', 'sourceUri'],
+  // 글 검색 색인. 행 번호가 Posts·Archive의 행 번호와 같습니다(posts 칸은 Posts의 그 행, archive 칸은 Archive의 그 행).
+  // 글 내용 대신 '두 글자 조각을 사이트 키로 바꾼 6글자 기호'를 공백으로 이어 둡니다(원문은 남지 않음)
+  Search: ['posts', 'archive'],
 };
 const UI = colIndex_(COLS.Users);
 const PI = colIndex_(COLS.Posts);
@@ -164,7 +167,7 @@ function apiTable_() {
     apiChangePassword: apiChangePassword, apiUpdateProfile: apiUpdateProfile, apiUploadImage: apiUploadImage,
     apiBootstrap: apiBootstrap, apiTimeline: apiTimeline, apiPoll: apiPoll, apiCreatePost: apiCreatePost,
     apiEditPost: apiEditPost, apiDeletePost: apiDeletePost, apiThread: apiThread, apiNotifications: apiNotifications,
-    apiUserPosts: apiUserPosts, apiHideNotification: apiHideNotification, apiClearNotifications: apiClearNotifications,
+    apiUserPosts: apiUserPosts, apiHideNotification: apiHideNotification, apiClearNotifications: apiClearNotifications, apiSearch: apiSearch,
     apiBookmark: apiBookmark, apiBookmarks: apiBookmarks, apiPinPost: apiPinPost, apiExport: apiExport, apiSaveBackupFile: apiSaveBackupFile, apiDriveBackup: apiDriveBackup,
     apiImportMastodon: apiImportMastodon, apiImportFinish: apiImportFinish, apiArchive: apiArchive,
     apiClearMyImport: apiClearMyImport, apiSaveTheme: apiSaveTheme, apiSaveMyTheme: apiSaveMyTheme, apiGetNotify: apiGetNotify,
@@ -243,6 +246,7 @@ function publicConfig_() {
     npc: true,        // NPC로 글 올리기
     postEvent: true,  // 타래 첫 글의 장소·날짜
     schedule: true,   // 예약 글
+    search: true,     // 글 검색(검색 색인 시트)
     edition: 'lite',
   };
 }
@@ -272,7 +276,7 @@ function setup() {
 
   Object.keys(COLS).forEach(function (name) {
     let sh = ss.getSheetByName(name);
-    if (!sh && (name === SH.MARKS || name === SH.NPCS || name === SH.SCHED || name === SH.ILIKES)) return; // 북마크·알림 삭제, NPC, 예약 글을 처음 쓸 때 만듭니다
+    if (!sh && (name === SH.MARKS || name === SH.NPCS || name === SH.SCHED || name === SH.ILIKES || name === SH.SEARCH)) return; // 북마크·알림 삭제, NPC, 예약 글, 검색 색인은 처음 쓸 때 만듭니다
     if (!sh) sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, COLS[name].length).setValues([COLS[name]]).setFontWeight('bold');
     sh.setFrozenRows(1);
@@ -1085,7 +1089,7 @@ function keys_(create) {
   const master = b64dec_(b64);
   if (master.length !== 32) throw new Error('암호화 키 형식이 올바르지 않습니다.');
   const sub = function (label) { return hmacSha256_(master, utf8Encode_(label)); };
-  KEYS_ = { rk: aesExpandKey256_(sub('rp-enc-v1')), mac: sub('rp-mac-v1'), idx: sub('rp-idx-v1') };
+  KEYS_ = { rk: aesExpandKey256_(sub('rp-enc-v1')), mac: sub('rp-mac-v1'), idx: sub('rp-idx-v1'), sidx: sipKey_(sub('rp-sidx-v1')) };
   return KEYS_;
 }
 
@@ -2160,6 +2164,7 @@ function apiEditPost(token, postId, content, cw, _media, eventArg) {
     loc.sh.getRange(loc.row, I.cw + 1).setValue(txt_(enc_(cw, 'post:' + p.id + ':cw')));
     if (!archived) loc.sh.getRange(loc.row, PI.npcTo + 1).setValue(txt_(mentionStr_(npcTo)));
     if (ev !== undefined) loc.sh.getRange(loc.row, I.event + 1).setValue(txt_(encEvent_(ev, p.id)));
+    sidxPut_(loc.archive, [[loc.row, content, cw]]); // 검색 색인도 고친 내용으로
     bumpRev_([p.id]);
     p.content = content;
     p.cw = cw;
@@ -2943,7 +2948,7 @@ function stamp_() {
 
 /**
  * 탭만 새 스프레드시트로 복사합니다. 파일째 복사(makeCopy)하면 스크립트까지 따라가므로,
- * 암호화 키가 백업에 묻어 나가지 않도록 이렇게 합니다. 로그인 정보(Sessions)는 백업하지 않습니다.
+ * 암호화 키가 백업에 묻어 나가지 않도록 이렇게 합니다. 로그인 정보(Sessions)와 검색 색인(Search, 되살린 뒤 다시 만듦)은 백업하지 않습니다.
  * 백업 안의 글은 암호문 그대로이며, 되살릴 때 '암호화 키 넣기'로 원래 키가 필요합니다.
  */
 function backupSheetCopy_(label) {
@@ -2953,7 +2958,7 @@ function backupSheetCopy_(label) {
   const dst = SpreadsheetApp.create(name);
   const blank = dst.getSheets()[0];
   src.getSheets().forEach(function (sh) {
-    if (sh.getName() === SH.SESSIONS) return;
+    if (sh.getName() === SH.SESSIONS || sh.getName() === SH.SEARCH) return;
     sh.copyTo(dst).setName(sh.getName());
   });
   dst.deleteSheet(blank);
@@ -3026,6 +3031,7 @@ function apiImportMastodon(token, meta, chunk) {
     const known = {};
     existing.forEach(function (r, i) { if (r[AI.sourceUri] !== '') known[normIdx_(r[AI.sourceUri])] = i; });
     const out = [];
+    const sidx = []; // 검색 색인: [행 번호, 본문, CW]
     let skipped = 0;
     let revived = 0;
     let id = ARCHIVE_BASE + last; // 다음 행(last+1)의 번호
@@ -3047,6 +3053,7 @@ function apiImportMastodon(token, meta, chunk) {
         old[AI.sourceEnc] = enc_(r.uri, 'post:' + oid + ':uri');
         old[AI.cw] = enc_(r.cw, 'post:' + oid + ':cw');
         if (importAu && !(Number(old[AI.au]) || 0)) old[AI.au] = importAu;
+        sidx.push([known[r.uriKey] + 2, r.content, r.cw]);
         revived++;
         return;
       }
@@ -3055,6 +3062,7 @@ function apiImportMastodon(token, meta, chunk) {
       out.push([id, me.id, txt_(fitEnc_(r.content, 'post:' + id).enc), r.createdAt, '', id, '', '', false,
         txt_(r.uriKey), txt_(r.replyKey), txt_(r.mentionKeys), txt_(r.visibility), txt_(enc_(r.uri, 'post:' + id + ':uri')), importAu || '',
         txt_(enc_(r.cw, 'post:' + id + ':cw')), '', '', '']);
+      sidx.push([id - ARCHIVE_BASE + 1, r.content, r.cw]);
       id++;
     });
     if (revived) sh.getRange(2, 1, existing.length, COLS.Archive.length).setValues(existing.map(archiveRowOut_));
@@ -3062,6 +3070,7 @@ function apiImportMastodon(token, meta, chunk) {
       ensureRows_(sh, last + out.length);
       sh.getRange(last + 1, 1, out.length, COLS.Archive.length).setValues(out);
     }
+    sidxPut_(true, sidx);
     return { added: out.length + revived, skipped: skipped + (chunk.length - rows.length) };
   });
 }
@@ -4955,4 +4964,296 @@ function apiPluginSetCatalogs(token, urls) {
     bumpRev_([]);
     return pluginListOut_(installedPlugins_());
   });
+}
+
+// ─────────────────────────────── 글 검색 ───────────────────────────────
+// 글마다 본문·CW를 낱말로 나눠 낱말 안의 두 글자 조각을 사이트 키로 SipHash-2-4를 계산한 6글자 기호로 바꿔
+// Search 시트(행 번호가 Posts·Archive와 같음)에 공백으로 이어 둡니다. 원문은 색인에 남지 않습니다(같은 조각은 같은 기호라 빈도는 드러남).
+// 찾을 때는 검색어도 같은 기호로 바꿔 시트의 찾기(TextFinder)로 후보 행을 고른 뒤, 그 행만 풀어 낱말이 정말 있는지 확인합니다.
+// 리치 GitHub판(stoken.js)과 같은 조각·기호입니다.
+//
+// 색인 넣기: 마스토돈 가져오기·글 고치기는 그 자리에서 넣고(원문이 있으므로), 나머지(새 글 등)는 검색할 때 따라잡습니다.
+// 처음 색인을 만들 때 있던 글은 최근 것부터 검색할 때마다 조금씩(SEARCH_BUDGET_MS 동안) 넣습니다.
+const SEARCH_ALGO = 1;
+const SEARCH_PAGE = 20;
+const SEARCH_B32 = 'abcdefghijklmnopqrstuvwxyz234567';
+const SEARCH_TOKENS_MAX = 6000;     // 글 하나의 조각 수(시트 한 칸 5만 자 안)
+const SEARCH_CHUNK = 200;           // 한 번에 풀어 색인하는 행
+const SEARCH_BUDGET_MS = 8000;      // 검색 한 번에 색인에 쓰는 시간
+const SEARCH_FIND_MAX = 6;          // 시트 찾기에 쓰는 기호 수(나머지는 풀어서 확인)
+
+/** 글을 검색용 낱말로: 호환 문자 정리(NFKC)·소문자, 글자·숫자가 아닌 것으로 나눔 */
+function searchWords_(text) {
+  return String(text == null ? '' : text).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) || [];
+}
+/** 키(16바이트) → SipHash가 쓰는 32비트 낱개 넷(작은 쪽부터) */
+function sipKey_(bytes) {
+  const w = [];
+  for (let i = 0; i < 4; i++) w.push(((bytes[i * 4] & 255) | (bytes[i * 4 + 1] & 255) << 8 | (bytes[i * 4 + 2] & 255) << 16 | (bytes[i * 4 + 3] & 255) << 24) >>> 0);
+  return w;
+}
+/** SipHash-2-4(64비트 값을 32비트 둘로). 돌려주는 값: [위 32비트, 아래 32비트] */
+function sip24_(k, m) {
+  let v0h = (k[1] ^ 0x736f6d65) >>> 0, v0l = (k[0] ^ 0x70736575) >>> 0;
+  let v1h = (k[3] ^ 0x646f7261) >>> 0, v1l = (k[2] ^ 0x6e646f6d) >>> 0;
+  let v2h = (k[1] ^ 0x6c796765) >>> 0, v2l = (k[0] ^ 0x6e657261) >>> 0;
+  let v3h = (k[3] ^ 0x74656462) >>> 0, v3l = (k[2] ^ 0x79746573) >>> 0;
+  let t, h, l;
+  const round = function () {
+    t = (v0l + v1l) >>> 0; v0h = (v0h + v1h + (t < v0l ? 1 : 0)) >>> 0; v0l = t;
+    h = v1h; l = v1l; v1h = ((h << 13) | (l >>> 19)) >>> 0; v1l = ((l << 13) | (h >>> 19)) >>> 0;
+    v1h = (v1h ^ v0h) >>> 0; v1l = (v1l ^ v0l) >>> 0;
+    t = v0h; v0h = v0l; v0l = t;
+    t = (v2l + v3l) >>> 0; v2h = (v2h + v3h + (t < v2l ? 1 : 0)) >>> 0; v2l = t;
+    h = v3h; l = v3l; v3h = ((h << 16) | (l >>> 16)) >>> 0; v3l = ((l << 16) | (h >>> 16)) >>> 0;
+    v3h = (v3h ^ v2h) >>> 0; v3l = (v3l ^ v2l) >>> 0;
+    t = (v0l + v3l) >>> 0; v0h = (v0h + v3h + (t < v0l ? 1 : 0)) >>> 0; v0l = t;
+    h = v3h; l = v3l; v3h = ((h << 21) | (l >>> 11)) >>> 0; v3l = ((l << 21) | (h >>> 11)) >>> 0;
+    v3h = (v3h ^ v0h) >>> 0; v3l = (v3l ^ v0l) >>> 0;
+    t = (v2l + v1l) >>> 0; v2h = (v2h + v1h + (t < v2l ? 1 : 0)) >>> 0; v2l = t;
+    h = v1h; l = v1l; v1h = ((h << 17) | (l >>> 15)) >>> 0; v1l = ((l << 17) | (h >>> 15)) >>> 0;
+    v1h = (v1h ^ v2h) >>> 0; v1l = (v1l ^ v2l) >>> 0;
+    t = v2h; v2h = v2l; v2l = t;
+  };
+  const n = m.length, end = n - (n % 8);
+  const block = function (mh, ml) {
+    v3h = (v3h ^ mh) >>> 0; v3l = (v3l ^ ml) >>> 0;
+    round(); round();
+    v0h = (v0h ^ mh) >>> 0; v0l = (v0l ^ ml) >>> 0;
+  };
+  for (let i = 0; i < end; i += 8) {
+    block((m[i + 4] | m[i + 5] << 8 | m[i + 6] << 16 | m[i + 7] << 24) >>> 0, (m[i] | m[i + 1] << 8 | m[i + 2] << 16 | m[i + 3] << 24) >>> 0);
+  }
+  let lh = (n & 0xff) << 24, ll = 0;
+  for (let i = end, j = 0; i < n; i++, j++) {
+    if (j < 4) ll |= m[i] << (8 * j); else lh |= m[i] << (8 * (j - 4));
+  }
+  block(lh >>> 0, ll >>> 0);
+  v2l = (v2l ^ 0xff) >>> 0;
+  round(); round(); round(); round();
+  return [(v0h ^ v1h ^ v2h ^ v3h) >>> 0, (v0l ^ v1l ^ v2l ^ v3l) >>> 0];
+}
+/** 조각 하나 → 6글자 기호(아래 30비트) */
+function sipToken_(k, piece) {
+  const lo = sip24_(k, utf8Encode_('b' + piece))[1];
+  let s = '';
+  for (let i = 0; i < 6; i++) s += SEARCH_B32[(lo >>> (i * 5)) & 31];
+  return s;
+}
+/** 낱말 안의 두 글자 조각들. 한 글자 낱말은 조각이 없습니다 */
+function wordPieces_(w, out) {
+  const cps = Array.from(w);
+  for (let i = 0; i + 1 < cps.length; i++) out.add(cps[i] + cps[i + 1]);
+  return out;
+}
+/** 글(본문·CW 등)의 색인 기호들을 공백으로 이은 문자열 */
+function textTokens_(k, texts) {
+  const pieces = new Set();
+  for (let t = 0; t < texts.length; t++) {
+    const ws = searchWords_(texts[t]);
+    for (let i = 0; i < ws.length && pieces.size < SEARCH_TOKENS_MAX; i++) wordPieces_(ws[i], pieces);
+  }
+  const toks = new Set();
+  pieces.forEach(function (p) { toks.add(sipToken_(k, p)); });
+  return Array.from(toks).join(' ');
+}
+/** 검색어 → { words: 맞춰 볼 낱말, tokens: 시트에서 찾을 기호(낱말마다 앞·뒤 조각) } */
+function queryTerms_(k, q) {
+  const words = [];
+  searchWords_(String(q || '').slice(0, 400)).forEach(function (w) {
+    const cut = Array.from(w).slice(0, 40).join('');
+    if (words.length < 8 && words.indexOf(cut) < 0) words.push(cut);
+  });
+  const picks = [];
+  words.forEach(function (w) {
+    const cps = Array.from(w);
+    if (cps.length < 2) return;
+    [cps[0] + cps[1], cps[cps.length - 2] + cps[cps.length - 1]].forEach(function (p) { if (picks.indexOf(p) < 0) picks.push(p); });
+  });
+  return { words: words, tokens: picks.slice(0, SEARCH_FIND_MAX).map(function (p) { return sipToken_(k, p); }) };
+}
+/** 풀어 본 글이 낱말을 모두 담고 있는지 */
+function textHasAll_(words, texts) {
+  const s = texts.map(function (t) { return t == null ? '' : String(t); }).join('\n').normalize('NFKC').toLowerCase();
+  return words.every(function (w) { return s.indexOf(w) >= 0; });
+}
+
+function searchSheet_() { return ensureSheet_(SH.SEARCH); }
+function searchFp_() { return sipToken_(keys_(true).sidx, '\u0000fp'); }
+/**
+ * 색인 상태(스크립트 속성 SIDX): 시트마다 색인한 행 구간 [lo, hi]. 없거나 키·방식이 바뀌었으면 비우고 새로 시작합니다.
+ * 처음에는 지금 있는 행이 모두 '예전 글'(lo 아래), 앞으로 늘어나는 행은 '새 글'(hi 위)입니다. 잠금 안에서 부릅니다
+ */
+function sidxState_() {
+  const props = props_();
+  let st = null;
+  try { st = JSON.parse(props.getProperty('SIDX') || 'null'); } catch (e) { st = null; }
+  const fp = searchFp_();
+  const ix = ss_().getSheetByName(SH.SEARCH);
+  if (st && st.v === SEARCH_ALGO && st.fp === fp && ix) return st;
+  const sheet = searchSheet_();
+  if (sheet.getLastRow() > 1) sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).clearContent();
+  const lastOf = function (name) { const sh = ss_().getSheetByName(name); return sh ? Math.max(1, sh.getLastRow()) : 1; };
+  const lp = lastOf(SH.POSTS), la = lastOf(SH.ARCHIVE);
+  st = { v: SEARCH_ALGO, fp: fp, at: Date.now(), P: [lp + 1, lp], A: [la + 1, la] };
+  props.setProperty('SIDX', JSON.stringify(st));
+  return st;
+}
+function sidxSave_(st) { props_().setProperty('SIDX', JSON.stringify(st)); }
+
+/** 행 구간의 색인: 이미 들어 있는 칸은 그대로, 빈 칸만 풀어서 넣습니다 */
+function sidxRows_(name, col, from, to) {
+  const sh = ss_().getSheetByName(name);
+  const archive = name === SH.ARCHIVE;
+  const I = archive ? AI : PI;
+  const ix = searchSheet_();
+  ensureRows_(ix, to);
+  const n = to - from + 1;
+  const cur = ix.getRange(from, col, n, 1).getValues();
+  if (cur.every(function (c) { return c[0] !== ''; })) return;
+  const raw = sh.getRange(from, 1, n, COLS[name].length).getValues();
+  const K = keys_(true).sidx;
+  const out = cur.map(function (c, i) {
+    if (c[0] !== '') return [txt_(c[0])];
+    const r = raw[i];
+    if (isTrue_(r[I.deleted])) return [''];
+    const id = Number(r[I.id]);
+    return [txt_(textTokens_(K, [dec_(r[I.content], 'post:' + id), dec_(r[I.cw], 'post:' + id + ':cw')]))];
+  });
+  ix.getRange(from, col, n, 1).setValues(out);
+}
+
+/** 색인 따라잡기: 새 행 먼저, 남은 시간에 예전 행(최근 것부터). 잠금 안에서 부릅니다 */
+function sidxCatchUp_(deadline) {
+  const st = sidxState_();
+  [['P', SH.POSTS, 1], ['A', SH.ARCHIVE, 2]].forEach(function (x) {
+    const sh = ss_().getSheetByName(x[1]);
+    if (!sh) return;
+    const last = sh.getLastRow();
+    const g = st[x[0]];
+    while (g[1] < last && Date.now() < deadline) {
+      const from = g[1] + 1, to = Math.min(last, from + SEARCH_CHUNK - 1);
+      sidxRows_(x[1], x[2], from, to);
+      g[1] = to;
+      sidxSave_(st);
+    }
+    while (g[0] > 2 && Date.now() < deadline) {
+      const to = g[0] - 1, from = Math.max(2, to - SEARCH_CHUNK + 1);
+      sidxRows_(x[1], x[2], from, to);
+      g[0] = from;
+      sidxSave_(st);
+    }
+  });
+  return st;
+}
+
+/** 원문이 있는 자리(가져오기·고치기)에서 바로 색인. rows: [[행 번호, 본문, CW], …]. 잠금 안에서 부릅니다 */
+function sidxPut_(archive, rows) {
+  if (!rows.length) return;
+  sidxState_(); // 색인을 아직 만들지 않았으면 지금(지금 있는 행은 예전 글 차례로)
+  const ix = searchSheet_();
+  const K = keys_(true).sidx;
+  const col = archive ? 2 : 1;
+  const sorted = rows.slice().sort(function (a, b) { return a[0] - b[0]; });
+  ensureRows_(ix, sorted[sorted.length - 1][0]);
+  // 이어진 행은 한 번에
+  let i = 0;
+  while (i < sorted.length) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1][0] === sorted[j][0] + 1) j++;
+    const block = sorted.slice(i, j + 1).map(function (r) { return [txt_(textTokens_(K, [r[1], r[2]]))]; });
+    ix.getRange(sorted[i][0], col, block.length, 1).setValues(block);
+    i = j + 1;
+  }
+}
+
+/** 시트 찾기로 후보 행: 기호가 모두 있는 행 */
+function sidxFind_(col, tokens) {
+  const ix = ss_().getSheetByName(SH.SEARCH);
+  if (!ix || ix.getLastRow() < 2) return [];
+  const range = ix.getRange(2, col, ix.getLastRow() - 1, 1);
+  let rows = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const hit = {};
+    range.createTextFinder(tokens[i]).matchEntireCell(false).findAll().forEach(function (r) { hit[r.getRow()] = true; });
+    rows = rows === null ? Object.keys(hit).map(Number) : rows.filter(function (r) { return hit[r]; });
+    if (!rows.length) break;
+  }
+  return rows || [];
+}
+
+function cleanSearchOpts_(o) {
+  o = o && typeof o === 'object' ? o : {};
+  const out = {};
+  if (o.au !== undefined && o.au !== null && o.au !== '' && o.au !== 'all') out.au = Math.max(0, Number(o.au) || 0);
+  const who = /^(u|n):(-?\d{1,9})$/.exec(String(o.who || ''));
+  if (who) out.who = { kind: who[1], id: Number(who[2]) };
+  if (Number(o.from) > 0) out.from = Number(o.from);
+  if (Number(o.to) > 0) out.to = Number(o.to);
+  return out;
+}
+
+/**
+ * 글 검색. query: 검색어(두 글자 이상 낱말이 하나는 있어야 함), opts: { au, who: 'u:멤버' | 'n:NPC', from, to(밀리초) },
+ * cursor: 이어 찾을 자리('쓴 시각:번호', 처음은 0). 돌려주는 값: { posts, cursor, hasMore, words, index: { pending, before } }
+ */
+function apiSearch(token, query, opts, cursor) {
+  const me = auth_(token);
+  const o = cleanSearchOpts_(opts);
+  const terms = queryTerms_(keys_(true).sidx, query);
+  if (!terms.tokens.length) throw new Error(terms.words.length ? '두 글자 이상인 낱말을 하나 이상 넣어 주세요.' : '찾을 낱말을 입력해 주세요.');
+  // 색인 따라잡기(가져오기처럼 다른 작업이 잠금을 잡고 있으면 이번에는 건너뜀)
+  let st = null;
+  const lock = LockService.getScriptLock();
+  if (lock.tryLock(3000)) {
+    try { PROPS_SNAP_ = null; st = sidxCatchUp_(Date.now() + SEARCH_BUDGET_MS); } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+  } else {
+    try { st = JSON.parse(props_().getProperty('SIDX') || 'null'); } catch (e) { st = null; }
+  }
+  // 후보: 시트마다 기호가 모두 있는 행 → 거르기 → 쓴 시각 순
+  const items = [];
+  [[SH.POSTS, 1, PI, false], [SH.ARCHIVE, 2, AI, true]].forEach(function (x) {
+    const sh = ss_().getSheetByName(x[0]);
+    if (!sh || sh.getLastRow() < 2) return;
+    if (x[3] && o.who && o.who.kind === 'n') return; // 가져온 글에는 NPC가 없음
+    const rows = sidxFind_(x[1], terms.tokens).filter(function (r) { return r <= sh.getLastRow(); });
+    const raw = rawRows_(x[0], rows);
+    const I = x[2];
+    rows.forEach(function (r) {
+      const v = raw[r];
+      if (!v || isTrue_(v[I.deleted])) return;
+      const t = Number(v[I.createdAt]) || 0;
+      if (o.au !== undefined && (Number(v[I.au]) || 0) !== o.au) return;
+      if (o.who && o.who.kind === 'u' && (Number(v[I.userId]) !== o.who.id || (!x[3] && (Number(v[PI.npc]) || 0)))) return; // NPC 글은 쓴 멤버를 드러내지 않음
+      if (o.who && o.who.kind === 'n' && (Number(v[PI.npc]) || 0) !== o.who.id) return;
+      if (o.from && t < o.from) return;
+      if (o.to && t > o.to) return;
+      items.push({ t: t, id: Number(v[I.id]), raw: v, archive: x[3] });
+    });
+  });
+  items.sort(function (a, b) { return b.t - a.t || b.id - a.id; });
+  const cur = /^(\d+):(\d+)$/.exec(String(cursor || ''));
+  const after = cur ? { t: Number(cur[1]), id: Number(cur[2]) } : null;
+  const list = after ? items.filter(function (x) { return x.t < after.t || (x.t === after.t && x.id < after.id); }) : items;
+  const found = [];
+  let i = 0;
+  for (; i < list.length && found.length < SEARCH_PAGE; i++) {
+    const x = list[i];
+    const p = x.archive ? rowToArchivePost_(x.raw) : rowToPost_(x.raw);
+    if (hiddenFor_(p, me.id) || !textHasAll_(terms.words, [p.content, p.cw])) continue;
+    found.push(p);
+  }
+  const hasMore = i < list.length;
+  const last = list[i - 1];
+  // 아직 색인하지 않은 글: 새 행이 남았는지, 예전 행이 남았으면 그 행의 쓴 시각
+  let pending = false, before = 0;
+  if (st) {
+    [['P', SH.POSTS, PI], ['A', SH.ARCHIVE, AI]].forEach(function (x) {
+      const sh = ss_().getSheetByName(x[1]);
+      if (!sh) return;
+      if (st[x[0]][1] < sh.getLastRow()) pending = true;
+      if (st[x[0]][0] > 2) before = Math.max(before, Number(sh.getRange(st[x[0]][0], x[2].createdAt + 1).getValue()) || Date.now());
+    });
+  }
+  return { posts: view_(found, me.id), words: terms.words, cursor: hasMore && last ? last.t + ':' + last.id : 0, hasMore: hasMore, index: { pending: pending, before: before } };
 }

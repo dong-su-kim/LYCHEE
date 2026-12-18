@@ -467,6 +467,7 @@ export async function dbBackup(c, label) {
         delete r._r;
         // 로고로 만든 아이콘은 빼고(복원한 뒤 화면이 로고로 다시 만듭니다)
         if (t === 'meta' && String(r.k).indexOf('brand_icon:') === 0) continue;
+        if (t === 'meta' && r.k === 'sidx') continue; // 검색 색인 상태(색인 표는 백업하지 않으므로 복원한 뒤 새로 만듭니다)
         if (t === 'meta' && r.k === 'theme') r.v = withoutIcons(r.v);
         if (part.raw >= partRaw) {
           await finish(part, false);

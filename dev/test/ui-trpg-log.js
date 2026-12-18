@@ -101,64 +101,64 @@ const article = (name, color, text, ch) => `<article class="message" data-channe
       return P;
     };
     const P = await open(tA);
-    const toList = async (pg) => { await pg.evaluate(() => { location.hash = '#/x/trpg-log/list'; }); await pg.waitForSelector('.tl-page'); };
+    const toList = async (pg) => { await pg.evaluate(() => { location.hash = '#/x/trpg-log/list'; }); await pg.waitForSelector('.tlg-page'); };
     const upload = async (pg, files, opts) => {
-      await pg.click('.tl-add');
-      await pg.waitForSelector('.tl-up');
-      await pg.setInputFiles('.tl-up input[type=file]', files);
-      await pg.waitForFunction(() => { const s = document.querySelector('.tl-sum'); const e = document.querySelector('.tl-up .form-err'); return (s && /기록 ·/.test(s.textContent)) || (e && e.textContent); });
-      const errText = await pg.$eval('.tl-up .form-err', e => e.textContent);
+      await pg.click('.tlg-add');
+      await pg.waitForSelector('.tlg-up');
+      await pg.setInputFiles('.tlg-up input[type=file]', files);
+      await pg.waitForFunction(() => { const s = document.querySelector('.tlg-sum'); const e = document.querySelector('.tlg-up .form-err'); return (s && /기록 ·/.test(s.textContent)) || (e && e.textContent); });
+      const errText = await pg.$eval('.tlg-up .form-err', e => e.textContent);
       if (errText) return { error: errText };
-      const summary = await pg.$eval('.tl-sum', e => e.textContent);
-      const title = await pg.$eval('.tl-up [name=title]', e => e.value);
-      if (opts && opts.untick) for (const t of opts.untick) await pg.click(`.tl-tabs label:has-text("${t}") input`);
-      if (opts && opts.au != null) await pg.selectOption('.tl-up [name=au]', String(opts.au));
-      await pg.click('.tl-up [type=submit]');
-      await pg.waitForSelector('.tl-read .tl-log', { timeout: 60000 });
-      await pg.waitForFunction(() => document.querySelector('.tl-count') && document.querySelector('.tl-count').textContent);
-      return { summary, title, count: await pg.$eval('.tl-count', e => e.textContent) };
+      const summary = await pg.$eval('.tlg-sum', e => e.textContent);
+      const title = await pg.$eval('.tlg-up [name=title]', e => e.value);
+      if (opts && opts.untick) for (const t of opts.untick) await pg.click(`.tlg-tabs label:has-text("${t}") input`);
+      if (opts && opts.au != null) await pg.selectOption('.tlg-up [name=au]', String(opts.au));
+      await pg.click('.tlg-up [type=submit]');
+      await pg.waitForSelector('.tlg-read .tlg-log', { timeout: 60000 });
+      await pg.waitForFunction(() => document.querySelector('.tlg-count') && document.querySelector('.tlg-count').textContent);
+      return { summary, title, count: await pg.$eval('.tlg-count', e => e.textContent) };
     };
 
     await toList(P);
-    check('처음: 빈 목록 안내', /아직 올린 기록이 없습니다/.test(await P.$eval('.tl-page', e => e.textContent)));
+    check('처음: 빈 목록 안내', /아직 올린 기록이 없습니다/.test(await P.$eval('.tlg-page', e => e.textContent)));
     // 2-1) 코코포리아(예전 형식): 잡담 탭 빼고
     let u = await upload(P, path.join(FIX, 'ccfolia-old.html'), { untick: ['other'] });
     check('코코포리아 인식·제목은 파일 이름에서', /코코포리아/.test(u.summary) && /대사 12개/.test(u.summary) && u.title === 'ccfolia-old', u);
-    check('잡담 탭을 빼고 올림(11개), 탭 칩 둘', u.count === '대사 11개' && (await P.$$('.tl-chip')).length === 2, u.count);
+    check('잡담 탭을 빼고 올림(11개), 탭 칩 둘', u.count === '대사 11개' && (await P.$$('.tlg-chip')).length === 2, u.count);
     const R = sel => P.$$eval(sel, els => els.map(e => e.textContent.trim()));
-    check('시스템 대사는 서술로', (await R('.tl-log .tl-n')).some(t => /HP : 10 → 8/.test(t)));
-    check('판정 색: 성공 둘·실패·펌블·크리티컬·숫자', (await P.$$('.tl-o-succ')).length === 2 && (await P.$$('.tl-o-fail')).length === 1 &&
-      (await P.$$('.tl-o-fumble')).length === 1 && (await P.$$('.tl-o-crit')).length === 1 && (await R('.tl-o-none')).join() === '4');
-    check('여러 줄 굴림은 줄마다', await P.$$eval('.tl-log .tl-m', ms => ms.some(m => m.querySelectorAll('.tl-dline').length === 2)));
-    check('줄바꿈 살림', await P.$$eval('.tl-log .tl-text', ts => ts.some(t => /문이 천천히 열립니다\.<br>안쪽은 어둡습니다\./.test(t.innerHTML))));
-    check('글 속 태그는 글자로(그림이 생기지 않음)', (await P.$$('.tl-log img')).length === 0 && (await R('.tl-log .tl-text')).some(t => t.includes('<img src=x onerror=alert(1)>')));
-    check('주소는 링크', !!(await P.$('.tl-log a[href="https://example.com/rule?a=1&b=2"][rel~="noopener"]')));
-    check('화자 색은 가장 많이 쓴 색', await P.$$eval('.tl-log .tl-s', ms => ms.filter(m => /시온/.test(m.querySelector('.tl-name') ? m.querySelector('.tl-name').textContent : '')).map(m => m.style.getPropertyValue('--tl-c'))).then(c => c.length > 0 && c.every(x => x === '#bdb76b')));
-    check('같은 화자가 이어 말하면 이름을 한 번만', (await P.$$('.tl-log .tl-cont')).length >= 2);
-    check('화자 고르기: 시스템은 빼고 셋', (await P.$$('.tl-sp option')).length === 4);
-    await P.click('.tl-chip:has-text("info")');
-    check('탭 거르기', (await P.$eval('.tl-count', e => e.textContent)) === '대사 1개 / 전체 11개');
-    await P.click('.tl-chip:has-text("info")');
-    await P.fill('.tl-rq', '관찰');
-    await P.waitForFunction(() => /대사 1개/.test(document.querySelector('.tl-count').textContent));
-    check('찾기: 표시', (await R('.tl-log mark')).join() === '관찰');
-    await P.fill('.tl-rq', '');
-    await P.check('.tl-dice');
-    await P.waitForFunction(() => /대사 5개/.test(document.querySelector('.tl-count').textContent));
+    check('시스템 대사는 서술로', (await R('.tlg-log .tlg-n')).some(t => /HP : 10 → 8/.test(t)));
+    check('판정 색: 성공 둘·실패·펌블·크리티컬·숫자', (await P.$$('.tlg-o-succ')).length === 2 && (await P.$$('.tlg-o-fail')).length === 1 &&
+      (await P.$$('.tlg-o-fumble')).length === 1 && (await P.$$('.tlg-o-crit')).length === 1 && (await R('.tlg-o-none')).join() === '4');
+    check('여러 줄 굴림은 줄마다', await P.$$eval('.tlg-log .tlg-m', ms => ms.some(m => m.querySelectorAll('.tlg-dline').length === 2)));
+    check('줄바꿈 살림', await P.$$eval('.tlg-log .tlg-text', ts => ts.some(t => /문이 천천히 열립니다\.<br>안쪽은 어둡습니다\./.test(t.innerHTML))));
+    check('글 속 태그는 글자로(그림이 생기지 않음)', (await P.$$('.tlg-log img')).length === 0 && (await R('.tlg-log .tlg-text')).some(t => t.includes('<img src=x onerror=alert(1)>')));
+    check('주소는 링크', !!(await P.$('.tlg-log a[href="https://example.com/rule?a=1&b=2"][rel~="noopener"]')));
+    check('화자 색은 가장 많이 쓴 색', await P.$$eval('.tlg-log .tlg-s', ms => ms.filter(m => /시온/.test(m.querySelector('.tlg-name') ? m.querySelector('.tlg-name').textContent : '')).map(m => m.style.getPropertyValue('--tlg-c'))).then(c => c.length > 0 && c.every(x => x === '#bdb76b')));
+    check('같은 화자가 이어 말하면 이름을 한 번만', (await P.$$('.tlg-log .tlg-cont')).length >= 2);
+    check('화자 고르기: 시스템은 빼고 셋', (await P.$$('.tlg-sp option')).length === 4);
+    await P.click('.tlg-chip:has-text("info")');
+    check('탭 거르기', (await P.$eval('.tlg-count', e => e.textContent)) === '대사 1개 / 전체 11개');
+    await P.click('.tlg-chip:has-text("info")');
+    await P.fill('.tlg-rq', '관찰');
+    await P.waitForFunction(() => /대사 1개/.test(document.querySelector('.tlg-count').textContent));
+    check('찾기: 표시', (await R('.tlg-log mark')).join() === '관찰');
+    await P.fill('.tlg-rq', '');
+    await P.check('.tlg-dice');
+    await P.waitForFunction(() => /대사 5개/.test(document.querySelector('.tlg-count').textContent));
     check('주사위만', true);
-    await P.uncheck('.tl-dice');
-    await P.selectOption('.tl-sp', { label: '시온 (4)' });
-    check('화자 거르기', (await P.$eval('.tl-count', e => e.textContent)) === '대사 4개 / 전체 11개');
-    await P.selectOption('.tl-sp', '-1');
+    await P.uncheck('.tlg-dice');
+    await P.selectOption('.tlg-sp', { label: '시온 (4)' });
+    check('화자 거르기', (await P.$eval('.tlg-count', e => e.textContent)) === '대사 4개 / 전체 11개');
+    await P.selectOption('.tlg-sp', '-1');
     await P.screenshot({ path: SHOTS + '/trpglog-0-ccfolia.png' });
     // 정보 수정·텍스트로 받기
     await P.click('[data-x="edit"]');
-    await P.fill('.tl-edit [name=title]', '어둠 속의 집 1화');
-    await P.fill('.tl-edit [name=memo]', 'KP: 로타르');
-    await P.selectOption('.tl-edit [name=au]', String(AU));
-    await P.click('.tl-edit [type=submit]');
-    await P.waitForFunction(() => /어둠 속의 집 1화/.test(document.querySelector('.tl-rtitle').textContent));
-    check('정보 수정: 위쪽만 다시', /KP: 로타르/.test(await P.$eval('.tl-memo', e => e.textContent)) && /크툴루 AU/.test(await P.$eval('.tl-rmeta', e => e.textContent)) && (await P.$$('.tl-log .tl-m')).length > 5);
+    await P.fill('.tlg-edit [name=title]', '어둠 속의 집 1화');
+    await P.fill('.tlg-edit [name=memo]', 'KP: 로타르');
+    await P.selectOption('.tlg-edit [name=au]', String(AU));
+    await P.click('.tlg-edit [type=submit]');
+    await P.waitForFunction(() => /어둠 속의 집 1화/.test(document.querySelector('.tlg-rtitle').textContent));
+    check('정보 수정: 위쪽만 다시', /KP: 로타르/.test(await P.$eval('.tlg-memo', e => e.textContent)) && /크툴루 AU/.test(await P.$eval('.tlg-rmeta', e => e.textContent)) && (await P.$$('.tlg-log .tlg-m')).length > 5);
     // 시험 브라우저(헤드리스)는 한글 파일 이름을 'download'로 알려 주므로, 페이지가 링크에 단 이름을 봅니다
     await P.evaluate(() => { const c = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { window.__dlName = this.download; return c.call(this); }; });
     const [dl] = await Promise.all([P.waitForEvent('download'), P.click('[data-x="txt"]')]);
@@ -168,15 +168,15 @@ const article = (name, color, text, ch) => `<article class="message" data-channe
 
     // 2-2) 코코포리아(새 형식): 그림·판정 칸
     await toList(P);
-    check('목록: 수정한 제목·구분·화자', /어둠 속의 집 1화/.test(await P.$eval('.tl-items', e => e.textContent)) && !!(await P.$('.tl-item .au-tag')));
+    check('목록: 수정한 제목·구분·화자', /어둠 속의 집 1화/.test(await P.$eval('.tlg-items', e => e.textContent)) && !!(await P.$('.tlg-item .au-tag')));
     u = await upload(P, path.join(FIX, 'ccfolia-new.html'));
     check('새 형식 인식, 제목은 파일 이름', /대사 4개/.test(u.summary) && u.title === 'ccfolia-new', u);
-    check('탭 표시는 첫 탭이 아닌 대사에만', (await R('.tl-log .tl-tab')).join() === '잡담');
-    check('새 형식: 탭(메인·잡담), 판정 칸 성공·크리티컬', (await R('.tl-chip')).map(t => t.replace(/\s*\d+$/, '')).join() === '메인,잡담' &&
-      (await R('.tl-o-succ')).join() === '성공' && (await R('.tl-o-crit')).join() === '크리티컬');
-    const av = await P.$eval('.tl-log img.tl-av', e => e.getAttribute('src')).catch(() => '');
+    check('탭 표시는 첫 탭이 아닌 대사에만', (await R('.tlg-log .tlg-tab')).join() === '잡담');
+    check('새 형식: 탭(메인·잡담), 판정 칸 성공·크리티컬', (await R('.tlg-chip')).map(t => t.replace(/\s*\d+$/, '')).join() === '메인,잡담' &&
+      (await R('.tlg-o-succ')).join() === '성공' && (await R('.tlg-o-crit')).join() === '크리티컬');
+    const av = await P.$eval('.tlg-log img.tlg-av', e => e.getAttribute('src')).catch(() => '');
     check('새 형식: 프로필 그림(줄여서 저장)', /^data:image\/(webp|jpeg);base64,/.test(av), av.slice(0, 40));
-    check('새 형식: 줄바꿈', await P.$$eval('.tl-log .tl-text', ts => ts.some(t => /여기가 맞나\?”<br>문을 두드린다/.test(t.innerHTML))));
+    check('새 형식: 줄바꿈', await P.$$eval('.tlg-log .tlg-text', ts => ts.some(t => /여기가 맞나\?”<br>문을 두드린다/.test(t.innerHTML))));
 
     // 2-3) 코코포리아 .zip(탭마다 파일)
     await toList(P);
@@ -187,54 +187,54 @@ const article = (name, color, text, ch) => `<article class="message" data-channe
     ]);
     u = await upload(P, { name: '라우에 저택.zip', mimeType: 'application/zip', buffer: zip });
     check('zip: 두 파일을 한 기록으로', /대사 3개/.test(u.summary) && u.count === '대사 3개' && u.title === '라우에 저택', u);
-    check('zip: 탭 이름은 data-channel', (await R('.tl-chip')).map(t => t.replace(/\s*\d+$/, '')).join() === '메인,잡담');
+    check('zip: 탭 이름은 data-channel', (await R('.tlg-chip')).map(t => t.replace(/\s*\d+$/, '')).join() === '메인,잡담');
 
     // 2-4) 코코포리아 JSON
     await toList(P);
     u = await upload(P, path.join(FIX, 'ccfolia.json'));
-    check('JSON: 펌블 칸, 시스템 서술, 그림 주소, 날짜 줄 둘', (await R('.tl-o-fumble')).join() === '致命的失敗' && (await R('.tl-log .tl-n')).some(t => /SAN : 50 → 45/.test(t)) &&
-      (await P.$eval('.tl-log img.tl-av', e => e.getAttribute('src'))) === 'https://storage.ccfolia-cdn.net/users/x/files/lothar.png' && (await P.$$('.tl-day')).length === 2);
+    check('JSON: 펌블 칸, 시스템 서술, 그림 주소, 날짜 줄 둘', (await R('.tlg-o-fumble')).join() === '致命的失敗' && (await R('.tlg-log .tlg-n')).some(t => /SAN : 50 → 45/.test(t)) &&
+      (await P.$eval('.tlg-log img.tlg-av', e => e.getAttribute('src'))) === 'https://storage.ccfolia-cdn.net/users/x/files/lothar.png' && (await P.$$('.tlg-day')).length === 2);
 
     // 2-5) Roll20(저장한 채팅 기록). 시험망에서는 바깥 그림을 못 불러와 첫 글자로 바뀌므로, 처음 그린 그림 주소를 기록해 둡니다
-    await P.evaluate(() => { new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) { const i = n.querySelector && n.querySelector('img.tl-av'); if (i && !window.__tlAv) window.__tlAv = i.getAttribute('src'); } }).observe(document.body, { childList: true, subtree: true }); });
+    await P.evaluate(() => { new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) { const i = n.querySelector && n.querySelector('img.tlg-av'); if (i && !window.__tlAv) window.__tlAv = i.getAttribute('src'); } }).observe(document.body, { childList: true, subtree: true }); });
     await toList(P);
     u = await upload(P, path.join(FIX, 'roll20-archive.html'));
-    check('Roll20 인식(숨긴 대사 빼고 9개)', /Roll20/.test(u.summary) && u.count === '대사 9개' && !(await P.$('.tl-chip')), u);
+    check('Roll20 인식(숨긴 대사 빼고 9개)', /Roll20/.test(u.summary) && u.count === '대사 9개' && !(await P.$('.tlg-chip')), u);
     check('Roll20: 이름이 없는 대사는 앞 사람, 그림 주소는 https로', await P.evaluate(() => window.__tlAv) === 'https://app.roll20.net/users/avatar/111/30' &&
-      await P.$$eval('.tl-log .tl-cont .tl-text', ts => ts.some(t => /Second line from the same speaker/.test(t.textContent))));
-    check('Roll20: 글 속 주사위 칸(식은 풍선 도움말)', await P.$$eval('.tl-ir', es => es.some(e => e.textContent === '17' && /Rolling 1d20\+5 = \(12\)\+5/.test(e.title))));
-    check('Roll20: 굴림 결과(식·눈·합)', (await R('.tl-r20')).some(t => /2d6\+3/.test(t) && /\(4, 2\)/.test(t) && /= 9$/.test(t)));
-    check('Roll20: 행동·서술·귓속말', (await R('.tl-e')).some(t => /Lothar draws his sword/.test(t)) && (await R('.tl-n')).some(t => /wind howls/.test(t)) &&
-      (await R('.tl-w .tl-name')).join() === '(To Elena)' && !!(await P.$('.tl-w .tl-wtag')));
-    await P.waitForFunction(() => !document.querySelector('.tl-log img.tl-av'), null, { timeout: 20000 });
-    check('그림을 못 불러오면 첫 글자(괄호는 건너뜀)', (await R('.tl-log span.tl-av')).includes('L') && (await R('.tl-w span.tl-av')).join() === 'T', [await R('.tl-log span.tl-av'), await R('.tl-w span.tl-av'), await P.$$eval('.tl-log img.tl-av', es => es.map(e => e.getAttribute('src')))]);
-    check('Roll20: 날짜 줄(12월 10일·11일)', (await R('.tl-day')).join() === '2023년 12월 10일,2023년 12월 11일', await R('.tl-day'));
-    check('Roll20: 시트 굴림 표는 줄마다', await P.$$eval('.tl-log .tl-text', ts => ts.some(t => /Longsword<br>Attack: <span class="tl-ir"[^>]*>22<\/span><br>Damage: <span class="tl-ir"[^>]*>10<\/span>/.test(t.innerHTML))));
-    check('Roll20: 숨긴 대사는 빼고 그림은 보임', !(await R('.tl-log .tl-text')).some(t => /has been hidden/.test(t)) && !!(await P.$('.tl-ims img[src="https://files.d20.io/images/2/map.png"]')));
-    await P.check('.tl-nowh');
-    check('귓속말 숨기기', (await P.$eval('.tl-count', e => e.textContent)) === '대사 8개 / 전체 9개');
-    await P.uncheck('.tl-nowh');
+      await P.$$eval('.tlg-log .tlg-cont .tlg-text', ts => ts.some(t => /Second line from the same speaker/.test(t.textContent))));
+    check('Roll20: 글 속 주사위 칸(식은 풍선 도움말)', await P.$$eval('.tlg-ir', es => es.some(e => e.textContent === '17' && /Rolling 1d20\+5 = \(12\)\+5/.test(e.title))));
+    check('Roll20: 굴림 결과(식·눈·합)', (await R('.tlg-r20')).some(t => /2d6\+3/.test(t) && /\(4, 2\)/.test(t) && /= 9$/.test(t)));
+    check('Roll20: 행동·서술·귓속말', (await R('.tlg-e')).some(t => /Lothar draws his sword/.test(t)) && (await R('.tlg-n')).some(t => /wind howls/.test(t)) &&
+      (await R('.tlg-w .tlg-name')).join() === '(To Elena)' && !!(await P.$('.tlg-w .tlg-wtag')));
+    await P.waitForFunction(() => !document.querySelector('.tlg-log img.tlg-av'), null, { timeout: 20000 });
+    check('그림을 못 불러오면 첫 글자(괄호는 건너뜀)', (await R('.tlg-log span.tlg-av')).includes('L') && (await R('.tlg-w span.tlg-av')).join() === 'T', [await R('.tlg-log span.tlg-av'), await R('.tlg-w span.tlg-av'), await P.$$eval('.tlg-log img.tlg-av', es => es.map(e => e.getAttribute('src')))]);
+    check('Roll20: 날짜 줄(12월 10일·11일)', (await R('.tlg-day')).join() === '2023년 12월 10일,2023년 12월 11일', await R('.tlg-day'));
+    check('Roll20: 시트 굴림 표는 줄마다', await P.$$eval('.tlg-log .tlg-text', ts => ts.some(t => /Longsword<br>Attack: <span class="tlg-ir"[^>]*>22<\/span><br>Damage: <span class="tlg-ir"[^>]*>10<\/span>/.test(t.innerHTML))));
+    check('Roll20: 숨긴 대사는 빼고 그림은 보임', !(await R('.tlg-log .tlg-text')).some(t => /has been hidden/.test(t)) && !!(await P.$('.tlg-ims img[src="https://files.d20.io/images/2/map.png"]')));
+    await P.check('.tlg-nowh');
+    check('귓속말 숨기기', (await P.$eval('.tlg-count', e => e.textContent)) === '대사 8개 / 전체 9개');
+    await P.uncheck('.tlg-nowh');
     await P.screenshot({ path: SHOTS + '/trpglog-1-roll20.png' });
 
     // 2-6) 붙여넣기·잘못된 파일·섞인 파일
     await toList(P);
-    await P.click('.tl-add');
-    await P.waitForSelector('.tl-up');
+    await P.click('.tlg-add');
+    await P.waitForSelector('.tlg-up');
     await P.evaluate(html => {
-      const box = document.querySelector('.tl-paste');
+      const box = document.querySelector('.tlg-paste');
       const dt = new DataTransfer();
       dt.setData('text/html', html);
       box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }, fs.readFileSync(path.join(FIX, 'roll20-archive.html'), 'utf8').split('<div class="content">')[1]);
-    await P.waitForFunction(() => /Roll20/.test(document.querySelector('.tl-sum').textContent));
-    check('붙여넣기: Roll20으로 읽음·제목 채움', /대사 9개/.test(await P.$eval('.tl-sum', e => e.textContent)) && /^Roll20 기록 /.test(await P.$eval('.tl-up [name=title]', e => e.value)));
-    await P.setInputFiles('.tl-up input[type=file]', { name: 'note.html', mimeType: 'text/html', buffer: Buffer.from('<html><body><p>그냥 글</p></body></html>') });
-    await P.waitForFunction(() => /찾지 못했습니다/.test(document.querySelector('.tl-up .form-err').textContent));
-    check('로그가 아닌 파일은 안내', await P.$eval('.tl-up [type=submit]', e => e.disabled));
-    await P.setInputFiles('.tl-up input[type=file]', [path.join(FIX, 'ccfolia-old.html'), path.join(FIX, 'roll20-archive.html')]);
-    await P.waitForFunction(() => /따로 올려/.test(document.querySelector('.tl-up .form-err').textContent));
+    await P.waitForFunction(() => /Roll20/.test(document.querySelector('.tlg-sum').textContent));
+    check('붙여넣기: Roll20으로 읽음·제목 채움', /대사 9개/.test(await P.$eval('.tlg-sum', e => e.textContent)) && /^Roll20 기록 /.test(await P.$eval('.tlg-up [name=title]', e => e.value)));
+    await P.setInputFiles('.tlg-up input[type=file]', { name: 'note.html', mimeType: 'text/html', buffer: Buffer.from('<html><body><p>그냥 글</p></body></html>') });
+    await P.waitForFunction(() => /찾지 못했습니다/.test(document.querySelector('.tlg-up .form-err').textContent));
+    check('로그가 아닌 파일은 안내', await P.$eval('.tlg-up [type=submit]', e => e.disabled));
+    await P.setInputFiles('.tlg-up input[type=file]', [path.join(FIX, 'ccfolia-old.html'), path.join(FIX, 'roll20-archive.html')]);
+    await P.waitForFunction(() => /따로 올려/.test(document.querySelector('.tlg-up .form-err').textContent));
     check('코코포리아·Roll20 섞으면 안내', true);
-    await P.click('.tl-up [data-act="close"]');
+    await P.click('.tlg-up [data-act="close"]');
 
     // 2-7) 큰 기록: 조각 여러 개, 읽을 때는 조금씩 그림
     const rnd = () => nodeCrypto.randomBytes(14).toString('hex');
@@ -245,34 +245,34 @@ const article = (name, color, text, ch) => `<article class="message" data-channe
     u = await upload(P, { name: '긴 세션.html', mimeType: 'text/html', buffer: Buffer.from(big) });
     const bigMeta = (await pcall(tA, 'list')).items.find(x => x.title === '긴 세션');
     check('큰 기록: 조각 9개 넘게(여러 번 나눠 올림)', bigMeta && bigMeta.parts > 8 && bigMeta.n === 12000, bigMeta && { parts: bigMeta.parts, n: bigMeta.n });
-    check('큰 기록: 처음엔 300개만 그림', u.count === '대사 12,000개' && (await P.$$('.tl-log .tl-m')).length === 300);
+    check('큰 기록: 처음엔 300개만 그림', u.count === '대사 12,000개' && (await P.$$('.tlg-log .tlg-m')).length === 300);
     await P.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await P.waitForFunction(() => document.querySelectorAll('.tl-log .tl-m').length >= 600);
+    await P.waitForFunction(() => document.querySelectorAll('.tlg-log .tlg-m').length >= 600);
     check('큰 기록: 내려가면 이어서 그림', true);
     await P.reload();
-    await P.waitForSelector('.tl-read .tl-log .tl-m', { timeout: 60000 });
-    check('큰 기록: 다시 열어도 조각을 받아 풂', (await P.$eval('.tl-count', e => e.textContent)) === '대사 12,000개' && /0 [0-9a-f]{28}/.test(await P.$eval('.tl-log .tl-text', e => e.textContent)));
+    await P.waitForSelector('.tlg-read .tlg-log .tlg-m', { timeout: 60000 });
+    check('큰 기록: 다시 열어도 조각을 받아 풂', (await P.$eval('.tlg-count', e => e.textContent)) === '대사 12,000개' && /0 [0-9a-f]{28}/.test(await P.$eval('.tlg-log .tlg-text', e => e.textContent)));
 
     // 2-8) 상대 화면: 목록·읽기, 지우기 단추 없음 / 올린 사람이 지우기
     const Q = await open(tB);
     await toList(Q);
-    check('상대: 목록에 다섯 기록, 출처 표시', (await Q.$$('.tl-item')).length === 6 && (await Q.$$eval('.tl-src', es => es.map(e => e.textContent))).includes('Roll20'));
-    await Q.selectOption('.tl-au select', String(AU));
-    check('상대: 구분으로 거르기', (await Q.$$('.tl-item')).length === 1);
-    await Q.selectOption('.tl-au select', 'all');
-    await Q.fill('.tl-q', '아린');
-    check('상대: 화자 이름으로 찾기', (await Q.$$('.tl-item')).length === 2);
-    await Q.fill('.tl-q', '');
-    await Q.click('.tl-item:has-text("어둠 속의 집 1화")');
-    await Q.waitForSelector('.tl-read .tl-log .tl-m');
+    check('상대: 목록에 다섯 기록, 출처 표시', (await Q.$$('.tlg-item')).length === 6 && (await Q.$$eval('.tlg-src', es => es.map(e => e.textContent))).includes('Roll20'));
+    await Q.selectOption('.tlg-au select', String(AU));
+    check('상대: 구분으로 거르기', (await Q.$$('.tlg-item')).length === 1);
+    await Q.selectOption('.tlg-au select', 'all');
+    await Q.fill('.tlg-q', '아린');
+    check('상대: 화자 이름으로 찾기', (await Q.$$('.tlg-item')).length === 2);
+    await Q.fill('.tlg-q', '');
+    await Q.click('.tlg-item:has-text("어둠 속의 집 1화")');
+    await Q.waitForSelector('.tlg-read .tlg-log .tlg-m');
     check('상대: 읽기, 삭제 단추 없음', !(await Q.$('[data-x="del"]')) && !!(await Q.$('[data-x="edit"]')));
     await toList(P);
-    await P.click('.tl-item:has-text("어둠 속의 집 1화")');
-    await P.waitForSelector('.tl-read [data-x="del"]');
+    await P.click('.tlg-item:has-text("어둠 속의 집 1화")');
+    await P.waitForSelector('.tlg-read [data-x="del"]');
     await P.click('[data-x="del"]');
     await P.click('.confirm [data-c="1"]');
-    await P.waitForSelector('.tl-page');
-    check('올린 사람이 지우기 → 목록으로', (await P.$$('.tl-item')).length === 5);
+    await P.waitForSelector('.tlg-page');
+    check('올린 사람이 지우기 → 목록으로', (await P.$$('.tlg-item')).length === 5);
     await Q.waitForFunction(() => /삭제된 기록/.test(document.querySelector('#view').textContent), null, { timeout: 15000 });
     check('보고 있던 상대 화면에 삭제 안내', true);
 
@@ -280,8 +280,8 @@ const article = (name, color, text, ch) => `<article class="message" data-channe
     const M = await open(tA, { width: 390, height: 844 }, true);
     await toList(M);
     let over = await M.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
-    await M.click('.tl-item:has-text("roll20-archive")');
-    await M.waitForSelector('.tl-read .tl-log .tl-m');
+    await M.click('.tlg-item:has-text("roll20-archive")');
+    await M.waitForSelector('.tlg-read .tlg-log .tlg-m');
     over = over || await M.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     check('휴대폰: 가로로 넘치지 않음', !over);
     await M.screenshot({ path: SHOTS + '/trpglog-2-mobile.png' });

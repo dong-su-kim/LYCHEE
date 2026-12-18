@@ -46,7 +46,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
       vh: window.innerHeight, dockTop: r.top, dockBottom: r.bottom, dockPos: getComputedStyle(dock).position,
       taH: ta.getBoundingClientRect().height, taScroll: ta.scrollHeight, tabShown: tab ? getComputedStyle(tab).display !== 'none' : false,
       lastPostBottom: posts.length ? posts[posts.length - 1].getBoundingClientRect().bottom : 0,
-      grow: dock.querySelector('[data-grow]') ? { label: dock.querySelector('[data-grow] span').textContent, pressed: dock.querySelector('[data-grow]').getAttribute('aria-pressed') } : null,
+      grow: dock.querySelector('[data-grow]') ? { label: dock.querySelector('[data-grow]').getAttribute('aria-label'), pressed: dock.querySelector('[data-grow]').getAttribute('aria-pressed') } : null,
       lineH: parseFloat(getComputedStyle(ta).lineHeight),
     };
   });

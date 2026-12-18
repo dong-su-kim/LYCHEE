@@ -188,3 +188,7 @@ CREATE TABLE IF NOT EXISTS rate (
   n INTEGER NOT NULL,
   reset_at INTEGER NOT NULL
 );
+
+-- 글 검색 색인(search.js): 글 내용 대신 '두 글자 조각을 사이트 키로 바꾼 기호'만 넣습니다. 번호(rowid)는 쓴 시각(초) × 2^21 + 글 번호 아래 21비트.
+-- 내용을 따로 두지 않고(content=''), 지울 수 있게(contentless_delete), 위치는 빼고(detail=none) 작게 둡니다
+CREATE VIRTUAL TABLE IF NOT EXISTS post_search USING fts5(t, content='', contentless_delete=1, detail=none, tokenize='ascii');

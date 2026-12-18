@@ -37,7 +37,8 @@ s=re.sub(r"-- 홈·구분·프로필 목록은 쓴 시각 순[\s\S]*?DROP INDEX 
 s=re.sub(r"\n-- 보관함: 사람마다 고른 타래[\s\S]*?CREATE INDEX IF NOT EXISTS thread_saves_time ON thread_saves \(user_id, created_at\);\n","",s)
 # 프로필 항목 칸도 없던 때
 s=s.replace("  fields TEXT NOT NULL DEFAULT '',         -- 프로필 항목(라벨·내용, 3개까지) 암호문 JSON\n","")
-assert 'likes' not in s and 'npc' not in s and 'scheduled' not in s and 'sched_seq' not in s and 'mention_done' not in s and 'import_likes' not in s and 'media' not in s and 'bookmarks' not in s and 'notif_hidden' not in s and 'fields TEXT' not in s and 'thread_saves' not in s and 'posts_time' not in s
+s=re.sub(r"\n-- 글 검색 색인[\s\S]*$","\n",s)
+assert 'likes' not in s and 'npc' not in s and 'scheduled' not in s and 'sched_seq' not in s and 'mention_done' not in s and 'import_likes' not in s and 'media' not in s and 'bookmarks' not in s and 'notif_hidden' not in s and 'fields TEXT' not in s and 'thread_saves' not in s and 'posts_time' not in s and 'post_search' not in s
 open('/tmp/olddb-mig/0001_init.sql','w',encoding='utf-8').write(s)
 PY
   sed -e 's#^migrations_dir = "migrations"#migrations_dir = "/tmp/olddb-mig"#' $CONF > .wrangler-old.toml
@@ -49,6 +50,8 @@ fi
 # SAVEMAX=6 ./reset.sh → 보관함 한도를 작게(시험용 DEV_SAVE_MAX)
 EXTRA=""
 if [ -n "$SAVEMAX" ]; then EXTRA="--var DEV_SAVE_MAX:$SAVEMAX"; fi
+# SIDX=묶음,하루예전글,검색때새글,검색때예전글 ./reset.sh → 검색 색인 한도를 작게(시험용 DEV_SIDX_*)
+if [ -n "$SIDX" ]; then IFS=, read sa sb sc sd <<< "$SIDX"; EXTRA="$EXTRA --var DEV_SIDX_CHUNK:$sa --var DEV_SIDX_BACK_DAY:$sb --var DEV_SIDX_LIVE:$sc --var DEV_SIDX_BACK:$sd"; fi
 (npx wrangler dev -c $CONF --port $PORT --local --ip 127.0.0.1 --test-scheduled $EXTRA > /tmp/wrangler.log 2>&1 &)
 for i in $(seq 1 60); do sleep 1; curl -s http://127.0.0.1:$PORT/ >/dev/null && exit 0; done
 echo "wrangler dev가 뜨지 않았습니다"; exit 1

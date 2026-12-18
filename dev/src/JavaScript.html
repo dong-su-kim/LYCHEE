@@ -1084,6 +1084,7 @@ function composerHTML(key, o) {
       </div>
     </div>
     <div class="composer-foot">
+      ${o.grow ? '<button type="button" class="grow-btn" data-grow aria-pressed="false" aria-label="크게 보기" title="크게 보기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : ''}
       <div class="foot-tools">
         <button type="button" class="cw-btn" data-cw-toggle aria-pressed="${cwOn}" title="내용 경고(CW): 경고 문구만 보이고 본문은 접힙니다.(이미지 포함)">CW</button>
         ${evOk ? `<button type="button" class="cw-btn ev-btn" data-ev-toggle aria-pressed="${!!o.event}" title="${CF ? '장소·날짜: 타래 첫 글 위에 보이고, 연도까지 적으면 연표에 올라갑니다.' : '장소·날짜: 타래 첫 글 위에 보입니다.'}"><svg aria-hidden="true"><use href="#i-pin"/></svg><span class="t">장소·날짜</span></button>` : ''}
@@ -1091,7 +1092,6 @@ function composerHTML(key, o) {
         ${npcOn() && !o.noEdit ? '<button type="button" class="cw-btn npc-btn" data-npc-toggle aria-haspopup="dialog" aria-expanded="false" aria-pressed="false" title="NPC로 올리기: 회원이 아닌 이름으로 올리고, 쓴 사람은 보이지 않습니다.">NPC</button>' : ''}
         ${mediaToolHTML()}
         ${pluginToolsHTML()}
-        ${o.grow ? '<button type="button" class="grow-btn" data-grow aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="t">크게 보기</span></button>' : ''}
       </div>
       <span class="count" aria-live="polite"></span>
       <span class="sr-only" aria-live="polite" data-au-live></span>
@@ -1248,7 +1248,8 @@ function bindComposer(form, ctx) {
     if (!growBtn) return;
     form.classList.toggle('is-big', on);
     growBtn.setAttribute('aria-pressed', String(on));
-    $('span', growBtn).textContent = on ? '작게 보기' : '크게 보기';
+    growBtn.setAttribute('aria-label', on ? '작게 보기' : '크게 보기');
+    growBtn.title = on ? '작게 보기' : '크게 보기';
     autosize();
   };
   if (growBtn) {
@@ -3139,10 +3140,19 @@ let dockObs = null;
 function watchDock(dock) {
   if (dockObs) dockObs.disconnect();
   if (!dock || !window.ResizeObserver) return;
+  const tools = $('.foot-tools', dock);
   dockObs = new ResizeObserver(() => {
     document.documentElement.style.setProperty('--dock-h', Math.ceil(dock.getBoundingClientRect().height) + 'px');
+    toolsFade(tools);
   });
   dockObs.observe(dock);
+  if (tools) { dockObs.observe(tools); tools.addEventListener('scroll', () => toolsFade(tools), { passive: true }); }
+}
+/** 받침의 도구 줄: 한 줄로 두고, 넘치면 옆으로 밀어 보게. 오른쪽에 더 있으면 끝을 흐리게 */
+function toolsFade(tools) {
+  if (!tools) return;
+  const more = tools.scrollWidth - tools.clientWidth - tools.scrollLeft > 2;
+  tools.classList.toggle('is-more', more);
 }
 // 화면 키보드 높이(--kb)와 실제로 보이는 높이(--vvh). 아이폰·안드로이드 모두 키보드가 열려도
 // 페이지 크기는 그대로라서, 보이는 영역(visualViewport) 기준으로 받침을 키보드 바로 위에 올립니다

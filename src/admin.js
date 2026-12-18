@@ -10,6 +10,8 @@
 // 관리 토큰으로는 두 사람의 기능(글쓰기 등)을 부를 수 없습니다(계정 목록에 0번이 없음).
 // 숨긴 글은 posts.deleted = 2: 두 사람의 목록·타래·알림에서는 지운 글처럼 빠지고, 내용은 그대로 남아 다시 보이게 할 수 있습니다.
 import { authErr } from './util.js';
+import { searchStatusFrom } from './search.js';
+import { searchStub } from './job.js';
 import { q, first, batch, takeRate, clearRateStmt, clientIp, BUMP_REV, REV_NOW, setMetaStmt } from './db.js';
 import { sha256, sha256Hex, hex, randomBytes, sameBytes, utf8 } from './crypto.js';
 import { readUsers, publicUsers, pwRecord } from './accounts.js';
@@ -86,8 +88,9 @@ export async function apiAdminState(c, token) {
     q(env, 'SELECT SUM(deleted = 0) AS shown, SUM(deleted = ?) AS hidden FROM posts', HIDDEN),
     liveAusStmt(env),
     q(env, BOT_META_SQL),
+    q(env, "SELECT v FROM meta WHERE k = 'sidx'"),
   ]);
-  const [sess, temps, lock, cnt, aus, botRows] = c.extra;
+  const [sess, temps, lock, cnt, aus, botRows, sidx] = c.extra;
   const bySess = new Map(sess.map(r => [Number(r.user_id), r]));
   const temp = new Set(temps.map(r => Number(String(r.k).slice(8))));
   const [users, ausOut, bot] = await Promise.all([publicUsers(env, await readUsers(env)), publicAus(env, aus), botFromRows(env, botRows)]);
@@ -100,6 +103,7 @@ export async function apiAdminState(c, token) {
     aus: ausOut, bot: publicBot(bot),
     locked: Number((lock[0] || {}).n) || 0,
     counts: { posts: Number((cnt[0] || {}).shown) || 0, hidden: Number((cnt[0] || {}).hidden) || 0 },
+    search: searchStatusFrom(sidx[0]),
     cfg: { title: c.conf.title, pwIt: c.conf.pwIterations },
     expiresAt: c.adminExpires,
   };
@@ -229,7 +233,13 @@ export async function apiAdminLock(c, token, on) {
   return { locked: at };
 }
 
+/** 검색 색인을 처음부터 다시 만들기(색인이 이상할 때). 예전 글은 하루 2만 개씩 다시 넣습니다 */
+export async function apiAdminSearchRebuild(c, token) {
+  await adminAuth(c, token);
+  return searchStub(c.env).searchRebuild();
+}
+
 export const ADMIN_API = {
   apiAdminLogin, apiAdminLogout, apiAdminState, apiAdminPosts, apiAdminThread,
-  apiAdminHide, apiAdminDelete, apiAdminResetPassword, apiAdminLogoutUser, apiAdminLock,
+  apiAdminHide, apiAdminDelete, apiAdminResetPassword, apiAdminLogoutUser, apiAdminLock, apiAdminSearchRebuild,
 };

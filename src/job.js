@@ -6,6 +6,7 @@ import { ensureSchema, isMissingTable } from './schema.js';
 import { publicError } from './util.js';
 import { assertOpen } from './db.js';
 import * as sched from './sched.js';
+import * as search from './search.js';
 
 export const HEAVY = {
   apiImportMastodon: jobs.apiImportMastodon,
@@ -16,12 +17,17 @@ export const HEAVY = {
   apiClearMyImport: jobs.apiClearMyImport,
   apiExportPage: jobs.apiExportPage,
   apiDriveBackup: jobs.apiDriveBackup,
+  apiSearch: search.apiSearch,
 };
+// 검색은 따로 'search' 인스턴스에서(가져오기·백업을 기다리지 않게, 색인 일은 이 인스턴스 하나에서만)
+export const SEARCH_FNS = new Set(['apiSearch']);
+const KICK_SEARCH = new Set(['apiImportMastodon', 'apiImportFinish', 'apiClearMyImport']);
 
 // 사이트가 잠겨 있어도 되는 것(읽기·백업): 가져오기·가져온 글 지우기는 막습니다
-const LOCK_FREE = new Set(['apiImportPending', 'apiArchive', 'apiExportPage', 'apiDriveBackup']);
+const LOCK_FREE = new Set(['apiImportPending', 'apiArchive', 'apiExportPage', 'apiDriveBackup', 'apiSearch']);
 
 export function jobStub(env) { return env.JOB.get(env.JOB.idFromName('job')); }
+export function searchStub(env) { return env.JOB.get(env.JOB.idFromName('search')); }
 
 export class Job extends DurableObject {
   /** body: 브라우저가 보낸 {fn, args} 그대로(문자열). 돌려주는 값: {ok, value} 또는 {ok:false, error} */
@@ -32,6 +38,7 @@ export class Job extends DurableObject {
       const j = JSON.parse(body);
       fn = j.fn;
       if (!Object.prototype.hasOwnProperty.call(HEAVY, fn) || !Array.isArray(j.args)) throw new Error('지원하지 않는 기능입니다: ' + String(fn).slice(0, 40));
+      if (SEARCH_FNS.has(fn)) await this.markSearch();
       let value;
       const run = async () => {
         if (!LOCK_FREE.has(fn)) await assertOpen(this.env);
@@ -42,12 +49,31 @@ export class Job extends DurableObject {
         await ensureSchema(this.env); // 표가 아직 없으면 만들고 한 번 더
         value = await run();
       }
+      // 글이 많이 바뀌는 일 뒤에는 검색 색인을 이어서 넣게
+      if (KICK_SEARCH.has(fn)) { try { await searchStub(this.env).searchKick(); } catch (e) { console.error('검색 색인 알림', e); } }
       return { ok: true, value: value === undefined ? null : value };
     } catch (e) {
       return { ok: false, error: publicError(fn, e) };
     } finally {
       if (c.rev) await afterWrite(c);
     }
+  }
+
+  /** 이 인스턴스가 검색용임을 적어 둠(알람이 예약 글 대신 색인을 이어 가도록) */
+  async markSearch() {
+    if (this.isSearch) return;
+    if ((await this.ctx.storage.get('role')) !== 'search') await this.ctx.storage.put('role', 'search');
+    this.isSearch = true;
+  }
+  /** 검색 인스턴스: 색인할 것이 생겼다(매일 할 일·가져오기 끝) */
+  async searchKick() {
+    await this.markSearch();
+    await search.searchKick(makeCtx({}, this.env, this.ctx));
+  }
+  /** 검색 인스턴스: 관리 화면의 '색인 다시 만들기' */
+  async searchRebuild() {
+    await this.markSearch();
+    return search.searchRebuild(makeCtx({}, this.env, this.ctx));
   }
 
   async daily(url) {
@@ -66,6 +92,14 @@ export class Job extends DurableObject {
   }
 
   async alarm() {
+    if (this.isSearch || (await this.ctx.storage.get('role')) === 'search') {
+      this.isSearch = true;
+      try { await search.searchAlarm(makeCtx({}, this.env, this.ctx)); } catch (e) {
+        console.error('검색 색인', e && e.stack ? e.stack : e);
+        await this.ctx.storage.setAlarm(Date.now() + 10 * 60 * 1000);
+      }
+      return;
+    }
     const url = (await this.ctx.storage.get('sched_url')) || '';
     let next = 0;
     try { next = await sched.runDue(this.env, this.ctx, url); } catch (e) { console.error('예약 글 올리기', e && e.stack ? e.stack : e); next = Date.now() + 5 * 60 * 1000; }

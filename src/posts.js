@@ -13,6 +13,7 @@ import { PLUGINS_SQL, pluginsFromRows, botExtras, botPrepare, botCommit, publicP
 import { parseTheme, parseLook, MY_THEME_SQL } from './theme.js';
 import { cleanMedia, trackedKeys, encMedia, decMedia, checkOwned, attachStmt, dropMedia, dropPostMedia, mediaInfo } from './media.js';
 import { NPCS_SQL, publicNpcs, npcPost, cleanNpcPick, encOneOff, npcMentionUids, npcUseProblem, hiddenRecipients, forViewer, hiddenFor, VISIBLE_SQL } from './npcs.js';
+import { unindexStmt } from './skey.js';
 import { schedCounts } from './sched.js';
 import { cleanEvent, encEvent, decEvent, setEventStmt } from './events.js';
 
@@ -81,6 +82,7 @@ export function publicConfig(c, storedSite) {
     npc: true, // NPC로 글쓰기
     postEvent: true, // 타래 첫 글의 장소·날짜(연표)
     schedule: true, // 예약 글
+    search: true, // 글 검색(search.js)
     backend: 'cf', live: true, pwIt: C.pwIterations,
   };
 }
@@ -903,6 +905,7 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg, event
   const isRoot = (Number(r.root_id) || postId) === postId;
   const ev = isRoot ? cleanEvent(eventArg) : undefined;
   if (ev !== undefined) stmts.push(q(env, 'UPDATE posts SET event = ? WHERE id = ?', await encEvent(env, ev, postId), postId));
+  stmts.push(unindexStmt(env, postId, me.id)); // 검색 색인: 빼 두면 다음 색인 때 고친 내용으로(search.js)
   const res = await batch(env, stmts);
   if (!res[1].length) throw new Error('글을 찾을 수 없습니다.');
   if (removed.length) await dropMedia(env, removed, later(c));

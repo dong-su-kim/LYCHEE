@@ -62,9 +62,10 @@ export async function deriveKeys(src) {
   if (master.length !== 32) throw new Error('암호화 키 형식이 올바르지 않습니다(32바이트 Base64).');
   const mk = await hmacKey(master);
   const sub = label => hmac(mk, utf8(label));
-  const [rk, mac, idx] = await Promise.all([sub('rp-enc-v1'), sub('rp-mac-v1'), sub('rp-idx-v1')]);
+  const [rk, mac, idx, sidx] = await Promise.all([sub('rp-enc-v1'), sub('rp-mac-v1'), sub('rp-idx-v1'), sub('rp-sidx-v1')]);
   return {
     src,
+    sidx: sidx.slice(0, 16), // 검색 색인 조각용 SipHash 키(search.js)
     aes: await crypto.subtle.importKey('raw', rk, { name: 'AES-CTR' }, false, ['encrypt', 'decrypt']),
     mac: await hmacKey(mac),
     idx: await hmacKey(idx),

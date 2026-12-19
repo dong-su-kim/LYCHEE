@@ -504,6 +504,12 @@ mark.hit { padding: 0 1px; border-radius: calc(3px * var(--round)); background: 
 /* ── 프로필 ─────────────────────────── */
 .p-header { height: 180px; background: color-mix(in srgb, var(--c) 24%, var(--surface)); position: relative; overflow: hidden; }
 .p-header img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* 눌러서 크게 보는 프로필·헤더 이미지 */
+.av-view { display: inline-flex; flex: none; padding: 0; border: 0; background: none; border-radius: 50%; cursor: zoom-in; }
+.av-view:not(:has(img)) { cursor: default; } /* 불러오지 못한 이미지 */
+.av-view:focus-visible { outline: 2px solid var(--c, var(--accent)); outline-offset: 3px; }
+.p-header-view { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.p-header-view:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
 .p-header svg.weave { position: absolute; right: 24px; top: 24px; width: 120px; height: 120px; opacity: .35; }
 .p-body { padding: 0 20px 18px; border-bottom: 1px solid var(--rule); }
 .p-top { display: flex; align-items: flex-end; justify-content: space-between; margin-top: -46px; }
@@ -1004,6 +1010,7 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
   display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .lb-fig img { max-width: 100%; max-height: calc(100% - 8px); min-height: 0; object-fit: contain; border-radius: calc(4px * var(--round)); }
 .lb-fig figcaption { margin-top: 12px; max-width: 680px; color: #eee; font-size: 0.9333rem; line-height: 1.6; text-align: center; white-space: pre-wrap; }
+.lightbox.is-av .lb-fig img { width: min(100%, 480px); height: auto; } /* 작은 프로필 이미지도 알아볼 만한 크기로 */
 .lb-close { position: absolute; top: 12px; right: 12px; z-index: 1; width: 44px; height: 44px; border-radius: calc(50% * var(--round)); border: 0; background: rgb(255 255 255 / .12); color: #fff; font-size: 18px; }
 .lb-nav { position: absolute; top: 50%; z-index: 1; transform: translateY(-50%); width: 48px; height: 64px; border: 0; border-radius: calc(12px * var(--round));
   background: rgb(255 255 255 / .1); color: #fff; font-size: 34px; line-height: 1; }

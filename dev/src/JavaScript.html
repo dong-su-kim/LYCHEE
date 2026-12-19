@@ -7070,7 +7070,7 @@ function presetColors(key) {
 const COLOR_FIELDS = [['bg', '배경'], ['surface', '글 영역'], ['ink', '글자'], ['muted', '흐린 글자'], ['accent', '강조(버튼·링크)'], ['rule', '구분선']];
 const THEME_DEFAULT = {
   v: 1, preset: 'auto', colors: null, colors2: null, scheme: '', siteTitle: '', showTitle: true, logoUrl: '', icons: null,
-  bg: { url: '', fit: 'cover', fixed: true, dim: 0, panel: 100 },
+  bg: { url: '', urlDark: '', fit: 'cover', fixed: true, dim: 0, panel: 100 }, // urlDark: 어두운 화면 이미지(비우면 url을 같이 씀)
   fonts: [],
   type: { body: { font: 'gowun-batang', size: 16.5, line: 1.75, track: 0 }, ui: { font: 'ibm-plex', size: 15, track: 0 }, display: { font: 'gowun-batang' } },
   shape: { round: 100 }, // 모서리 둥글기(%): 0 각지게, 100 리치 기본, 200 두 배
@@ -7290,9 +7290,10 @@ function applyTheme(t) {
 
   const bg = t.bg || THEME_DEFAULT.bg;
   const bs = document.body.style;
-  if (bg.url && SAFE_URL.test(bg.url)) {
+  const bgImg = mode === 'dark' && bg.urlDark ? bg.urlDark : bg.url; // 어두운 화면 이미지를 따로 정했으면 그것
+  if (bgImg && SAFE_URL.test(bgImg)) {
     const dim = `color-mix(in srgb, var(--bg) ${Number(bg.dim) || 0}%, transparent)`;
-    bs.backgroundImage = `linear-gradient(${dim}, ${dim}), url("${bg.url}")`;
+    bs.backgroundImage = `linear-gradient(${dim}, ${dim}), url("${bgImg}")`;
     bs.backgroundSize = bg.fit === 'repeat' ? 'auto' : bg.fit;
     bs.backgroundRepeat = bg.fit === 'repeat' ? 'repeat' : 'no-repeat';
     bs.backgroundPosition = 'center';
@@ -7786,7 +7787,11 @@ function renderThemeForm() {
       ${palNoteHTML(d)}
 
       <h3>배경 이미지</h3>
+      <p class="bg-mode">밝은 화면</p>
       ${imgField('bg-url', 'background', d.bg.url, 'prev-header bg-prev', '또는 이미지 주소 (https://…)')}
+      <p class="bg-mode">어두운 화면</p>
+      ${imgField('bg-url-dark', 'background', d.bg.urlDark || '', 'prev-header bg-prev', '또는 이미지 주소 (https://…)')}
+      <p class="hint-line">어두운 화면 이미지를 비워 두면 밝은 화면 이미지를 그대로 씁니다. 이미지를 넣으면 미리 보기가 그 밝기로 바뀝니다.${scheme === 'light' ? ' ‘늘 밝게’에서는 어두운 화면 이미지를 쓰지 않습니다.' : scheme === 'dark' ? ' ‘늘 어둡게’에서는 밝은 화면 이미지를 쓰지 않습니다(어두운 화면 이미지가 비어 있을 때만 씀).' : ''}</p>
       <div class="row">
         <label class="inline">채우는 방식
           <select name="bg-fit">
@@ -7840,7 +7845,7 @@ function readThemeForm(form) {
   const f = form.elements;
   const d = S.themeDraft;
   d.bg = {
-    url: f['bg-url'].value.trim(), fit: f['bg-fit'].value, fixed: f['bg-fixed'].checked,
+    url: f['bg-url'].value.trim(), urlDark: f['bg-url-dark'] ? f['bg-url-dark'].value.trim() : ((d.bg && d.bg.urlDark) || ''), fit: f['bg-fit'].value, fixed: f['bg-fixed'].checked,
     dim: Number(f['bg-dim'].value), panel: Number(f['bg-panel'].value),
   };
   if (f['logo-url']) {
@@ -7897,7 +7902,7 @@ function bindThemeForm(form) {
       if (out) out.textContent = fmtVal(t.value, out.dataset.unit);
     }
     readThemeForm(form);
-    if (t.name === 'bg-url' || t.name === 'logo-url') {
+    if (t.name === 'bg-url' || t.name === 'bg-url-dark' || t.name === 'logo-url') {
       const prev = t.closest('.img-field').querySelector('span[class]');
       const v = t.value.trim();
       prev.style.backgroundImage = v && SAFE_URL.test(v) ? `url('${v}')` : '';
@@ -7908,6 +7913,7 @@ function bindThemeForm(form) {
   form.addEventListener('change', e => {
     if (e.target.matches('[data-theme-upload]')) return uploadThemeImage(e.target, form);
     onInput(e);
+    bgPreviewMode(e.target.name);
   });
   form.addEventListener('click', e => {
     const p = e.target.closest('[data-preset]');
@@ -7955,6 +7961,7 @@ function bindThemeForm(form) {
       const inp = form.elements[clr.dataset.themeClear];
       inp.value = '';
       inp.dispatchEvent(new Event('input', { bubbles: true }));
+      bgPreviewMode(inp.name);
       return;
     }
     const del = e.target.closest('[data-font-del]');
@@ -7987,6 +7994,13 @@ function addFont() {
   toast(`‘${r.font.name}’을(를) 추가했습니다. 위의 본문·화면·제목 글꼴에서 선택해 사용하세요.`);
 }
 
+/** 배경 이미지를 넣거나 지우면 미리 보기를 그 밝기로(어두운 화면 이미지를 정했을 때만 밝은 쪽으로 되돌림) */
+function bgPreviewMode(name) {
+  const d = S.themeDraft;
+  if (!d) return;
+  if (name === 'bg-url-dark' && d.bg.urlDark && S.themeTab !== 'dark') setPalTab('dark');
+  else if (name === 'bg-url' && d.bg.urlDark && S.themeTab !== 'light') setPalTab('light');
+}
 async function uploadThemeImage(inp, form) {
   if (!inp.files || !inp.files[0]) return;
   const kind = inp.dataset.themeUpload;
@@ -8001,6 +8015,7 @@ async function uploadThemeImage(inp, form) {
     const target = form.elements[inp.dataset.target];
     target.value = url;
     target.dispatchEvent(new Event('input', { bubbles: true }));
+    bgPreviewMode(target.name);
   } catch (e) {
     handleErr(e);
   } finally {
@@ -8100,7 +8115,7 @@ function normalizeTheme(raw) {
   out.logoUrl = url(t.logoUrl);
   const bg = t.bg || {};
   out.bg = {
-    url: url(bg.url), fit: ['cover', 'contain', 'repeat'].indexOf(bg.fit) >= 0 ? bg.fit : 'cover',
+    url: url(bg.url), urlDark: url(bg.urlDark), fit: ['cover', 'contain', 'repeat'].indexOf(bg.fit) >= 0 ? bg.fit : 'cover',
     fixed: bg.fixed !== false, dim: num(bg.dim, 0, 85, 0), panel: num(bg.panel, 50, 100, 100),
   };
   const remap = {};

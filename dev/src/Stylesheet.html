@@ -403,9 +403,10 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
    화면 아래(키보드가 열리면 키보드 바로 위)에 붙어 있고, 평소엔 두 줄, [크게 보기]를 누르면 커집니다 */
 @media (max-width: 720px) {
   html[data-view="thread"] .tabbar { display: none; }
-  html[data-view="thread"] .main { padding-bottom: calc(var(--dock-h, 132px) + var(--kb, 0px)); }
+  /* 글 목록 끝이 받침·키보드에 가리지 않게 하는 여백은 타래 끝(#thread-tail)에. 변수는 이 요소와 알림에만 있습니다(applyVp) */
+  html[data-view="thread"] .main { padding-bottom: 0; }
   html[data-view="thread"] .toast { bottom: calc(var(--dock-h, 132px) + var(--kb, 0px) + 12px); }
-  .thread-tail { padding: 4px 16px 16px; border-top: 0; }
+  .thread-tail { padding: 4px 16px calc(16px + var(--dock-h, 132px) + var(--kb, 0px)); border-top: 0; }
   .thread-save { padding: 6px 0 0; }
   .thread-dock {
     position: fixed; left: 0; right: 0; bottom: var(--kb, 0px); z-index: 7;

@@ -3142,14 +3142,28 @@ function renderThreadComposer() {
 }
 
 // ───── 모바일 타래 입력창(받침) ─────
+// 키보드 높이(--kb)·보이는 높이(--vvh)·받침 높이(--dock-h)는 이 값을 쓰는 작은 요소(타래 끝 #thread-tail, 알림 #toast)에만 둡니다.
+// 페이지 맨 위(html)에 두면 값이 바뀔 때마다 화면 전체의 스타일을 다시 계산해서, 키보드가 올라오는 동안
+// 프레임마다 긴 타래 기준 20ms 가까이 걸려(휴대폰 기준 한 프레임은 16ms) 입력창이 버벅거렸습니다
+const VP = { kb: 0, vvh: 0, dock: 0 };
+function applyVp() {
+  for (const el of [$('#thread-tail'), $('#toast')]) {
+    if (!el) continue;
+    el.style.setProperty('--kb', VP.kb + 'px');
+    if (VP.vvh) el.style.setProperty('--vvh', VP.vvh + 'px');
+    if (VP.dock) el.style.setProperty('--dock-h', VP.dock + 'px');
+  }
+}
 // 받침 높이를 --dock-h 로 알려 줘서 글 목록 끝이 받침에 가리지 않게 합니다
 let dockObs = null;
 function watchDock(dock) {
   if (dockObs) dockObs.disconnect();
+  applyVp(); // 새로 그린 타래 끝에도 지금 값을
   if (!dock || !window.ResizeObserver) return;
   const tools = $('.foot-tools', dock);
   dockObs = new ResizeObserver(() => {
-    document.documentElement.style.setProperty('--dock-h', Math.ceil(dock.getBoundingClientRect().height) + 'px');
+    const h = Math.ceil(dock.getBoundingClientRect().height);
+    if (h !== VP.dock) { VP.dock = h; applyVp(); }
     toolsFade(tools);
   });
   dockObs.observe(dock);
@@ -3168,10 +3182,12 @@ function toolsFade(tools) {
   if (!vv) return;
   const root = document.documentElement;
   const set = () => {
-    const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-    root.style.setProperty('--kb', (kb > 40 ? kb : 0) + 'px'); // 주소창이 접히고 펴지는 작은 차이는 무시
-    root.style.setProperty('--vvh', Math.round(vv.height) + 'px');
-    root.classList.toggle('kb-open', kb > 40);
+    const raw = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    const kb = raw > 40 ? raw : 0, h = Math.round(vv.height); // 주소창이 접히고 펴지는 작은 차이는 무시
+    if (kb === VP.kb && h === VP.vvh) return; // 스크롤할 때마다 오는 같은 값은 건너뜀
+    VP.kb = kb; VP.vvh = h;
+    applyVp();
+    root.classList.toggle('kb-open', kb > 0);
   };
   vv.addEventListener('resize', set);
   vv.addEventListener('scroll', set);

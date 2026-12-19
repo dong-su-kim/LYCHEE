@@ -230,6 +230,11 @@ async function setRange(page, name, value) {
   await run('apiSaveMyTheme', [tok, { siteTitle: '가로채기', logoUrl: 'https://evil.example/x.png', fonts: [{ id: 'z', name: 'z', family: 'Z', kind: 'css', url: 'https://evil.example/z.css' }], preset: 'auto', type: { body: { font: 'u:z', size: 999 }, ui: {}, display: {} } }]); // 앞의 상태로
   const myBadUrl = await run('apiSaveMyTheme', [tok, { bg: { url: 'javascript:alert(1)' } }]);
   check('my theme: bad background url rejected', !myBadUrl.ok, myBadUrl.message);
+  const myDarkBg = await run('apiSaveMyTheme', [tok, { preset: 'auto', bg: { url: 'https://example.com/l.png', urlDark: 'https://example.com/d.png' } }]);
+  check('my theme: dark-screen background image saved', myDarkBg.ok && myDarkBg.value.myTheme.bg.urlDark === 'https://example.com/d.png', myDarkBg.value && myDarkBg.value.myTheme.bg);
+  const myDarkBad = await run('apiSaveMyTheme', [tok, { bg: { url: '', urlDark: 'javascript:alert(1)' } }]);
+  check('my theme: bad dark-screen background url rejected', !myDarkBad.ok && /어두운 화면 배경 이미지 주소/.test(myDarkBad.message), myDarkBad.message);
+  await run('apiSaveMyTheme', [tok, null]);
   const siteNow = (await run('apiPoll', [tok, 0, -1, null, -1])).value.theme;
   check('site theme untouched by my theme', siteNow.siteTitle === '로타르와 엘레나의 밤' && siteNow.fonts.length === 1);
 

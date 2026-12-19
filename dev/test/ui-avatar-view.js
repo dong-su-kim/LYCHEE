@@ -15,12 +15,16 @@ const zlib = require('zlib');
 const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc = buf => { let c = 0xffffffff; for (const x of buf) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
 const chunk = (type, data) => { const len = Buffer.alloc(4), t = Buffer.from(type), c = Buffer.alloc(4); len.writeUInt32BE(data.length); c.writeUInt32BE(crc(Buffer.concat([t, data]))); return Buffer.concat([len, t, data, c]); };
-const png = (w, h, [r, g, b]) => {
-  const hdr = Buffer.alloc(13); hdr.writeUInt32BE(w, 0); hdr.writeUInt32BE(h, 4); hdr[8] = 8; hdr[9] = 2;
-  const row = Buffer.alloc(1 + w * 3); for (let x = 0; x < w; x++) row.set([r, g, b], 1 + x * 3);
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', hdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(Array(h).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
+// px(x, y) → [r, g, b] 또는 [r, g, b, a](투명 PNG)
+const png = (w, h, px) => {
+  const a = px(0, 0).length === 4, n = a ? 4 : 3;
+  const hdr = Buffer.alloc(13); hdr.writeUInt32BE(w, 0); hdr.writeUInt32BE(h, 4); hdr[8] = 8; hdr[9] = a ? 6 : 2;
+  const rows = [];
+  for (let y = 0; y < h; y++) { const row = Buffer.alloc(1 + w * n); for (let x = 0; x < w; x++) row.set(px(x, y), 1 + x * n); rows.push(row); }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', hdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
 };
-const IMG = { 'av.png': png(480, 360, [200, 120, 60]), 'small.png': png(96, 96, [60, 120, 200]), 'hd.png': png(1600, 600, [90, 160, 110]) };
+// small.png: 가운데가 비어 있는 투명 배경 이미지(윗줄만 칠함) — 뒤에 첫 글자가 비치면 안 됨
+const IMG = { 'av.png': png(480, 360, () => [200, 120, 60]), 'small.png': png(96, 96, (x, y) => y < 8 ? [60, 120, 200, 255] : [0, 0, 0, 0]), 'hd.png': png(1600, 600, () => [90, 160, 110]) };
 const AV = 'https://img.test/av.png', SMALL = 'https://img.test/small.png', HD = 'https://img.test/hd.png', MISSING = 'https://img.test/missing.png';
 
 (async () => {
@@ -107,8 +111,23 @@ const AV = 'https://img.test/av.png', SMALL = 'https://img.test/small.png', HD =
     await P.waitForSelector('.lightbox');
     lb = await lbInfo(P);
     check(`${tag}: 작은(96px) 프로필 이미지는 화면에 맞춰 키움`, lb && lb.nw === 96 && Math.abs(lb.w - fitW) <= 1 && Math.abs(lb.w - lb.h) <= 1, lb);
+    const lbBg = await P.$eval('.lightbox', el => ({ c: el.style.getPropertyValue('--c'), bg: getComputedStyle(el.querySelector('.lb-fig img')).backgroundColor }));
+    check(`${tag}: 투명 배경 이미지는 아바타와 같은 바탕 위에 크게`, lbBg.c === '#a5662a' && lbBg.bg !== 'rgba(0, 0, 0, 0)', lbBg);
     await P.click('.lb-close');
     await P.waitForTimeout(150);
+    // 투명한 부분으로 첫 글자가 비치지 않음: 아바타 가운데 점이 바탕색과 같아야 함
+    const avBox = await P.$eval('.p-top .av', el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, color: getComputedStyle(el).color }; });
+    const shot = await P.screenshot({ clip: { x: avBox.x, y: avBox.y, width: avBox.w, height: avBox.h } });
+    const pix = await P.evaluate(async b64 => {
+      const im = new Image(); im.src = 'data:image/png;base64,' + b64; await im.decode();
+      const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(Math.round(im.width * 0.25), Math.round(im.height * 0.25), Math.round(im.width * 0.5), Math.round(im.height * 0.5)).data; // 가운데 네모(글자가 있던 자리)
+      const set = new Set(); for (let i = 0; i < d.length; i += 4) { const k = [d[i], d[i + 1], d[i + 2]].join(','); if (d[i + 3] === 255) set.add(k); }
+      const cx = (Math.round(im.height * 0.3) * im.width + Math.round(im.width / 2)) * 4;
+      const all = g.getImageData(0, 0, im.width, im.height).data;
+      return { colors: set.size, mid: [all[cx], all[cx + 1], all[cx + 2]] };
+    }, shot.toString('base64'));
+    check(`${tag}: 투명 배경 이미지 뒤로 첫 글자가 비치지 않음`, avBox.color === 'rgba(0, 0, 0, 0)' && pix.colors === 1, { color: avBox.color, pix });
     const noHd = await P.$('.p-header-view');
     check(`${tag}: 헤더 이미지가 없으면 헤더는 단추가 아님`, !noHd);
 
@@ -120,6 +139,8 @@ const AV = 'https://img.test/av.png', SMALL = 'https://img.test/small.png', HD =
     // 불러오지 못한 이미지: 눌러도 빈 창을 열지 않음
     await goProfile(P, 'broken');
     await P.waitForTimeout(300);
+    const brAv = await P.$eval('.p-top .av', el => ({ text: el.textContent, color: getComputedStyle(el).color, img: !!el.querySelector('img') }));
+    check(`${tag}: 이미지를 못 불러오면 첫 글자가 다시 보임`, brAv.text === '깨' && !brAv.img && brAv.color !== 'rgba(0, 0, 0, 0)', brAv);
     const br = await P.$('.p-top .av-view');
     if (br) await br.click();
     await P.waitForTimeout(250);

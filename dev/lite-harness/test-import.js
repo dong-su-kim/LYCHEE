@@ -204,7 +204,7 @@ async function openImport(page, mobile) {
   await A.click('.rail [data-nav="backup"]');
   const [d] = await Promise.all([A.waitForEvent('download'), A.click('[data-act="export"][data-fmt="csv"][data-to="download"]')]);
   const csv = fs.readFileSync(await d.path(), 'utf8');
-  check('CSV includes imported posts with source URL', csv.includes('"마스토돈 원래 주소"') && csv.includes('https://rp.social/users/elena/statuses/2002'));
+  check('CSV includes imported posts with source URL', csv.includes('"원래 주소"') && csv.includes('https://rp.social/users/elena/statuses/2002'));
   const [d2] = await Promise.all([A.waitForEvent('download'), A.click('[data-act="export"][data-fmt="log"][data-to="download"]')]);
   const log = fs.readFileSync(await d2.path(), 'utf8');
   fs.writeFileSync(SHOTS + '/import-log.txt', log);

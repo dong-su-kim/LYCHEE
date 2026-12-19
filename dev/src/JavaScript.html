@@ -835,7 +835,7 @@ function postHTML(p, ctx) {
         ${threaded ? `<button type="button" class="link-btn" data-act="thread" data-id="${p.id}">타래 보기${kids ? ' ' + (ctx.threadCount || kids) : ''}</button>` : ''}
         ${p.editedAt ? `<span class="edited" title="${fullTime(p.editedAt)}">수정됨</span>` : ''}
         ${p.pub ? '<span class="pub-badge" title="로그인 없이 열람 가능한 게시물입니다.">공개</span>' : ''}
-        ${p.imported && !CFG.importFeed ? `<span class="edited" title="${esc(p.sourceUri || '')}">마스토돈에서 가져옴</span>` : ''}
+        ${p.imported && !CFG.importFeed ? `<span class="edited" title="${esc(p.sourceUri || '')}">${importedFrom(p)}</span>` : ''}
         ${ctx.readBtn ? `<button type="button" class="link-btn" data-act="read-book" data-id="${ctx.readBtn}">책으로 읽기</button>` : ''}
         ${ctx.noteBtn ? `<button type="button" class="link-btn" data-act="thread-note" data-id="${ctx.noteBtn}">${ctx.hasNote ? '제목·메모 수정' : '제목·메모'}</button>` : ''}
         ${ctx.unsave ? `<button type="button" class="link-btn" data-act="unsave-thread" data-id="${ctx.unsave}">보관 해제</button>` : ''}
@@ -867,6 +867,10 @@ function pendingPostHTML(p, u, replyLine, ctx) {
   </article>`;
 }
 
+/** 가져온 글이 어디서 왔는지(원래 주소로) */
+function importedFrom(p) {
+  return /^https:\/\/(x|twitter)\.com\//.test(p.sourceUri || '') ? '트위터에서 가져옴' : '마스토돈에서 가져옴';
+}
 /** "‘원래 글 앞부분’에 단 답글". 상대 글에 달았으면 앞에 이름을 붙입니다 */
 function replyLabel(p, parent) {
   if (!parent) return '답글';
@@ -1986,7 +1990,7 @@ const VIEWS = {
   settings: { title: p => (p.onboarding ? '프로필 만들기' : (settingsSec(p.section) || { title: '설정' }).title), nav: 'settings', render: renderSettings },
   more: { title: () => '더보기', nav: 'more', render: renderMore },
   archive: { title: () => '보관함', nav: 'archive', render: renderArchive },
-  import: { title: () => '마스토돈에서 가져오기', nav: 'archive', render: renderImport },
+  import: { title: () => '기록 가져오기', nav: 'archive', render: renderImport },
   theme: { title: () => '꾸미기', nav: 'theme', render: renderTheme },
   siteadmin: { title: () => '사이트 관리', nav: 'settings', render: renderSiteAdmin }, // 설정 안의 항목
   aus: { title: () => '구분', nav: 'aus', render: renderAus },
@@ -3065,7 +3069,7 @@ function msgHTML(p, prevId, last, mine) {
   const meta = [];
   if (p.editedAt) meta.push(`<span class="edited" title="${fullTime(p.editedAt)}">수정됨</span>`);
   if (p.pub) meta.push('<span class="pub-badge" title="로그인 없이 열람 가능한 게시물입니다.">공개</span>');
-  if (p.imported && !CFG.importFeed) meta.push(`<span class="edited" title="${esc(p.sourceUri || '')}">마스토돈에서 가져옴</span>`);
+  if (p.imported && !CFG.importFeed) meta.push(`<span class="edited" title="${esc(p.sourceUri || '')}">${importedFrom(p)}</span>`);
   if (last) meta.push(time);
   return `<div class="${cls.join(' ')}" data-id="${p.id}">
     ${quote}
@@ -5489,8 +5493,8 @@ function renderBackup(el) {
     <p class="lead">현재 상태의 시트를 ‘역극 백업’ 폴더에 복사합니다. 글은 암호문 그대로 복사되며 암호화 키는 포함되지 않습니다. 이 사본으로 복원할 때는 사이트 관리자가 따로 보관한 키(시트 메뉴 ‘역극 관리 → 암호화 키 보기’)가 필요합니다.</p>
     <button type="button" class="btn btn-primary" data-act="sheet-backup">사본 만들기</button>
     <p class="result" id="sheet-result"></p>
-    <h3>마스토돈 기록 가져오기</h3>
-    <p class="lead">마스토돈에서 받은 아카이브 파일로 각자의 지난 역극을 보관함으로 가져올 수 있습니다.</p>
+    <h3>마스토돈·트위터 기록 가져오기</h3>
+    <p class="lead">마스토돈이나 트위터(X)에서 받은 아카이브 파일로 각자의 지난 역극을 보관함으로 가져올 수 있습니다.</p>
     <button type="button" class="btn" data-act="open-import">가져오기 화면 열기</button>
     <h3>매일 자동 백업</h3>
     <p class="lead">사이트 관리자가 시트를 열고 상단 메뉴 ‘역극 관리 → 매일 자동 백업 켜기’를 한 번 누르면 매일 새벽 사본이 저장됩니다.</p>
@@ -5524,8 +5528,8 @@ function renderBackupCf(el) {
     <div id="key-box" hidden><p class="key-text"><code id="key-text"></code></p>
       <button type="button" class="btn" data-act="key-copy">복사</button>
       <p class="hint-line">이 키를 아는 사람은 백업 파일을 읽을 수 있습니다. 비밀번호 관리 앱처럼 안전한 곳에 보관하세요.</p></div>
-    <h3>마스토돈 기록 가져오기</h3>
-    <p class="lead">마스토돈에서 받은 아카이브 파일로 각자의 지난 역극을 가져와 홈과 프로필에 원래 쓴 날짜 순서대로 넣을 수 있습니다.</p>
+    <h3>마스토돈·트위터 기록 가져오기</h3>
+    <p class="lead">마스토돈이나 트위터(X)에서 받은 아카이브 파일로 각자의 지난 역극을 가져와 홈과 프로필에 원래 쓴 날짜 순서대로 넣을 수 있습니다.</p>
     <button type="button" class="btn" data-act="open-import">가져오기 화면 열기</button>
   </div>`;
   const myView = S.view;
@@ -5602,7 +5606,7 @@ function buildExport(fmt, data, opts) {
   }
   if (fmt === 'csv') {
     const q = csvCell;
-    const rows = [['번호', '작성 시각', '아이디', '이름', '구분', 'CW', '내용', '답글 대상', '타래', '수정 시각', '마스토돈 원래 주소', '이미지']];
+    const rows = [['번호', '작성 시각', '아이디', '이름', '구분', 'CW', '내용', '답글 대상', '타래', '수정 시각', '원래 주소', '이미지']];
     posts.forEach(p => {
       const u = U(p.userId, p.au);
       const sp = splitCw(p);
@@ -5934,13 +5938,13 @@ function renderArchiveList() {
   list.innerHTML = !st.threads.length && st.au !== 'all' && st.totalAll
     ? emptyHTML(`‘${st.au === '0' ? '기본' : auName(+st.au)}’의 타래가 없습니다.`, '타래를 열어 ‘구분 변경’으로 이동할 수 있습니다.')
     : sharedEmpty
-    ? emptyHTML('두 사람이 함께 작성한 타래가 아직 없습니다.', '상대도 자신의 마스토돈 아카이브를 가져오면 주고받은 답글이 이어져 이곳에 표시됩니다.')
+    ? emptyHTML('두 사람이 함께 작성한 타래가 아직 없습니다.', '상대도 자신의 아카이브를 가져오면 주고받은 답글이 이어져 이곳에 표시됩니다.')
     : st.threads.length
     ? st.threads.map(t => postHTML(S.posts.get(t.post.id) || t.post, {
       threadCount: t.count, metaLine: `글 ${nf(t.count)}개, ${dateRange(t.firstAt, t.lastAt)}`, noThreadBtn: true, readBtn: t.rootId,
     })).join('')
-    : emptyHTML('아직 가져온 기록이 없습니다.', '마스토돈 아카이브 파일을 업로드하면 지난 역극을 타래별로 모아 볼 수 있습니다.') +
-      '<div class="empty-cta"><button type="button" class="btn btn-primary" data-act="open-import">마스토돈에서 가져오기</button></div>';
+    : emptyHTML('아직 가져온 기록이 없습니다.', '마스토돈이나 트위터(X) 아카이브 파일을 업로드하면 지난 역극을 타래별로 모아 볼 수 있습니다.') +
+      '<div class="empty-cta"><button type="button" class="btn btn-primary" data-act="open-import">기록 가져오기</button></div>';
   const m = $('#amore');
   if (m) {
     m.innerHTML = (st.nextOffset ? '<button type="button" class="btn" data-act="more-arch">타래 더 보기</button>' : '') +
@@ -5951,8 +5955,8 @@ function renderArchiveList() {
 async function clearMyImport() {
   const n = CFG.importFeed ? ((S.impCount && S.impCount.mine) || 0) : ((S.arch && S.arch.mine) || 0);
   const ok = await confirmBox(CFG.importFeed
-    ? `내가 마스토돈에서 가져온 글 ${nf(n)}개를 삭제하시겠습니까? 홈과 프로필에서도 사라집니다. 상대가 가져온 글은 그대로 남으며, 같은 파일로 다시 가져올 수 있습니다.`
-    : `내가 마스토돈에서 가져온 글 ${nf(n)}개를 보관함에서 삭제하시겠습니까? 상대가 가져온 글은 그대로 남으며, 같은 파일로 다시 가져올 수 있습니다.`, '삭제');
+    ? `내가 가져온 글 ${nf(n)}개를 삭제하시겠습니까? 홈과 프로필에서도 사라집니다. 상대가 가져온 글은 그대로 남으며, 같은 파일로 다시 가져올 수 있습니다.`
+    : `내가 가져온 글 ${nf(n)}개를 보관함에서 삭제하시겠습니까? 상대가 가져온 글은 그대로 남으며, 같은 파일로 다시 가져올 수 있습니다.`, '삭제');
   if (!ok) return;
   try {
     const r = await call('apiClearMyImport', S.token);
@@ -6053,7 +6057,7 @@ function openBulkSave() {
   openModal(modalHead('타래 한꺼번에 보관') + `<form class="stack modal-body" id="bulk-form" novalidate>
       <p class="hint-line">조건에 맞는 타래를 보관함에 한 번에 넣습니다. 이미 보관한 타래와 넣어 둔 제목·메모는 그대로 둡니다. 보관함은 나에게만 보입니다.</p>
       <fieldset class="fs"><legend>대상</legend><div class="checks">
-        <label class="check"><input type="radio" name="scope" value="import" checked><span>마스토돈에서 가져온 타래</span></label>
+        <label class="check"><input type="radio" name="scope" value="import" checked><span>마스토돈·트위터에서 가져온 타래</span></label>
         <label class="check"><input type="radio" name="scope" value="all"><span>사이트의 모든 타래</span></label></div>
       </fieldset>
       <label class="check"><input type="checkbox" name="shared" checked><span>두 사람이 함께 쓴 타래만 <small>혼자 쓴 글만 있는 타래는 빼고 넣습니다</small></span></label>
@@ -6174,11 +6178,13 @@ async function loadImportCount() {
   } catch (e) { handleErr(e, true); }
 }
 
-// ───────────── 마스토돈 아카이브 가져오기 ─────────────
+// ───────────── 마스토돈·트위터 아카이브 가져오기 ─────────────
 // 아카이브는 브라우저 안에서만 읽습니다. 서버로는 고른 글의 본문·시각·답글 대상 주소만 보냅니다.
 const IMP = { model: null, files: null, selected: null, opt: null };
 const TD = new TextDecoder();
 const VIS_LABEL = { public: '공개', unlisted: '조용한 공개', private: '팔로워 전용', direct: '멘션한 사람만' };
+const VIS_LABEL_X = { public: '공개', private: '서클' };
+const SRC_NAME = { masto: '마스토돈', x: '트위터' };
 const AS_PUBLIC = /^(https:\/\/www\.w3\.org\/ns\/activitystreams#Public|as:Public|Public)$/;
 
 function isoDay(ts) { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
@@ -6186,13 +6192,17 @@ function isoDay(ts) { const d = new Date(ts); return `${d.getFullYear()}-${pad(d
 function renderImport(el) {
   el.innerHTML = `<div class="page">
     ${CFG.importFeed
-    ? '<p class="lead">마스토돈 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 글로 가져와 홈과 프로필에 원래 쓴 날짜 순서대로 넣습니다. ‘멘션한 사람만’ 공개한 글(DM)은 당사자(가져온 사람과 그 글에서 멘션된 멤버)에게만 보입니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>'
-    : '<p class="lead">마스토돈 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 보관함으로 가져옵니다. ‘멘션한 사람만’ 공개한 글(DM)은 당사자(가져온 사람과 그 글에서 멘션된 멤버)에게만 보입니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>'}
-    <p class="lead">아카이브는 마스토돈 설정의 ‘가져오기 및 내보내기 → 데이터 내보내기’에서 요청해 받는 <b>.tar.gz</b> 파일입니다. 압축을 풀었다면 <b>outbox.json</b>과 <b>actor.json</b>을 함께 선택해도 됩니다. 파일은 이 브라우저 안에서만 읽고 선택한 글만 보내며, 사이트에는 암호화하여 저장합니다.</p>
+    ? '<p class="lead">마스토돈이나 트위터(X)에서 받은 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 글로 가져와 홈과 프로필에 원래 쓴 날짜 순서대로 넣습니다. 마스토돈의 ‘멘션한 사람만’ 공개한 글(DM)은 당사자(가져온 사람과 그 글에서 멘션된 멤버)에게만 보입니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>'
+    : '<p class="lead">마스토돈이나 트위터(X)에서 받은 아카이브 파일을 선택하면 <b>내 글</b>을 이 계정의 보관함으로 가져옵니다. 마스토돈의 ‘멘션한 사람만’ 공개한 글(DM)은 당사자(가져온 사람과 그 글에서 멘션된 멤버)에게만 보입니다. 상대도 자신의 계정으로 로그인해 자신의 아카이브를 가져오면, 두 사람이 주고받은 답글이 하나의 타래로 이어집니다. 누가 먼저 가져와도 괜찮습니다.</p>'}
+    <ul class="imp-how">
+      <li><b>마스토돈</b>: 설정의 ‘가져오기 및 내보내기 → 데이터 내보내기’에서 요청해 받는 <b>.tar.gz</b> 파일. 압축을 풀었다면 <b>outbox.json</b>과 <b>actor.json</b>을 함께 선택해도 됩니다.</li>
+      <li><b>트위터(X)</b>: ‘설정 및 개인정보 → 내 계정 → 데이터 아카이브 다운로드’에서 요청해 받는 <b>.zip</b> 파일. 압축을 풀었다면 data 폴더의 <b>tweets.js</b>와 <b>account.js</b>를 함께 선택해도 됩니다(이미지는 zip 파일로만 가져올 수 있습니다).</li>
+    </ul>
+    <p class="lead">파일은 이 브라우저 안에서만 읽고 선택한 글만 보내며, 사이트에는 암호화하여 저장합니다.</p>
     <label class="drop">
-      <input type="file" id="imp-file" multiple accept=".gz,.tgz,.tar,.zip,.json,application/gzip,application/x-gzip,application/zip,application/json">
+      <input type="file" id="imp-file" multiple accept=".gz,.tgz,.tar,.zip,.json,.js,application/gzip,application/x-gzip,application/zip,application/json,text/javascript,application/javascript">
       <span class="btn btn-primary">아카이브 파일 선택</span>
-      <span class="drop-hint" id="imp-file-name">tar.gz, zip 또는 outbox.json</span>
+      <span class="drop-hint" id="imp-file-name">tar.gz, zip, outbox.json 또는 tweets.js</span>
     </label>
     <p class="result" id="imp-status" role="status"></p>
     <div id="imp-options"></div>
@@ -6214,11 +6224,23 @@ async function onImportFiles(files) {
     const found = await readArchiveFiles(files, bytes => {
       if ($('#imp-status')) $('#imp-status').textContent = `파일을 읽는 중… ${nf(Math.round(bytes / 1048576))}MB`;
     });
-    if (!found.outbox) throw new Error('outbox.json을 찾지 못했습니다. 마스토돈에서 받은 아카이브 파일이 맞는지 확인해 주세요.');
+    if (found.kind === 'x') {
+      const model = parseTwitter(found);
+      if (!model.posts.length) throw new Error('가져올 트윗이 없습니다. 리트윗만 있거나 빈 아카이브입니다.');
+      if (!CFG.likes) model.likes = [];
+      IMP.model = model;
+      IMP.files = { avatar: model.avatar, header: model.header };
+      IMP.src = files;
+      status.textContent = '';
+      renderImportOptions();
+      return;
+    }
+    if (!found.outbox) throw new Error('가져올 기록을 찾지 못했습니다. 마스토돈에서 받은 아카이브(tar.gz)나 트위터에서 받은 데이터 보관 파일(zip)이 맞는지 확인해 주세요.');
     let outbox, actor = null;
     try { outbox = JSON.parse(TD.decode(found.outbox)); } catch (e) { throw new Error('outbox.json을 읽지 못했습니다. 파일이 손상되었을 수 있습니다.'); }
     try { if (found.actor) actor = JSON.parse(TD.decode(found.actor)); } catch (e) { actor = null; }
     const model = parseOutbox(outbox, actor);
+    model.kind = 'masto';
     if (!model.actorUri) throw new Error('어느 계정의 아카이브인지 알 수 없습니다. actor.json도 함께 선택해 주세요.');
     if (!model.posts.length) throw new Error('가져올 글이 없습니다. 부스트만 있거나 빈 아카이브입니다.');
     // 좋아요(likes.json): 내가 좋아요를 누른 글 주소. 가져온 상대 글이면 마음으로 바꿉니다
@@ -6241,17 +6263,22 @@ async function onImportFiles(files) {
   }
 }
 
+// 트위터(X) 데이터 보관 파일(zip) 안의 data/… 파일
+const X_FILE = /^(tweets?|tweets?-part\d+|account|profile|like(-part\d+)?|note-tweet(-part\d+)?|twitter-circle-tweet(-part\d+)?|community-tweet(-part\d+)?)\.js$/i;
 const ARCH_WANT = name => {
   const parts = String(name).replace(/^\.\//, '').split('/').filter(Boolean);
-  if (!parts.length || parts.length > 2) return false;
+  if (!parts.length) return false;
   const base = parts[parts.length - 1];
+  if (parts.length <= 3 && X_FILE.test(base)) return true;
+  if (parts.length <= 4 && parts[parts.length - 2] === 'profile_media' && /\.(png|jpe?g|gif|webp)$/i.test(base)) return true;
+  if (parts.length > 2) return false;
   return /^(outbox|actor|likes)\.json$/i.test(base) || /^(avatar|header)\.(png|jpe?g|gif|webp)$/i.test(base);
 };
 
 async function readArchiveFiles(files, onProgress) {
   const raw = {};
   for (const f of files) {
-    if (/\.json$/i.test(f.name)) { raw[f.name] = new Uint8Array(await f.arrayBuffer()); continue; }
+    if (/\.(json|js)$/i.test(f.name)) { raw[f.name] = new Uint8Array(await f.arrayBuffer()); continue; }
     const head = new Uint8Array(await f.slice(0, 4).arrayBuffer());
     if (head[0] === 0x50 && head[1] === 0x4b) {
       Object.assign(raw, await scanZip(f, ARCH_WANT));
@@ -6270,8 +6297,20 @@ async function readArchiveFiles(files, onProgress) {
     const keys = Object.keys(raw).filter(k => re.test(k.split('/').pop())).sort((a, b) => a.length - b.length);
     return keys.length ? { name: keys[0], data: raw[keys[0]] } : null;
   };
+  const names = Object.keys(raw);
+  if (names.some(k => /^(tweets?|tweets?-part\d+)\.js$/i.test(k.split('/').pop()))) {
+    // 트위터: 파일 이름별로 모두(나뉜 파일 tweets-part1.js 등 포함)
+    const all = re => names.filter(k => re.test(k.split('/').pop())).sort().map(k => raw[k]);
+    const one = re => all(re)[0] || null;
+    return {
+      kind: 'x', tweets: all(/^(tweets?|tweets?-part\d+)\.js$/i), account: one(/^account\.js$/i), profile: one(/^profile\.js$/i),
+      likes: all(/^like(-part\d+)?\.js$/i), notes: all(/^note-tweet(-part\d+)?\.js$/i),
+      circle: all(/^twitter-circle-tweet(-part\d+)?\.js$/i), community: all(/^community-tweet(-part\d+)?\.js$/i),
+      media: names.filter(k => k.split('/').slice(-2)[0] === 'profile_media').map(k => ({ name: k, data: raw[k] })),
+    };
+  }
   const o = pick(/^outbox\.json$/i), a = pick(/^actor\.json$/i), lk = pick(/^likes\.json$/i);
-  return { outbox: o && o.data, actor: a && a.data, likes: lk && lk.data, avatar: pick(/^avatar\./i), header: pick(/^header\./i) };
+  return { kind: 'masto', outbox: o && o.data, actor: a && a.data, likes: lk && lk.data, avatar: pick(/^avatar\./i), header: pick(/^header\./i) };
 }
 
 function tarStr(h, a, n) {
@@ -6382,9 +6421,24 @@ async function scanZip(file, want, onFile) {
   }
   if (eocd < 0) throw new Error('zip 파일을 읽지 못했습니다.');
   const tv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
-  const count = tv.getUint16(eocd + 10, true);
-  const cdSize = tv.getUint32(eocd + 12, true);
-  const cdOff = tv.getUint32(eocd + 16, true);
+  let count = tv.getUint16(eocd + 10, true);
+  let cdSize = tv.getUint32(eocd + 12, true);
+  let cdOff = tv.getUint32(eocd + 16, true);
+  const BIG = 0xffffffff;
+  if (count === 0xffff || cdSize === BIG || cdOff === BIG) {
+    // ZIP64(4GB가 넘거나 파일이 65535개 넘는 아카이브): 끝 목차 바로 앞의 안내(20바이트)가 64비트 목차 자리를 알려 줌
+    const at = file.size - tailLen + eocd - 20;
+    const loc = at >= 0 ? new DataView(await file.slice(at, at + 20).arrayBuffer()) : null;
+    if (loc && loc.getUint32(0, true) === 0x07064b50) {
+      const ro = Number(loc.getBigUint64(8, true));
+      const rec = new DataView(await file.slice(ro, ro + 56).arrayBuffer());
+      if (rec.getUint32(0, true) === 0x06064b50) {
+        count = Number(rec.getBigUint64(32, true));
+        cdSize = Number(rec.getBigUint64(40, true));
+        cdOff = Number(rec.getBigUint64(48, true));
+      }
+    }
+  }
   const cd = new Uint8Array(await file.slice(cdOff, cdOff + cdSize).arrayBuffer());
   const cv = new DataView(cd.buffer, cd.byteOffset, cd.byteLength);
   const files = {};
@@ -6392,11 +6446,25 @@ async function scanZip(file, want, onFile) {
   for (let i = 0; i < count && p + 46 <= cd.length; i++) {
     if (cv.getUint32(p, true) !== 0x02014b50) break;
     const method = cv.getUint16(p + 10, true);
-    const csize = cv.getUint32(p + 20, true);
-    const usize = cv.getUint32(p + 24, true);
+    let csize = cv.getUint32(p + 20, true);
+    let usize = cv.getUint32(p + 24, true);
     const nlen = cv.getUint16(p + 28, true), xlen = cv.getUint16(p + 30, true), clen = cv.getUint16(p + 32, true);
-    const lho = cv.getUint32(p + 42, true);
+    let lho = cv.getUint32(p + 42, true);
     const name = TD.decode(cd.subarray(p + 46, p + 46 + nlen));
+    if (csize === BIG || usize === BIG || lho === BIG) {
+      // ZIP64 덧붙임 칸(0x0001): 넘친 값만 이 순서로 8바이트씩
+      for (let e = p + 46 + nlen, end = e + xlen; e + 4 <= end;) {
+        const tag = cv.getUint16(e, true), sz = cv.getUint16(e + 2, true);
+        if (tag === 1) {
+          let o = e + 4;
+          if (usize === BIG) { usize = Number(cv.getBigUint64(o, true)); o += 8; }
+          if (csize === BIG) { csize = Number(cv.getBigUint64(o, true)); o += 8; }
+          if (lho === BIG) lho = Number(cv.getBigUint64(o, true));
+          break;
+        }
+        e += 4 + sz;
+      }
+    }
     p += 46 + nlen + xlen + clen;
     if (name.endsWith('/') || !want(name, usize)) continue;
     const lh = new DataView(await file.slice(lho, lho + 30).arrayBuffer());
@@ -6506,6 +6574,134 @@ function parseOutbox(outbox, actor) {
   };
 }
 
+// ───── 트위터(X) 데이터 보관 파일 ─────
+// 원래 주소는 두 사람의 기록을 잇는 열쇠라 누가 가져와도 같은 모양이어야 합니다:
+// 계정 https://x.com/i/user/<계정 번호>, 트윗 https://x.com/i/status/<트윗 번호>(둘 다 실제로 열리는 주소)
+const X_USER = 'https://x.com/i/user/', X_STATUS = 'https://x.com/i/status/';
+/** data/*.js(window.YTD.이름.partN = [...]) → 배열. 여러 파일이면 이어 붙임 */
+function ytdItems(list) {
+  const out = [];
+  [].concat(list || []).forEach(bytes => {
+    if (!bytes) return;
+    const text = TD.decode(bytes).replace(/^\uFEFF/, '');
+    const i = text.indexOf('=');
+    if (!/^\s*window\.YTD\.[\w.]+\s*$/.test(text.slice(0, Math.max(0, i)))) return;
+    try { const a = JSON.parse(text.slice(i + 1).trim().replace(/;\s*$/, '')); if (Array.isArray(a)) a.forEach(x => out.push(x)); } catch (e) { /* 손상된 파일은 건너뜀 */ }
+  });
+  return out;
+}
+/** "Wed Oct 10 20:19:24 +0000 2018" → ms(사파리의 Date.parse는 이 모양을 못 읽음) */
+function twDate(v) {
+  const m = /^\w{3} (\w{3}) (\d{1,2}) (\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2}) (\d{4})$/.exec(String(v || '').trim());
+  if (!m) { const t = Date.parse(v); return t > 0 ? t : 0; }
+  const mon = 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(m[1]);
+  if (mon < 0 || mon % 3) return 0;
+  const off = (m[6] === '-' ? -1 : 1) * (Number(m[7]) * 60 + Number(m[8])) * 60000;
+  return Date.UTC(+m[9], mon / 3, +m[2], +m[3], +m[4], +m[5]) - off;
+}
+const twUnescape = t => String(t || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const twBase = u => { const b = String(u || '').split('?')[0].split('/').pop() || ''; try { return decodeURIComponent(b); } catch (e) { return b; } };
+
+function parseTwitter(found) {
+  const acc = (ytdItems(found.account)[0] || {}).account || {};
+  const accId = String(acc.accountId || '');
+  if (!/^\d+$/.test(accId)) throw new Error('어느 계정의 아카이브인지 알 수 없습니다. 압축을 풀었다면 account.js도 함께 선택해 주세요.');
+  const actorUri = X_USER + accId;
+  const pf = (ytdItems(found.profile)[0] || {}).profile || {};
+  const tally = new Map();
+  let boosts = 0;
+  // 트윗 모으기: 일반·커뮤니티는 공개, 서클 트윗은 ‘서클’(private)
+  const raw = new Map();
+  const take = (items, vis) => items.forEach(it => {
+    const tw = (it && (it.tweet || it)) || {};
+    const id = String(tw.id_str || tw.id || '');
+    if (!/^\d+$/.test(id)) return;
+    if (!raw.has(id) || vis === 'private') raw.set(id, { tw, vis });
+  });
+  take(ytdItems(found.tweets), 'public');
+  take(ytdItems(found.community), 'public');
+  take(ytdItems(found.circle), 'private');
+  // 수정한 트윗: 판마다 따로 들어 있음 → 마지막 판의 글과 번호, 처음 판의 시각으로 하나만
+  const alias = new Map(); // 예전 판 번호 → 남길 번호
+  const firstAt = new Map();
+  raw.forEach(({ tw }, id) => {
+    const ei = tw.edit_info || {};
+    const ids = ((ei.initial && ei.initial.editTweetIds) || (ei.edit && ei.edit.editControlInitial && ei.edit.editControlInitial.editTweetIds) || []).map(String).filter(x => /^\d+$/.test(x));
+    if (ids.length < 2) return;
+    const have = ids.filter(x => raw.has(x));
+    const keep = have.sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1)).pop();
+    ids.forEach(x => { if (x !== keep) alias.set(x, keep); });
+    const t0 = Math.min(...have.map(x => twDate(raw.get(x).tw.created_at)).filter(t => t > 0));
+    if (Number.isFinite(t0) && t0 > 0) firstAt.set(keep, t0);
+  });
+  // 긴 트윗(note-tweet.js): 같은 시각의 트윗 본문을 이어진 전체 글로
+  const notes = ytdItems(found.notes).map(it => (it && it.noteTweet) || {}).map(n => {
+    const core = n.core || {};
+    let text = String(core.text || '');
+    [].concat(core.urls || []).forEach(u => { if (u && u.shortUrl && u.expandedUrl) text = text.split(u.shortUrl).join(u.expandedUrl); });
+    return { at: Date.parse(n.createdAt || '') || 0, text: twUnescape(text) };
+  }).filter(n => n.at && n.text);
+  const posts = [];
+  raw.forEach(({ tw, vis }, id) => {
+    if (alias.has(id)) return;
+    let text = String(tw.full_text || tw.text || '');
+    if (/^RT @\w+:/.test(text)) { boosts++; return; }
+    const createdAt = firstAt.get(id) || twDate(tw.created_at);
+    if (!(createdAt > 0)) return;
+    const ent = tw.entities || {}, media = ((tw.extended_entities && tw.extended_entities.media) || ent.media || []);
+    [].concat(ent.urls || []).forEach(u => { if (u && u.url && u.expanded_url) text = text.split(u.url).join(u.expanded_url); });
+    media.forEach(m => { if (m && m.url) text = text.split(m.url).join(''); });
+    text = twUnescape(text).replace(/[ \t]+$/gm, '').trim();
+    const at = twDate(tw.created_at);
+    const note = notes.find(n => Math.abs(n.at - at) <= 3000 && n.text.slice(0, 20) === text.replace(/^(?:@\w+\s+)+/, '').slice(0, 20))
+      || notes.find(n => Math.abs(n.at - at) <= 3000 && text.indexOf(n.text.slice(0, 20)) >= 0);
+    if (note) {
+      const lead = (text.match(/^(?:@\w+\s+)+/) || [''])[0]; // 답글 앞의 자동 멘션은 그대로 두고 본문만 바꿈
+      text = (note.text.indexOf(lead.trim()) === 0 ? '' : lead) + note.text;
+    }
+    const mentions = [];
+    [].concat(ent.user_mentions || []).forEach(m => {
+      const uid = String((m && (m.id_str || m.id)) || '');
+      if (!/^\d+$/.test(uid) || uid === accId || mentions.some(x => x.href === X_USER + uid)) return;
+      mentions.push({ href: X_USER + uid, name: '@' + String(m.screen_name || uid) });
+    });
+    const ruid = String(tw.in_reply_to_user_id_str || '');
+    let rid = String(tw.in_reply_to_status_id_str || '');
+    if (rid && ruid === accId && alias.has(rid)) rid = alias.get(rid);
+    const replyActor = /^\d+$/.test(ruid) ? X_USER + ruid : '';
+    const who = mentions.slice();
+    if (replyActor && ruid !== accId && !who.some(x => x.href === replyActor)) who.push({ href: replyActor, name: '@' + String(tw.in_reply_to_screen_name || ruid) });
+    who.forEach(m => { const c = tally.get(m.href) || { href: m.href, acct: m.name, n: 0 }; c.n++; tally.set(m.href, c); });
+    const extra = [], pics = [];
+    media.forEach(m => {
+      if (!m) return;
+      const alt = m.ext_alt_text ? String(m.ext_alt_text).replace(/\s+/g, ' ').slice(0, 300) : '';
+      if (m.type === 'photo' && m.media_url_https && pics.length < 4) {
+        pics.push({ key: id + '-' + twBase(m.media_url_https), alt, label: '[이미지' + (alt ? ': ' + alt : '') + ']' });
+      } else extra.push('[' + (m.type === 'animated_gif' ? '움직이는 이미지' : m.type === 'video' ? '영상' : '첨부') + (alt ? ': ' + alt : '') + ']');
+    });
+    posts.push({
+      uri: X_STATUS + id, createdAt, vis, mentions: who, replyUri: /^\d+$/.test(rid) ? X_STATUS + rid : '', replyActor,
+      body: text, cw: '', extra: extra.join('\n'), pics,
+    });
+  });
+  posts.sort((a, b) => a.createdAt - b.createdAt);
+  // 프로필 사진·헤더: profile_media/<계정 번호>-<원래 파일 이름>
+  const pm = found.media || [];
+  const pickMedia = u => {
+    const want = twBase(u).replace(/\.[^.]+$/, '');
+    return want ? pm.find(f => twBase(f.name).replace(/\.[^.]+$/, '').endsWith(want)) || null : null;
+  };
+  const desc = pf.description || {};
+  const likes = Array.from(new Set(ytdItems(found.likes).map(it => String(((it && it.like) || {}).tweetId || '')).filter(x => /^\d+$/.test(x)))).map(x => X_STATUS + x);
+  return {
+    kind: 'x', actorUri, posts, boosts, host: 'x.com', likes,
+    prof: { name: String(acc.accountDisplayName || acc.username || ''), handle: String(acc.username || ''), bio: twUnescape(desc.bio || ''), fields: [] },
+    avatar: pickMedia(pf.avatarMediaUrl), header: pickMedia(pf.headerMediaUrl),
+    partners: Array.from(tally.values()).sort((a, b) => b.n - a.n).slice(0, 12),
+  };
+}
+
 /**
  * 상대를 고르면: 다른 계정과만 나눈 대화(상대와는 상관없는 묶음)를 뺍니다.
  * 혼자 쓴 글, 상대와 주고받은 글은 남깁니다. 묶음 = 내 글끼리 답글로 이어진 덩어리
@@ -6538,8 +6734,11 @@ function keepForPartner(m, href) {
       else if (x.href !== m.actorUri) withOthers.add(k);
     });
     if (p.replyUri && !own.has(p.replyUri)) {
-      if (p.replyUri.indexOf(partner) === 0) withPartner.add(k);
-      else if (p.replyUri.indexOf(self) !== 0) withOthers.add(k);
+      // 트윗 주소에는 계정이 없어서 답글 대상 계정(replyActor)으로 봅니다
+      const toPartner = p.replyActor ? p.replyActor === href : p.replyUri.indexOf(partner) === 0;
+      const toSelf = p.replyActor ? p.replyActor === m.actorUri : p.replyUri.indexOf(self) === 0;
+      if (toPartner) withPartner.add(k);
+      else if (!toSelf) withOthers.add(k);
     }
   });
   const keep = new Set();
@@ -6608,11 +6807,13 @@ function renderImportOptions() {
   const last = m.posts[m.posts.length - 1].createdAt;
   const counts = { public: 0, unlisted: 0, private: 0, direct: 0 };
   m.posts.forEach(p => { counts[p.vis]++; });
-  const acct = m.prof && m.prof.handle ? '@' + m.prof.handle + (m.host ? '@' + m.host : '') : m.actorUri;
+  const isX = m.kind === 'x';
+  const visLabel = isX ? VIS_LABEL_X : VIS_LABEL;
+  const acct = m.prof && m.prof.handle ? '@' + m.prof.handle + (m.host && !isX ? '@' + m.host : '') : m.actorUri;
   box.innerHTML = `
     <div class="imp-card">
       <p class="imp-who"><b>${esc((m.prof && m.prof.name) || acct)}</b> <span class="handle">${esc(acct)}</span></p>
-      <p class="imp-facts">글 ${nf(m.posts.length)}개, ${esc(dateRange(first, last))}${m.boosts ? ` (부스트 ${nf(m.boosts)}개는 제외)` : ''}${m.likes && m.likes.length ? `<br>좋아요 ${nf(m.likes.length)}개: 가져온 상대 글에 누른 좋아요는 마음으로 들어갑니다(상대가 나중에 가져와도 이어집니다).` : ''}</p>
+      <p class="imp-facts">${isX ? '트윗' : '글'} ${nf(m.posts.length)}개, ${esc(dateRange(first, last))}${m.boosts ? ` (${isX ? '리트윗' : '부스트'} ${nf(m.boosts)}개는 제외)` : ''}${m.likes && m.likes.length ? `<br>좋아요 ${nf(m.likes.length)}개: 가져온 상대 글에 누른 좋아요는 마음으로 들어갑니다(상대가 나중에 가져와도 이어집니다).` : ''}</p>
     </div>
     <form id="imp-form" class="stack" novalidate>
       <fieldset class="fs"><legend>기간</legend>
@@ -6620,8 +6821,8 @@ function renderImportOptions() {
         <input type="date" name="to" value="${isoDay(last)}" min="${isoDay(first)}" max="${isoDay(last)}"><span>까지</span></div>
       </fieldset>
       <fieldset class="fs"><legend>공개 범위</legend>
-        <div class="checks">${Object.keys(VIS_LABEL).map(v => `<label class="check"><input type="checkbox" name="vis" value="${v}"${counts[v] ? '' : ' disabled'}${counts[v] && v !== 'direct' ? ' checked' : ''}><span>${VIS_LABEL[v]} <small>${nf(counts[v])}</small></span></label>`).join('')}</div>
-        <p class="hint-line">‘멘션한 사람만’ 글(DM)은 당사자(나와 그 글에서 멘션된 멤버)에게만 보이고, 다른 계정하고만 나눈 것은 나만 봅니다. 상대와 나눈 DM을 가져오려면 체크하세요.</p>
+        <div class="checks">${Object.keys(visLabel).map(v => `<label class="check"><input type="checkbox" name="vis" value="${v}"${counts[v] ? '' : ' disabled'}${counts[v] && v !== 'direct' ? ' checked' : ''}><span>${visLabel[v]} <small>${nf(counts[v])}</small></span></label>`).join('')}</div>
+        <p class="hint-line">${isX ? '서클에 올린 트윗도 가져오면 이 사이트의 멤버 모두에게 보입니다. DM(쪽지)은 가져오지 않습니다.' : '‘멘션한 사람만’ 글(DM)은 당사자(나와 그 글에서 멘션된 멤버)에게만 보이고, 다른 계정하고만 나눈 것은 나만 봅니다. 상대와 나눈 DM을 가져오려면 체크하세요.'}</p>
       </fieldset>
       <fieldset class="fs"><legend>함께 역극한 상대</legend>
         <select name="partner"><option value="">선택 안 함 (모두 가져오기)</option>${m.partners.map(pt => `<option value="${esc(pt.href)}">${esc(pt.acct)} (멘션 ${nf(pt.n)}번)</option>`).join('')}</select>
@@ -6630,7 +6831,7 @@ function renderImportOptions() {
       ${S.aus.size ? `<label>가져온 타래의 구분 <small>나중에 타래별로 변경할 수도 있습니다. 상대 기록과 이어진 타래는 첫 글의 구분을 따릅니다</small>
         <select name="au">${auOptions(0)}</select></label>` : ''}
       <label class="check"><input type="checkbox" name="strip" checked><span>답글 맨 앞에 자동으로 붙은 @멘션 삭제</span></label>
-      ${m.prof ? '<label class="check"><input type="checkbox" name="profile"><span>마스토돈 프로필(이름, 소개, 프로필 항목, 이미지)로 내 프로필 변경</span></label>' : ''}
+      ${m.prof ? `<label class="check"><input type="checkbox" name="profile"><span>${isX ? '트위터 프로필(이름, 소개, 이미지)' : '마스토돈 프로필(이름, 소개, 프로필 항목, 이미지)'}로 내 프로필 변경</span></label>` : ''}
       ${importImagesHTML(m)}
       <div id="imp-preview"></div>
       <div class="row"><button type="button" class="btn btn-primary" data-act="run-import" id="imp-go">가져오기</button></div>
@@ -6696,10 +6897,10 @@ async function importProfile(m) {
 function importImagesHTML(m) {
   const n = m.posts.reduce((a, p) => a + (p.pics ? p.pics.length : 0), 0);
   if (!n || !mediaOn()) return '';
-  const arch = (IMP.src || []).some(f => !/\.json$/i.test(f.name));
+  const arch = (IMP.src || []).some(f => !/\.(json|js)$/i.test(f.name));
   const where = S.media.store === 'r2' ? 'Cloudflare R2' : '구글 드라이브';
   const note = !S.media.store ? '이미지를 업로드하려면 설정에서 구글 도우미를 먼저 연결하세요.'
-    : !arch ? '압축을 푼 outbox.json으로는 이미지를 가져올 수 없습니다. 아카이브 파일(tar.gz·zip)을 선택하세요.'
+    : !arch ? (m.kind === 'x' ? '압축을 푼 tweets.js로는 이미지를 가져올 수 없습니다. 받은 zip 파일을 선택하세요.' : '압축을 푼 outbox.json으로는 이미지를 가져올 수 없습니다. 아카이브 파일(tar.gz·zip)을 선택하세요.')
     : `이미지 ${nf(n)}장을 ${where}에 업로드합니다. 이미 가져온 글의 이미지는 건너뛰며, 이미지가 많으면 시간이 걸립니다.`;
   const on = S.media.store && arch;
   return `<label class="check"><input type="checkbox" name="images"${on ? ' checked' : ' disabled'}><span>이미지도 가져오기 <small>${esc(note)}</small></span></label>`;
@@ -6737,7 +6938,7 @@ async function importImages(need, onProgress) {
   };
   const want = name => !!keyOf(name);
   for (const f of IMP.src || []) {
-    if (/\.json$/i.test(f.name)) continue;
+    if (/\.(json|js)$/i.test(f.name)) continue;
     const head = new Uint8Array(await f.slice(0, 4).arrayBuffer());
     if (head[0] === 0x50 && head[1] === 0x4b) await scanZip(f, want, onFile);
     else {
@@ -6761,7 +6962,7 @@ async function runImport(btn) {
   prog.value = 0;
   out.textContent = '';
   let added = 0, skipped = 0, media = new Map(), missed = 0;
-  const send = chunk => call('apiImportMastodon', S.token, { actorUri: m.actorUri, au: opt.au || 0 }, chunk).then(x => { forgetArchive(); return x; });
+  const send = chunk => call('apiImportMastodon', S.token, { actorUri: m.actorUri, au: opt.au || 0, src: m.kind === 'x' ? 'x' : 'masto' }, chunk).then(x => { forgetArchive(); return x; });
   // 서버로는 글에 필요한 값만(가져온 이미지는 주소 목록으로, 못 가져온 이미지는 [이미지] 표시로)
   const pack = x => {
     const done = new Set((x.src.pics || []).filter(pc => media.has(pc.key)).map(pc => pc.key));

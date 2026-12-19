@@ -31,6 +31,15 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   const errors = [];
   const m = await b.newContext({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true, colorScheme: 'light' });
   await m.addInitScript(t => localStorage.setItem('rp.token', t), tA);
+  // 화면 키보드 흉내: 보이는 영역(visualViewport) 높이를 줄이고 브라우저처럼 resize 알림을 보냄
+  await m.addInitScript(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const h = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(vv), 'height');
+    let kb = 0;
+    Object.defineProperty(vv, 'height', { configurable: true, get() { return h.get.call(this) - kb; } });
+    window.__setKb = px => { kb = px; vv.dispatchEvent(new Event('resize')); };
+  });
   const M = await m.newPage();
   M.on('pageerror', e => errors.push(String(e)));
   // 스크립트 오류와 보안 헤더(CSP) 위반은 잡고, 이 시험 환경에서 바깥 글꼴을 못 받는 네트워크 오류는 뺍니다
@@ -86,13 +95,15 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await M.screenshot({ path: SHOTS + '/dock-3-big.png' });
 
   // 5) 키보드가 열린 상황(보이는 영역이 줄어듦)을 흉내 내면 받침이 그 위로 올라감
-  await M.evaluate(() => { document.documentElement.style.setProperty('--kb', '300px'); document.documentElement.style.setProperty('--vvh', '480px'); document.documentElement.classList.add('kb-open'); });
+  await M.evaluate(() => window.__setKb(300));
   await M.waitForTimeout(150);
   g = await geo();
+  const vars = await M.evaluate(() => ({ root: document.documentElement.style.getPropertyValue('--kb'), tail: document.querySelector('#thread-tail').style.getPropertyValue('--kb'), vvh: document.querySelector('#thread-tail').style.getPropertyValue('--vvh'), cls: document.documentElement.classList.contains('kb-open') }));
+  check('키보드 높이는 타래 끝에만(페이지 맨 위에는 두지 않음)', vars.root === '' && vars.tail === '300px' && vars.vvh === (780 - 300) + 'px' && vars.cls, vars);
   check('키보드가 열리면 받침이 키보드 바로 위로', Math.abs(g.dockBottom - (g.vh - 300)) <= 1, g);
   check('키보드가 열려 있을 때 크게 보기 높이는 보이는 영역 기준', g.taH <= 480 * 0.55 + 2 && g.taH >= 160, g);
   await M.screenshot({ path: SHOTS + '/dock-4-keyboard.png' });
-  await M.evaluate(() => { document.documentElement.style.setProperty('--kb', '0px'); document.documentElement.style.setProperty('--vvh', window.innerHeight + 'px'); document.documentElement.classList.remove('kb-open'); });
+  await M.evaluate(() => window.__setKb(0));
 
   // 6) 보내면 다시 두 줄로, 새 글이 타래 끝에
   await M.click('#thread-dock button[type=submit]');

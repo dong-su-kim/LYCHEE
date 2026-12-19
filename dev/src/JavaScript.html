@@ -374,6 +374,12 @@ function avatar(u, size) {
   const img = u.avatarUrl ? `<img src="${esc(u.avatarUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '';
   return `<span class="av${size ? ' av-' + size : ''}" style="--c:${esc(u.color)}" aria-hidden="true">${initial}${img}</span>`;
 }
+/** 이미지가 있으면 눌러서 크게 볼 수 있는 아바타(프로필 화면·NPC 정보) */
+function avatarView(u, size) {
+  if (!u.avatarUrl) return avatar(u, size);
+  const name = u.displayName || u.handle || '';
+  return `<button type="button" class="av-view" data-act="img-view" data-kind="av" data-alt="${esc(name + ' 프로필 이미지')}" aria-label="${esc(name + ' 프로필 이미지 크게 보기')}">${avatar(u, size)}</button>`;
+}
 
 // 링크(** 앞에서 끊김, 표시 기호는 포함하지 않음)와 @멘션
 const TOKEN_RE = /https?:\/\/(?:[^\s<>"'*\uE000-\uE003]|\*(?!\*))+|@[A-Za-z0-9_]{2,20}/g;
@@ -530,12 +536,12 @@ function openPostMedia(pid, i) {
   const items = ((p && p.media) || []).slice(0, 4).map(m => ({ src: mediaSrc(m), alt: m.a || '' }));
   openLightbox(items, i);
 }
-function openLightbox(items, start) {
+function openLightbox(items, start, opts) {
   if (!items || !items.length) return;
   let i = Math.max(0, Math.min(items.length - 1, Number(start) || 0));
   const back = document.activeElement;
   const lb = document.createElement('div');
-  lb.className = 'lightbox';
+  lb.className = 'lightbox' + (opts && opts.cls ? ' ' + opts.cls : '');
   lb.setAttribute('role', 'dialog');
   lb.setAttribute('aria-modal', 'true');
   lb.setAttribute('aria-label', '이미지 보기');
@@ -549,7 +555,7 @@ function openLightbox(items, start) {
     img.src = items[i].src;
     img.alt = items[i].alt;
     cap.textContent = items[i].alt;
-    cap.hidden = !items[i].alt;
+    cap.hidden = !items[i].alt || !!items[i].noCap;
     if (cnt) cnt.textContent = `${i + 1} / ${items.length}`;
   };
   const step = d => { i = (i + d + items.length) % items.length; show(); };
@@ -3226,9 +3232,9 @@ function renderProfile(el, params) {
     ? (au ? `<button type="button" class="btn" data-act="au-persona" data-au="${au}">이 구분의 프로필 수정</button>` : '<button type="button" class="btn" data-set="profile">프로필 편집</button>')
     : '';
   el.innerHTML = `<div style="--c:${esc(u.color)}">
-      <div class="p-header">${base.headerUrl ? `<img src="${esc(base.headerUrl)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
+      <div class="p-header">${base.headerUrl ? `<button type="button" class="p-header-view" data-act="img-view" data-alt="헤더 이미지" aria-label="헤더 이미지 크게 보기"><img src="${esc(base.headerUrl)}" alt="" referrerpolicy="no-referrer"></button>` : ''}</div>
       <div class="p-body">
-        <div class="p-top">${avatar(u, 'lg')}${editBtn}</div>
+        <div class="p-top">${avatarView(u, 'lg')}${editBtn}</div>
         <h3 class="p-name">${esc(u.displayName)}</h3>
         <div class="p-handle">@${esc(u.handle)}${au ? ` <span class="au-tag">${esc(auName(au))}</span>` : ''}</div>
         ${!au && base.bio ? `<p class="p-bio">${renderText(base.bio)}</p>` : ''}
@@ -4851,7 +4857,7 @@ function npcInfo(uid) {
     : u.gone ? '삭제된 NPC입니다. 이미 올린 글에는 이 이름이 그대로 남습니다.'
       : '멤버 누구나 이 NPC로 글을 올릴 수 있습니다. 쓴 사람은 보이지 않고, 이 NPC 글에 단 답글과 멘션 알림은 그 글을 쓴 멤버에게만 갑니다.';
   openModal(modalHead(u.displayName) + `<div class="npc-info stack">
-    <div class="npc-card" style="--c:${esc(u.color)}">${avatar(u)}<div class="npc-row-main"><strong>${esc(u.displayName)}${npcTagHTML(u)}</strong><span>${u.handle ? '@' + esc(u.handle) : ''}${u.npcAu ? (u.handle ? ' · ' : '') + esc(auLabel(u.npcAu)) + ' 전용' : ''}</span></div></div>
+    <div class="npc-card" style="--c:${esc(u.color)}">${avatarView(u)}<div class="npc-row-main"><strong>${esc(u.displayName)}${npcTagHTML(u)}</strong><span>${u.handle ? '@' + esc(u.handle) : ''}${u.npcAu ? (u.handle ? ' · ' : '') + esc(auLabel(u.npcAu)) + ' 전용' : ''}</span></div></div>
     ${u.bio ? `<p class="npc-bio">${esc(u.bio)}</p>` : ''}
     <p class="hint-line">${note}</p>
     ${u.npcId && !u.gone ? `<div class="row"><button type="button" class="btn" data-act="npc-edit" data-id="${u.npcId}">NPC 수정</button><button type="button" class="link-btn" data-act="npc-manage">NPC 관리</button></div>` : ''}
@@ -9679,6 +9685,11 @@ function onAct(act, el) {
     case 'reply': return replyTo(id);
     case 'thread': closeModal(); return go('thread', { id });
     case 'feed-unfold': return unfoldFeed(el);
+    case 'img-view': { // 프로필·헤더 이미지 크게 보기(불러오지 못한 이미지는 지워져 있으므로 열지 않음)
+      const im = $('img', el);
+      if (!im || !im.complete || !im.naturalWidth) return;
+      return openLightbox([{ src: im.currentSrc || im.src, alt: el.dataset.alt || '', noCap: true }], 0, { cls: el.dataset.kind === 'av' ? 'is-av' : '' });
+    }
     case 'profile': {
       closeModal();
       if (+el.dataset.uid === BOT_ID) return botInfo();

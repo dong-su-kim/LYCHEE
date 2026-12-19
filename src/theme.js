@@ -19,7 +19,7 @@ export function themeDefault() {
   return {
     v: 1, preset: 'auto', colors: null, colors2: null, scheme: '',
     siteTitle: '', showTitle: true, logoUrl: '', icons: null,
-    bg: { url: '', fit: 'cover', fixed: true, dim: 0, panel: 100 },
+    bg: { url: '', urlDark: '', fit: 'cover', fixed: true, dim: 0, panel: 100 },
     fonts: [],
     type: {
       body: { font: 'gowun-batang', size: 16.5, line: 1.75, track: 0 },
@@ -105,6 +105,7 @@ export function sanitizeTheme(t) {
   const bg = t.bg || {};
   out.bg = {
     url: cssUrl(bg.url, '배경 이미지 주소'),
+    urlDark: cssUrl(bg.urlDark, '어두운 화면 배경 이미지 주소'), // 비우면 밝은 화면 이미지를 같이 씀
     fit: ['cover', 'contain', 'repeat'].includes(bg.fit) ? bg.fit : 'cover',
     fixed: bg.fixed !== false,
     dim: themeNum(bg.dim, 0, 85, 0, 1),

@@ -2982,7 +2982,7 @@ function apiImportMastodon(token, meta, chunk) {
   const me = auth_(token);
   const actorUri = String((meta && meta.actorUri) || '').trim();
   const importAu = auId_(meta && meta.au);
-  if (!/^https?:\/\/\S+$/.test(actorUri) || actorUri.length > 300) throw new Error('마스토돈 계정 주소를 읽지 못했습니다.');
+  if (!/^https?:\/\/\S+$/.test(actorUri) || actorUri.length > 300) throw new Error((meta && meta.src === 'x' ? '트위터' : '마스토돈') + ' 계정 주소를 읽지 못했습니다.');
   if (!Array.isArray(chunk) || chunk.length > 500) throw new Error('한 번에 500개까지 보낼 수 있습니다.');
 
   const rows = [];
@@ -3014,7 +3014,7 @@ function apiImportMastodon(token, meta, chunk) {
     const actorKey = idx_(actorUri);
     if (map[actorKey] && map[actorKey] !== me.id) {
       const other = readUsers_().filter(function (u) { return u.id === map[actorKey]; })[0];
-      throw new Error('이 마스토돈 계정은 이미 @' + (other ? other.handle : '다른 사람') + ' 계정으로 불러왔습니다. 각자 자신의 계정으로 로그인해 불러오세요.');
+      throw new Error('이 ' + (meta && meta.src === 'x' ? '트위터' : '마스토돈') + ' 계정은 이미 @' + (other ? other.handle : '다른 사람') + ' 계정으로 불러왔습니다. 각자 자신의 계정으로 로그인해 불러오세요.');
     }
     if (map[actorKey] !== me.id) {
       map[actorKey] = me.id;

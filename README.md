@@ -479,6 +479,7 @@ PLUGIN_CATALOG = "https://raw.githubusercontent.com/dong-su-kim/LYCHEE-PLUGIN/ma
 | ADMIN_KEY | 관리 키(비밀 값, 16자 이상). 넣으면 관리 계정을 쓸 수 있습니다(8.3) | 없음(필요할 때 대시보드에서 추가) |
 | PLUGIN_CATALOG | 기본 플러그인 카탈로그(`index.json`) 주소(7.1) | 리치 플러그인 모음의 카탈로그(`https://raw.githubusercontent.com/dong-su-kim/LYCHEE-PLUGIN/main/index.json`) |
 | AUTO_BACKUP_KEEP | 구글 드라이브에 남길 자동 백업 수(10) | 14 |
+| PUSH_RELAY_HOSTS | 리치 안드로이드 앱의 알림 중계 서버를 내 도메인에 둔 경우 그 호스트 이름(쉼표로 구분). `xxx.workers.dev` 주소의 중계 서버는 넣지 않아도 됩니다 | 없음 |
 
 - SITE_URL이 없으면 사이트는 처음 접속한 주소를 사이트 주소로 기억합니다.
 - PW_ITERATIONS를 늘리면 각 사용자의 다음 로그인 때 새 반복 횟수로 바뀌며, 비밀번호는 그대로 사용합니다.

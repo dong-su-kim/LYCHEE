@@ -5,6 +5,16 @@ import { all, batch, q } from './db.js';
 
 export const PUSH_HOSTS = /^https:\/\/(?:fcm\.googleapis\.com|android\.googleapis\.com|updates\.push\.services\.mozilla\.com|push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)*push\.apple\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com)\/[!-~]+$/;
 export const PUSH_MAX = 8;
+// 리치 안드로이드 앱의 알림 중계 서버(Cloudflare Worker). 주소 모양: https://이름.계정.workers.dev/push/v1/…
+// 내 도메인에 둔 중계 서버는 환경 변수 PUSH_RELAY_HOSTS(쉼표로 구분한 호스트 이름)에 넣습니다
+export const RELAY_PUSH = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev\/push\/v1\/[!-~]+$/;
+export function relayOk(env, url) {
+  if (RELAY_PUSH.test(url)) return true;
+  const m = String(url).match(/^https:\/\/([a-z0-9.-]+)\/push\/v1\/[!-~]+$/);
+  if (!m) return false;
+  const hosts = String((env && env.PUSH_RELAY_HOSTS) || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+  return hosts.indexOf(m[1]) >= 0;
+}
 
 let VAPID = null;
 const JWT_CACHE = new Map();

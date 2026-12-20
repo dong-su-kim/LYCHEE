@@ -6,7 +6,7 @@ import { auth, publicUser } from './accounts.js';
 import { rowToAu, publicAu } from './aus.js';
 import { parseTheme } from './theme.js';
 import { normSite } from './util.js';
-import { PUSH_HOSTS, PUSH_MAX, vapid, validSub, pushId, sendPush } from './webpush.js';
+import { PUSH_HOSTS, PUSH_MAX, relayOk, vapid, validSub, pushId, sendPush } from './webpush.js';
 import { helperReady, helperCall } from './helper.js';
 import { roomStub } from './room.js';
 
@@ -120,7 +120,7 @@ export async function apiSavePush(c, token, sub, label) {
   sub = sub || {};
   const endpoint = String(sub.endpoint || '').trim();
   const keys = sub.keys || {};
-  if (endpoint.length > 800 || !(PUSH_HOSTS.test(endpoint) || localOk(env, endpoint))) throw new Error('지원하지 않는 알림 서비스 주소입니다.');
+  if (endpoint.length > 800 || !(PUSH_HOSTS.test(endpoint) || relayOk(env, endpoint) || localOk(env, endpoint))) throw new Error('지원하지 않는 알림 서비스 주소입니다.');
   const p256dh = String(keys.p256dh || '').trim();
   const authKey = String(keys.auth || '').trim();
   if (!(await validSub(p256dh, authKey))) throw new Error('알림 구독 정보가 올바르지 않습니다.');

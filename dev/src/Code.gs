@@ -4060,6 +4060,15 @@ function personaName_(user, au) {
 // 따로 올린 사이트(Cloudflare Pages 등)에서만 켤 수 있습니다. 서버가 휴대폰의 푸시 서비스로 직접 보냅니다.
 // 구독 정보는 사람별로 암호화해 스크립트 속성에 두고, 서명 키(VAPID)는 처음 쓸 때 만듭니다.
 const PUSH_HOSTS = /^https:\/\/(?:fcm\.googleapis\.com|android\.googleapis\.com|updates\.push\.services\.mozilla\.com|push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)*push\.apple\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com)\/[!-~]+$/;
+// 리치 안드로이드 앱의 알림 중계 서버(Cloudflare Worker). 주소 모양: https://이름.계정.workers.dev/push/v1/…
+// 내 도메인에 둔 중계 서버는 CONFIG.pushRelayHosts(호스트 이름 배열)에 넣습니다
+const RELAY_PUSH = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev\/push\/v1\/[!-~]+$/;
+function relayOk_(url) {
+  if (RELAY_PUSH.test(url)) return true;
+  const m = String(url).match(/^https:\/\/([a-z0-9.-]+)\/push\/v1\/[!-~]+$/);
+  const hosts = (typeof CONFIG !== 'undefined' && CONFIG && CONFIG.pushRelayHosts) || [];
+  return !!m && hosts.map(function (h) { return String(h).toLowerCase(); }).indexOf(m[1]) >= 0;
+}
 const PUSH_MAX = 8;
 let VAPID_ = null;
 
@@ -4157,7 +4166,7 @@ function apiSavePush(token, sub, label) {
   sub = sub || {};
   const endpoint = String(sub.endpoint || '').trim();
   const keys = sub.keys || {};
-  if (endpoint.length > 800 || !PUSH_HOSTS.test(endpoint)) throw new Error('지원하지 않는 알림 서비스 주소입니다.');
+  if (endpoint.length > 800 || !(PUSH_HOSTS.test(endpoint) || relayOk_(endpoint))) throw new Error('지원하지 않는 알림 서비스 주소입니다.');
   const p256dh = String(keys.p256dh || '').trim();
   const authKey = String(keys.auth || '').trim();
   try { ecDecode_(b64dec_(p256dh)); } catch (e) { throw new Error('알림 구독 정보가 올바르지 않습니다.'); }

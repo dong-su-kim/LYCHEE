@@ -374,6 +374,43 @@ function avatar(u, size) {
   const img = u.avatarUrl ? `<img src="${esc(u.avatarUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '';
   return `<span class="av${size ? ' av-' + size : ''}" style="--c:${esc(u.color)}" aria-hidden="true">${initial}${img}</span>`;
 }
+// ───── 작게 보이는 아바타를 곱게 ─────
+// 프로필 이미지(480px)를 32~44px로 한 번에 줄이면 브라우저가 픽셀을 건너뛰어 가는 선이 끊겨 보입니다.
+// 이미지를 다 받은 뒤 화면 크기(기기 픽셀)에 맞춰 반씩 줄인 그림을 캔버스로 덮습니다(<img>는 숨겨 둠: 크게 보기·오류 처리용)
+const AV_THUMB = new Map(); // '주소|크기' → 줄여 둔 캔버스(같은 사람의 아바타는 한 번만 줄임)
+let avObs = null;
+function thumbAvatar(img) {
+  const av = img.parentElement;
+  if (!av || !av.classList.contains('av') || !img.isConnected || av.querySelector(':scope > canvas')) return;
+  const nw = img.naturalWidth, nh = img.naturalHeight, css = av.getBoundingClientRect().width;
+  if (!nw || !nh || !css) return;
+  const px = Math.round(css * (window.devicePixelRatio || 1));
+  const side = Math.min(nw, nh);
+  if (side < px * 1.15) return; // 거의 그대로 크기면 브라우저에 맡김
+  const key = (img.currentSrc || img.src) + '|' + px;
+  let t = AV_THUMB.get(key);
+  if (!t) {
+    // object-fit: cover와 같게 가운데를 정사각형으로
+    t = scaleDown(img, px, px, [(nw - side) / 2, (nh - side) / 2, side, side]);
+    if (AV_THUMB.size > 300) AV_THUMB.clear();
+    AV_THUMB.set(key, t);
+  }
+  const c = document.createElement('canvas');
+  c.width = c.height = px;
+  c.getContext('2d').drawImage(t, 0, 0);
+  av.appendChild(c);
+  av.classList.add('is-thumb');
+}
+/** 이미지를 받았을 때: 보이는(또는 곧 보일) 것부터. 접힌 글·숨은 화면은 보이게 될 때 */
+function watchAvatar(img) {
+  if (!window.IntersectionObserver) return thumbAvatar(img);
+  if (!avObs) avObs = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    avObs.unobserve(e.target);
+    thumbAvatar(e.target);
+  }), { rootMargin: '300px 0px' });
+  avObs.observe(img);
+}
 /** 이미지가 있으면 눌러서 크게 볼 수 있는 아바타(프로필 화면·NPC 정보) */
 function avatarView(u, size) {
   if (!u.avatarUrl) return avatar(u, size);
@@ -699,6 +736,34 @@ function canvasBlob(c, type, q) {
   return new Promise(resolve => c.toBlob(b => resolve(b), type, q));
 }
 /** 그림판에 투명한 점이 하나라도 있는지. 없으면 PNG 대신 JPEG로 저장합니다(화면 캡처 같은 PNG는 보통 몇 배 작아짐) */
+/**
+ * 큰 그림을 w×h 캔버스로 줄입니다. 한 번에 크게 줄이면 브라우저가 픽셀을 건너뛰어 가는 선이 끊겨 보이므로
+ * 반씩 여러 번 줄인 뒤 마지막에 맞춥니다. crop = [sx, sy, sw, sh](원본에서 쓸 부분, 없으면 전체)
+ * 다른 사이트의 이미지(교차 출처)도 그릴 수 있습니다(그 캔버스는 읽을 수 없고 보여 주기만 함)
+ */
+function scaleDown(src, w, h, crop) {
+  let [sx, sy, sw, sh] = crop || [0, 0, src.naturalWidth || src.width, src.naturalHeight || src.height];
+  let cur = src;
+  const pen = c => { const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; return g; };
+  while (sw >= w * 2 && sh >= h * 2) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(w, Math.round(sw / 2));
+    c.height = Math.max(h, Math.round(sh / 2));
+    pen(c).drawImage(cur, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    cur = c; sx = 0; sy = 0; sw = c.width; sh = c.height;
+  }
+  // 남은 배율이 1~2배면 그대로 줄여도 픽셀을 건너뛰므로, 목표의 두 배로 늘렸다가 반으로(아이폰 캔버스 한도 1600만 화소 안에서만)
+  if ((sw > w * 1.05 || sh > h * 1.05) && w * h * 4 <= 16e6) {
+    const c = document.createElement('canvas');
+    c.width = w * 2; c.height = h * 2;
+    pen(c).drawImage(cur, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    cur = c; sx = 0; sy = 0; sw = c.width; sh = c.height;
+  }
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  pen(out).drawImage(cur, sx, sy, sw, sh, 0, 0, w, h);
+  return out;
+}
 function hasAlpha(c) {
   try {
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
@@ -721,10 +786,7 @@ async function readPostImage(file) {
   let scale = Math.min(1, MEDIA_DIM / Math.max(W, H));
   let out = alpha ? 'image/png' : 'image/jpeg';
   for (let k = 0; k < 8; k++) {
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(W * scale));
-    c.height = Math.max(1, Math.round(H * scale));
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const c = scaleDown(img, Math.max(1, Math.round(W * scale)), Math.max(1, Math.round(H * scale)));
     if (k === 0 && alpha && !hasAlpha(c)) { alpha = false; out = 'image/jpeg'; }
     let b = await canvasBlob(c, out, 0.88);
     // 투명한 이미지가 PNG로 너무 크면 WEBP로(지원하는 브라우저만)
@@ -5197,10 +5259,7 @@ function readImage(file, maxDim) {
       img.onerror = () => reject(new Error('이미지를 읽지 못했습니다.'));
       img.onload = () => {
         const s = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const c = document.createElement('canvas');
-        c.width = Math.max(1, Math.round(img.width * s));
-        c.height = Math.max(1, Math.round(img.height * s));
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const c = scaleDown(img, Math.max(1, Math.round(img.width * s)), Math.max(1, Math.round(img.height * s)));
         // 투명한 부분이 있는 PNG·WEBP만 PNG로(로고 등), 나머지는 JPEG로(훨씬 작음)
         const keep = (file.type === 'image/png' || file.type === 'image/webp') && hasAlpha(c);
         resolve(keep ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.88));
@@ -9898,6 +9957,10 @@ function bindGlobal() {
   document.addEventListener('error', e => {
     const img = e.target;
     if (img && img.tagName === 'IMG' && img.closest('.av, .p-header')) img.remove();
+  }, true);
+  document.addEventListener('load', e => {
+    const img = e.target;
+    if (img && img.tagName === 'IMG' && img.parentElement && img.parentElement.classList.contains('av')) watchAvatar(img);
   }, true);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) { schedulePoll(0); takePendingOpen(); } // 다시 보면 바로 한 번 확인(밀린 글·수정·삭제를 한꺼번에)

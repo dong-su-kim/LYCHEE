@@ -37,6 +37,7 @@ const K = {
   push: 'rp.push',
   cwOpenAll: 'rp.cwOpenAll',
   snap: 'rp.snap',
+  pos: 'rp.pos',
   fastStart: 'rp.fastStart',
   mine: 'rp.myTheme',
   notifRead: uid => 'rp.notifRead.' + uid,
@@ -180,6 +181,8 @@ const S = {
   auNew: new Set(),
   cwOpen: new Set(),
   cwOpenAll: false,
+  profKeep: new Map(),
+  textOpen: new Set(), // [글 전체 보기]로 펼친 글
   thread: null,
   prof: null,
   notif: null,
@@ -188,7 +191,9 @@ const S = {
   skew: 0,
   view: null,
   stack: [],
-  scroll: {},
+  scroll: {},          // 화면마다 보던 자리(posKey → posNow의 값)
+  want: null,          // 글을 다 받은 뒤 되찾을 자리 { view, pos }
+  awayNew: 0,          // 홈을 떠나 있는 동안 온 새 글 수
   notifRead: 0,
   unread: 0,
   newCount: 0,
@@ -479,8 +484,8 @@ function splitCw(p) {
 }
 const LONG_CHARS = 700, LONG_LINES = 14;
 function isLong(text) { return text.length > LONG_CHARS || text.split('\n').length > LONG_LINES; }
-function textHTML(body, fold, hidden) {
-  const long = fold && isLong(body);
+function textHTML(body, fold, hidden, id) {
+  const long = fold && isLong(body) && !S.textOpen.has(id);
   return `<div class="post-text${long ? ' is-long' : ''}"${hidden ? ' hidden' : ''}>${renderText(body)}</div>` +
     (long ? `<button type="button" class="more-text" data-act="more-text"${hidden ? ' hidden' : ''}>글 전체 보기 (${body.length.toLocaleString('ko-KR')}자)</button>` : '');
 }
@@ -489,7 +494,7 @@ function postBodyHTML(p, ctx) {
   const fold = !(ctx && ctx.inThread);
   const pics = p.media ? p.media.length : 0;
   // 이미지만 있는 글은 빈 글 칸을 그리지 않습니다
-  const text = hidden => (pics && !sp.body.trim() ? '' : textHTML(sp.body, fold, hidden));
+  const text = hidden => (pics && !sp.body.trim() ? '' : textHTML(sp.body, fold, hidden, p.id));
   if (!sp.cw) return text(false) + mediaHTML(p, false) + pluginExtrasHTML(p, false);
   const open = S.cwOpenAll || S.cwOpen.has(p.id);
   return `<div class="cw-box"><p class="cw-text"><span class="cw-label">CW</span>${esc(sp.cw)}${pics ? `<span class="cw-pics">이미지 ${pics}장</span>` : ''}</p>` +
@@ -499,6 +504,8 @@ function postBodyHTML(p, ctx) {
 function expandText(el) {
   const text = el.previousElementSibling;
   if (text && text.classList.contains('post-text')) text.classList.remove('is-long');
+  const post = el.closest('.post[data-id]');
+  if (post && +post.dataset.id) S.textOpen.add(+post.dataset.id); // 다른 화면에 다녀와도 펼친 채로
   el.remove();
 }
 function toggleCw(el) {
@@ -2065,6 +2072,53 @@ const VIEWS = {
   plugin: { title: p => pluginPageTitle(p), nav: p => { const f = pluginPage(p); return f && f.pg.profile ? (S.me && String(p.id) === String(S.me.id) ? 'profile' : '') : 'extras'; }, render: renderPluginPage },
 };
 const viewKey = v => v.name + ':' + JSON.stringify(v.params || {});
+
+// ── 보던 자리 ──
+// 화면마다 '맨 위에 걸친 글과 그 글의 위치'로 적어 둡니다. 다녀오는 사이 위에 새 글이 늘어도 보던 글이 그대로 보입니다
+const NEAR_TOP = 120;
+const posKey = (name, params) => (name === 'home' ? 'home:' + S.homeAu : name === 'thread' ? 'thread:' + params.id : viewKey({ name, params }));
+function posNow() {
+  const y = Math.round(window.scrollY);
+  if (y <= NEAR_TOP) return { y };
+  const bar = $('.topbar');
+  const line = bar ? bar.getBoundingClientRect().bottom : 0;
+  const el = $$('#view .feed > .post[data-id], #thread-list .msg[data-id]').find(x => x.offsetHeight && x.getBoundingClientRect().bottom > line + 4);
+  return el ? { y, id: +el.dataset.id, top: Math.round(el.getBoundingClientRect().top) } : { y };
+}
+/** 적어 둔 자리로. 그 글이 아직 화면에 없으면 false(가까운 높이로만 옮김) */
+function applyPos(pos) {
+  if (!pos || !pos.id) { window.scrollTo(0, (pos && pos.y) || 0); return !pos || Math.abs(window.scrollY - pos.y) < 2; }
+  const el = $(`#view .feed > .post[data-id="${pos.id}"], #thread-list .msg[data-id="${pos.id}"]`);
+  if (!el || !el.offsetHeight) { window.scrollTo(0, pos.y); return false; }
+  window.scrollBy(0, el.getBoundingClientRect().top - pos.top);
+  return true;
+}
+/** 목록을 다시 그려도 보던 자리 그대로. 되찾을 자리가 남아 있으면 그 자리로 */
+function keepPos(fn) {
+  const w = S.want && S.want.view === S.view ? S.want.pos : null;
+  const pos = w || posNow();
+  fn();
+  applyPos(pos);
+  S.want = null;
+}
+/** 앱을 닫았다 열어도 이어 보도록 홈의 자리(와 새로 고침용으로 지금 화면의 자리)를 이 기기에 적어 둡니다 */
+let posTimer = 0;
+function savePos() {
+  clearTimeout(posTimer);
+  if (!fastStartOn() || !S.token || !S.me || !S.view || !S.view.pk || $('#shell').hidden) return;
+  const cur = S.want ? S.want.pos : posNow();
+  const hk = 'home:' + S.homeAu;
+  store.set(K.pos, JSON.stringify({ tag: tokenTag(S.token), hk, home: S.view.pk === hk ? cur : S.scroll[hk] || null, k: S.view.pk, cur }));
+}
+function loadPos() {
+  if (!fastStartOn() || !S.token) return;
+  try {
+    const p = JSON.parse(store.get(K.pos) || 'null');
+    if (!p || p.tag !== tokenTag(S.token)) return;
+    if (p.k && p.cur) S.scroll[p.k] = p.cur;
+    if (p.home) S.scroll[p.hk] = p.home;
+  } catch (e) { /* 깨졌으면 맨 위부터 */ }
+}
 /** 지금 화면에서 불을 켤 메뉴 */
 function navKeyOf(view) { const d = view && VIEWS[view.name]; return !d ? '' : typeof d.nav === 'function' ? d.nav(view.params || {}) : d.nav; }
 
@@ -2084,11 +2138,13 @@ function go(name, params, opts) {
   const prevView = S.view;
   if (STATIC && S.navD == null) { try { S.navD = history.state && history.state.rp ? history.state.d || 0 : 0; } catch (e) { S.navD = 0; } } // 새로 고침: 이 칸의 번호 그대로
   if (S.view) {
-    S.scroll[viewKey(S.view)] = window.scrollY;
+    S.scroll[S.view.pk] = S.want && S.want.view === S.view ? S.want.pos : posNow();
     if (opts.root) S.stack = [];
     else if (!opts.replace) S.stack.push(S.view);
   }
-  S.view = { name, params };
+  S.view = { name, params, pk: posKey(name, params) };
+  const pos = (opts.restore && S.scroll[S.view.pk]) || null;
+  S.want = pos ? { view: S.view, pos } : null;
   document.documentElement.dataset.view = name;
   if (STATIC && !opts.noHistory) {
     // 따로 올린 사이트에서는 주소 뒤에 #/post/123 같은 표시를 붙이고, 옮긴 화면마다(하단 탭 포함) 기록을 한 칸씩 쌓습니다(아래 뒤로 가기)
@@ -2116,7 +2172,11 @@ function go(name, params, opts) {
   const el = $('#view');
   el.innerHTML = '';
   v.render(el, params);
-  window.scrollTo(0, opts.restore ? (S.scroll[viewKey(S.view)] || 0) : 0);
+  if (applyPos(pos)) S.want = null;
+  if (name === 'home' && S.awayNew) {
+    if (window.scrollY > NEAR_TOP) { S.newCount = S.awayNew; showNewPill(); }
+    S.awayNew = 0;
+  }
 }
 /** 화면 위의 ← 단추: 앞 화면(없으면 홈). 따로 올린 사이트에서는 주소 기록도 함께 한 칸 뒤로 */
 function back() {
@@ -2234,9 +2294,10 @@ function navTo(key, au, id) {
     if (id) prm.id = String(id);
     return go('plugin', prm);
   }
-  if (key === 'profile') return go('profile', { uid: S.me.id }, { root: true });
-  if (S.view && S.view.name === key && !S.stack.length) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  go(key, {}, { root: true });
+  // 보던 탭을 한 번 더 누르면 맨 위로, 다른 탭에 다녀오면 보던 자리로(안 읽은 알림이 있으면 알림은 맨 위부터)
+  const prm = key === 'profile' ? { uid: S.me.id } : {};
+  if (S.view && !S.stack.length && S.view.pk === posKey(key, prm)) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  go(key, prm, { root: true, restore: ['home', 'profile', 'bookmarks', 'search'].indexOf(key) >= 0 || (key === 'notifs' && !S.unread) });
 }
 
 // ───────────── 홈 ─────────────
@@ -2299,7 +2360,7 @@ async function loadHomeFilter() {
     L.cuts = [];
     L.hasMore = r.hasMore;
     L.loaded = true;
-    if (S.view && S.view.name === 'home' && S.homeAu === key) { listLoading('#feed', false); renderHomeFeed(); }
+    if (S.view && S.view.name === 'home' && S.homeAu === key) { keepPos(() => { listLoading('#feed', false); renderHomeFeed(); }); }
   } catch (e) {
     handleErr(e);
     const feed = $('#feed');
@@ -2312,9 +2373,11 @@ async function loadHomeFilter() {
   }
 }
 function setHomeAu(v) {
+  if (S.view && S.view.name === 'home' && S.homeAu === String(v)) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  S.awayNew = 0;
   S.homeAu = String(v);
   store.set(K.homeAu, S.homeAu);
-  go('home', {}, { root: true });
+  go('home', {}, { root: true, restore: true });
 }
 function renderAuTabs() {
   const old = $('#view .au-tabs');
@@ -2333,6 +2396,24 @@ function renderFeedMore() {
     ? '<button type="button" class="btn" data-act="more-home">이전 글 더 보기</button>'
     : (L.ids.length > 5 ? '<p class="end">마지막 글입니다.</p>' : '');
 }
+// ── 이전 글 저절로 이어 받기 ──
+// 목록 끝에 가까워지면 [이전 글 더 보기]를 대신 누릅니다. 받지 못했으면 잠시 쉬고, 단추는 그대로 남아 직접 누를 수 있습니다
+let moreOff = 0;
+function autoMore() {
+  const btn = $('#view .feed-more [data-act="more-home"], #view .feed-more [data-act="more-list"]');
+  if (!btn || btn.disabled || !btn.offsetParent || Date.now() < moreOff || !$('#modal').hidden) return;
+  if (btn.getBoundingClientRect().top < window.innerHeight * 2.2) btn.click();
+}
+/** 목록 끝에 새로 받은 글만 붙입니다(이미 있는 글 칸은 그대로) */
+function appendPosts(sel, ids) {
+  const list = $(sel);
+  if (!list) return;
+  const have = new Set($$(':scope > .post', list).map(el => +el.dataset.id));
+  const ctx = feedCtx(list);
+  const html = ids.filter(id => !have.has(id)).map(id => S.posts.get(id)).filter(p => p && !p.deleted).map(p => postHTML(p, ctx)).join('');
+  if (html) { const none = list.querySelector(':scope > .empty'); if (none) none.remove(); list.insertAdjacentHTML('beforeend', html); }
+  linkLines(list);
+}
 async function loadMoreHome(btn) {
   const L = homeList();
   const key = S.homeAu;
@@ -2349,14 +2430,15 @@ async function loadMoreHome(btn) {
     L.hasMore = r.hasMore;
     const feed = $('#feed');
     if (feed && S.view.name === 'home' && S.homeAu === key) {
-      r.posts.forEach(p => placePost(feed, p, 'desc', true));
-      linkLines(feed);
+      appendPosts('#feed', r.posts.map(p => p.id));
     }
   } catch (e) {
+    moreOff = Date.now() + 15000;
     handleErr(e);
   } finally {
     L.loading = false;
     renderFeedMore();
+    requestAnimationFrame(autoMore);
   }
 }
 function showNewPill() {
@@ -2372,6 +2454,7 @@ function renderThread(el, params) {
   const myView = S.view;
   const known = S.posts.get(params.id);
   let shown = false;
+  const back = !!S.want; // 뒤로 와서 되찾을 자리가 있으면 첫 자리로 옮기지 않습니다
   const scrollToStart = () => {
     const t = S.thread;
     const f = $(`#thread-list .post[data-id="${t.focusId}"], #thread-list .msg[data-id="${t.focusId}"], #thread-list [data-post-id="${t.focusId}"]`);
@@ -2386,7 +2469,8 @@ function renderThread(el, params) {
     renderThreadList();
     renderThreadComposer();
     // 화면 이동(go)이 맨 위로 올린 다음에 움직이도록 한 박자 늦춥니다
-    requestAnimationFrame(scrollToStart);
+    if (!back) requestAnimationFrame(scrollToStart);
+    else if (S.want && S.want.view === S.view && applyPos(S.want.pos)) S.want = null;
   };
   if (known && !known.deleted && !isTemp(known.id)) {
     const rootId = known.rootId || known.id;
@@ -2429,6 +2513,7 @@ function renderThread(el, params) {
         const f2 = $(`#thread-list .post[data-id="${S.thread.focusId}"], #thread-list .msg[data-id="${S.thread.focusId}"]`);
         if (f2) window.scrollBy(0, f2.getBoundingClientRect().top - top0);
       }
+      if (S.want && S.want.view === S.view && applyPos(S.want.pos)) S.want = null;
     }
   }).catch(e => {
     if (S.view !== myView) return;
@@ -3345,17 +3430,19 @@ function renderProfile(el, params) {
   }
   S.prof = { uid: u.id, au, tab: tab.id, ids: [], hasMore: false, cursor: 0, loaded: false };
   if (!tab.id) { S.prof.pins = (S.pinSeen && S.pinSeen.get(pinKey(S.prof)) || []).slice(); renderProfPins(); }
-  const prov = cachedIds(p => p.userId === u.id && feedable(p) && (au == null || (p.au || 0) === au) && profMatch(p, tab.id));
+  const kept = S.profKeep.get(profKey(S.prof));
+  const prov = kept ? kept.ids.filter(id => S.posts.has(id)) : cachedIds(p => p.userId === u.id && feedable(p) && (au == null || (p.au || 0) === au) && profMatch(p, tab.id));
   if (prov.length) { S.prof.ids = prov; renderProfList(); listLoading('#plist', true); }
   fetchProf(true).then(() => {
     if (S.view !== myView) return;
-    listLoading('#plist', false);
-    renderProfList();
+    keepPos(() => { listLoading('#plist', false); renderProfList(); });
   }).catch(e => {
     if (S.view === myView) { if (prov.length) listLoading('#plist', false); else $('#plist').innerHTML = emptyHTML(errMsg(e)); }
     handleErr(e, true);
   });
 }
+/** 프로필 목록마다(사람·구분·탭) 마지막으로 받은 것: 다시 열 때 보던 자리까지 바로 보여 줍니다 */
+const profKey = st => st.uid + ':' + (st.au == null ? 'all' : st.au) + ':' + (st.tab || '');
 /** 프로필 글 한 쪽. 링크 탭은 서버가 조금씩 찾아 주므로 한 쪽이 찰 때까지(최대 몇 번) 이어서 받습니다 */
 async function fetchProf(first) {
   const st = S.prof;
@@ -3375,9 +3462,14 @@ async function fetchProf(first) {
     hasMore = r.hasMore;
     rounds++;
   } while (st.tab === 'links' && hasMore && found.length < want && rounds < 8);
-  if (first) st.ids = [];
+  if (first) {
+    const j = joinPages({ ids: found, hasMore, cursor }, S.profKeep.get(profKey(st)));
+    found = j.ids; hasMore = j.hasMore; cursor = j.cursor;
+    st.ids = [];
+  }
   found.forEach(id => addSorted(st.ids, id));
   Object.assign(st, { hasMore, cursor, loaded: true });
+  S.profKeep.set(profKey(st), st);
 }
 /** 프로필마다(사람·구분) 마지막으로 받은 고정한 글: 다시 열 때 목록이 밀려 내려가지 않게 먼저 보여 줍니다 */
 function pinKey(st) { return st.uid + ':' + (st.au == null ? 'all' : st.au); }
@@ -3393,6 +3485,9 @@ function renderProfPins() {
 function renderProfList() {
   renderProfPins();
   renderIdList('#plist', S.prof.ids, profTab(S.prof.tab).empty);
+  renderProfMore();
+}
+function renderProfMore() {
   const m = $('#pmore');
   if (m) m.innerHTML = S.prof.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="prof">이전 글 더 보기</button>' : '';
 }
@@ -3460,17 +3555,21 @@ function renderNotifs(el) {
   const myView = S.view;
   markNotifsRead(0);
   if (tab === 'todo') { loadTodo(myView); return; }
+  const last = S.notif && S.notif.ids.length ? S.notif : S.notifKeep || { ids: [], hasMore: false, cursor: 0 };
   S.notif = { ids: [], hasMore: false, cursor: 0 };
   const meId = S.me.id;
-  const prov = cachedIds(p => p.userId !== meId && p.id < ARCH_BASE() && (p.mentions || []).indexOf(meId) >= 0 && !isNotifHidden(p.id));
+  // 마지막으로 본 알림 목록 위에, 그 뒤로 받아 둔 멘션을 얹어 먼저 보여 줍니다
+  const lastIds = last.ids.filter(id => S.posts.has(id) && !isNotifHidden(id));
+  const got = cachedIds(p => p.userId !== meId && p.id < ARCH_BASE() && (p.mentions || []).indexOf(meId) >= 0 && !isNotifHidden(p.id));
+  const prov = lastIds.length ? got.filter(id => lastIds.indexOf(id) < 0 && newerId(id, lastIds[0])).concat(lastIds) : got;
   if (prov.length) { S.notif.ids = prov; renderNotifList(); listLoading('#nlist', true); }
   if (CFG.unanswered) refreshTodoCount();
   call('apiNotifications', S.token, 0).then(r => {
     if (S.view !== myView) return;
     ingest(r.posts);
-    Object.assign(S.notif, { ids: r.posts.map(p => p.id), hasMore: r.hasMore, cursor: r.cursor });
-    listLoading('#nlist', false);
-    renderNotifList();
+    Object.assign(S.notif, joinPages({ ids: r.posts.map(p => p.id), hasMore: r.hasMore, cursor: r.cursor }, last));
+    keepPos(() => { listLoading('#nlist', false); renderNotifList(); });
+    saveSnap();
     // 읽음 표시는 사이트 글 번호로만(가져온 글은 번호가 따로라 섞지 않음)
     markNotifsRead(Math.max(0, ...r.posts.filter(p => p.id < ARCH_BASE()).map(p => p.id)));
   }).catch(e => {
@@ -3478,8 +3577,17 @@ function renderNotifs(el) {
     handleErr(e, true);
   });
 }
+/** 새로 받은 첫 쪽에, 전에 더 내려가며 받아 둔 뒤쪽을 이어 붙입니다(맞닿는 글이 있을 때만) */
+function joinPages(first, old) {
+  const i = old && first.ids.length ? old.ids.indexOf(first.ids[first.ids.length - 1]) : -1;
+  if (i < 0 || i === old.ids.length - 1) return first;
+  return { ids: first.ids.concat(old.ids.slice(i + 1).filter(id => first.ids.indexOf(id) < 0)), hasMore: old.hasMore, cursor: old.cursor };
+}
 function renderNotifList() {
   renderIdList('#nlist', S.notif.ids, '아직 받은 멘션이 없습니다.', '누군가 나를 멘션하거나 내 글에 답글을 달면 이곳에 표시됩니다.');
+  renderNotifMore();
+}
+function renderNotifMore() {
   const m = $('#nmore');
   if (m) m.innerHTML = S.notif.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="notif">이전 알림 더 보기</button>' : '';
   const t = $('.list-tools [data-act="notif-clear"]');
@@ -3517,6 +3625,9 @@ function renderTodoList() {
   paintTodoCount();
   if (!$('#qlist')) return;
   renderIdList('#qlist', S.todo.ids, '답하지 않은 멘션이 없습니다.', '받은 멘션에 답글을 달거나 마음을 찍으면 이곳에서 사라집니다.');
+  renderTodoMore();
+}
+function renderTodoMore() {
   const m = $('#qmore');
   if (m) m.innerHTML = S.todo.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="todo">더 보기</button>' : '';
   const t = $('.list-tools [data-act="todo-clear"]');
@@ -3672,17 +3783,20 @@ function renderBookmarks(el) {
     if (S.view !== myView) return;
     ingest(r.posts);
     Object.assign(S.bm, { ids: r.posts.map(p => p.id), hasMore: r.hasMore, cursor: r.cursor });
-    renderBmList();
+    keepPos(renderBmList);
   }).catch(e => {
     if (S.view === myView) $('#blist').innerHTML = emptyHTML(errMsg(e));
     handleErr(e, true);
   });
 }
+function renderBmMore() {
+  const m = $('#bmore');
+  if (m) m.innerHTML = S.bm.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="bm">이전 북마크 더 보기</button>' : '';
+}
 function renderBmList() {
   // 북마크한 순서(최근에 북마크한 것부터) 그대로 보여 줍니다
   renderIdList('#blist', S.bm.ids, '북마크한 글이 없습니다.', '글 아래의 [북마크]를 누르면 이곳에 모입니다.');
-  const m = $('#bmore');
-  if (m) m.innerHTML = S.bm.hasMore ? '<button type="button" class="btn" data-act="more-list" data-kind="bm">이전 북마크 더 보기</button>' : '';
+  renderBmMore();
 }
 // ───────────── 검색 ─────────────
 // 서버의 색인으로 찾은 글을 최근 것부터 20개씩. 검색어·조건·결과는 다른 화면에 다녀와도 그대로 둡니다(S.search)
@@ -3894,7 +4008,7 @@ async function loadMoreList(kind, btn) {
   btn.disabled = true;
   btn.textContent = '불러오는 중…';
   try {
-    if (kind === 'prof') { await fetchProf(false); renderProfList(); return; }
+    if (kind === 'prof') { await fetchProf(false); if (S.prof === st) { appendPosts('#plist', st.ids); renderProfMore(); } return; }
     const r = kind === 'bm' ? await call('apiBookmarks', S.token, st.cursor)
       : kind === 'todo' ? await call('apiUnanswered', S.token, st.cursor)
         : await call('apiNotifications', S.token, st.cursor);
@@ -3903,11 +4017,16 @@ async function loadMoreList(kind, btn) {
     r.posts.forEach(p => { if (st.ids.indexOf(p.id) < 0) st.ids.push(p.id); });
     st.hasMore = r.hasMore;
     st.cursor = r.cursor;
-    if (kind === 'todo') { st.total = r.total; renderTodoList(); } else if (kind === 'bm') renderBmList(); else renderNotifList();
+    if (kind === 'todo') { st.total = r.total; paintTodoCount(); if (S.todo === st) { appendPosts('#qlist', st.ids); renderTodoMore(); } }
+    else if (kind === 'bm') { if (S.bm === st) { appendPosts('#blist', st.ids); renderBmMore(); } }
+    else if (S.notif === st) { appendPosts('#nlist', st.ids.filter(id => !isNotifHidden(id))); renderNotifMore(); }
   } catch (e) {
+    moreOff = Date.now() + 15000;
     handleErr(e);
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = '더 보기'; }
   } finally {
     st.loading = false;
+    requestAnimationFrame(autoMore);
   }
 }
 
@@ -7282,6 +7401,13 @@ function fontFaceCss(f) {
   }).join('\n');
 }
 /** 고른 글꼴만 불러옵니다 */
+/** 기본 글꼴(고운바탕·IBM Plex Sans KR): 화면을 먼저 그리고 받습니다(글꼴 서버가 느려도 화면이 막히지 않게) */
+function loadBaseFonts() {
+  const el = document.createElement('link');
+  el.rel = 'stylesheet';
+  el.href = 'https://fonts.googleapis.com/css2?' + Object.values(BUILTIN_FONTS).filter(f => f.loaded).map(f => 'family=' + f.gf).join('&') + '&display=swap';
+  document.head.appendChild(el);
+}
 function loadFont(key, t) {
   let el;
   let id;
@@ -9191,13 +9317,22 @@ function openFromNotif(h) {
 function dropPendingOpen() {
   if ('caches' in window) caches.open('lychee-meta').then(c => c.delete('pending')).catch(() => {});
 }
+function showNewVersion() {
+  if ($('.ver-bar')) return;
+  document.body.insertAdjacentHTML('beforeend', `<div class="ver-bar" role="status"><button type="button" class="ver-go" data-act="ver-apply">새 버전이 있습니다. <b>적용</b></button>
+    <button type="button" class="icon-btn" data-act="ver-close" aria-label="나중에">✕</button></div>`);
+}
 function initPwa() {
   if ('serviceWorker' in navigator) {
+    // 저장해 둔 화면으로 먼저 열기 때문에, 뒤에서 새 버전을 받았으면 알려 줍니다(누르지 않아도 다음에 열 때 적용)
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', showNewVersion);
     navigator.serviceWorker.register('sw.js').catch(e => console.warn('service worker', e));
     navigator.serviceWorker.addEventListener('message', e => {
       const d = e.data || {};
+      if (d.type === 'update') showNewVersion();
       if (d.type === 'open' && S.me) { dropPendingOpen(); openFromNotif(d.hash || '#/'); }
     });
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ type: 'hello' });
     markAppWindow();
   }
   window.addEventListener('beforeinstallprompt', e => {
@@ -9515,6 +9650,7 @@ function applyChanges(fresh, upd) {
   if (fresh.concat(upd).some(p => p.id > ARCH_BASE() || p.rootId > ARCH_BASE())) forgetArchive();
   const incoming = brandNew.filter(p => !p.deleted && !isMine(p));
   incoming.forEach(p => { if (!inHomeFilter(p)) S.auNew.add(p.au || 0); });
+  if (S.view && S.view.name !== 'home') S.awayNew += incoming.filter(p => inHomeFilter(p) && p.id < ARCH_BASE()).length;
   incoming.forEach(p => {
     if (p.id < ARCH_BASE() && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead) S.unread++;
   });
@@ -9696,23 +9832,50 @@ function loadBootstrap(r, merge) {
   renderNotice();
 }
 
+/** 저장해 둔 홈을 첫 쪽보다 깊이 보고 있었으면, 새로 받은 첫 쪽과 맞닿을 때까지(최대 세 쪽) 이어 받아 보던 글이 사라지지 않게 합니다 */
+async function fillHome(old) {
+  const L = S.home;
+  const pos = S.want && S.want.view === S.view ? S.want.pos : S.view && S.view.pk === 'home:all' ? posNow() : S.scroll['home:all'];
+  const id = pos && pos.id;
+  if (!id || old.ids.indexOf(id) < 0) return;
+  L.cuts = L.cuts || [];
+  for (let i = 0; i < 3 && L.hasMore && L.ids.length; i++) {
+    const oldest = L.ids[L.ids.length - 1];
+    if (!newerId(oldest, id)) break;
+    let r;
+    try { r = await call('apiTimeline', S.token, oldest, null); } catch (e) { return; }
+    if (S.home !== L) return;
+    ingest(r.posts);
+    if (r.posts.length) L.cuts.push(oldest);
+    r.posts.forEach(p => addSorted(L.ids, p.id));
+    L.hasMore = r.hasMore;
+  }
+}
 async function boot(isNew, refresh) {
   const r = await call('apiBootstrap', S.token, STATIC ? { siteUrl: SITE.siteUrl || '', origin: location.origin + '/' } : null);
   if (refresh && S.me && S.me.id === r.me.id && !$('#shell').hidden) {
+    const seen = S.lastId;
+    const old = S.home;
     // 저장해 둔 화면을 보여 주던 중: 화면을 새로 열지 않고 내용만 최신으로(스크롤·쓰던 글 그대로)
     const sigBefore = S.usersSig + '\n' + S.ausSig;
     loadBootstrap(r, true);
     const peopleChanged = S.usersSig + '\n' + S.ausSig !== sigBefore;
     receiveTheme(r.theme, r.themeV, r.myTheme);
+    await fillHome(old);
+    if (!S.me) return; // 이어 받는 사이 로그아웃
     setRefreshing(false);
     updateBadges();
     renderPresence();
     const v = S.view;
     if (v && v.name === 'home') {
-      const y = window.scrollY;
       renderAuTabs();
-      if (!homeList().loaded) loadHomeFilter(); else renderHomeFeed();
-      window.scrollTo(0, y);
+      if (!homeList().loaded) loadHomeFilter();
+      else {
+        keepPos(renderHomeFeed);
+        // 저장해 둔 화면을 보는 동안 위에 새로 온 글
+        const n = S.home.ids.filter(id => id > seen && id < ARCH_BASE() && !isMine(S.posts.get(id))).length;
+        if (n && window.scrollY > NEAR_TOP) { S.newCount = n; showNewPill(); }
+      }
     } else if (v && v.name === 'thread') { renderThreadList(); updateThreadTarget(); }
     // 프로필 화면 등: 저장해 둔 뒤 이름·소개·프로필 항목·구분이 바뀌었으면 다시 그립니다
     else if (peopleChanged) repaintUsers();
@@ -9772,12 +9935,23 @@ function flushSnap() {
   snapTimer = 0;
   writeSnap();
 }
-window.addEventListener('pagehide', flushSnap);
-document.addEventListener('visibilitychange', () => { if (document.hidden) flushSnap(); });
+// 첫 쪽보다 아래를 보고 있었으면 그 자리까지 담아야 하므로, 저장할 것이 없어 보여도 홈에서는 한 번 더 저장합니다
+function leaveSnap() {
+  savePos();
+  if (S.view && S.view.name === 'home' && S.home.loaded && !S.refreshing && S.homeAu === 'all') { clearTimeout(snapTimer); writeSnap(); } else flushSnap();
+}
+window.addEventListener('pagehide', leaveSnap);
+document.addEventListener('visibilitychange', () => { if (document.hidden) leaveSnap(); });
 function writeSnap() {
   snapTimer = 0;
   if (!fastStartOn() || !S.token || !S.me || !S.home) return;
-  const ids = S.home.ids.filter(id => !isTemp(id)).slice(0, CFG.pageSize || 40);
+  const all = S.home.ids.filter(id => !isTemp(id));
+  // 보던 자리가 첫 쪽보다 아래면 거기까지(최대 네 쪽) 함께 담아, 다시 열 때 그 자리에서 이어지게 합니다
+  const page = CFG.pageSize || 40;
+  const at = S.view && S.view.pk === 'home:all' ? posNow() : S.scroll['home:all'];
+  const deep = at && at.id ? all.indexOf(at.id) + 10 : 0;
+  const ids = all.slice(0, Math.min(page * 4, Math.max(page, deep)));
+  const nids = ((S.notif && S.notif.ids.length ? S.notif : S.notifKeep || {}).ids || []).filter(id => !isTemp(id)).slice(0, 20);
   const r = {
     me: S.me, users: Array.from(S.users.values()), aus: Array.from(S.aus.values()),
     cfg: (() => { const c = Object.assign({}, CFG); delete c.openPost; delete c.publicRef; return c; })(), theme: S.theme, themeV: S.themeV,
@@ -9785,6 +9959,8 @@ function writeSnap() {
     rev: S.rev, lastId: S.lastId, now: now(), hasMore: S.home.hasMore || S.home.ids.length > ids.length,
     posts: ids.map(id => S.posts.get(id)).filter(Boolean),
     pins: Array.from(S.pins || []), // 프로필에 고정한 글(몇 개뿐)
+    cuts: (S.home.cuts || []).filter(b => ids.indexOf(b) >= 0),
+    notif: { ids: nids, posts: nids.filter(id => ids.indexOf(id) < 0).map(id => S.posts.get(id)).filter(Boolean) },
   };
   const json = JSON.stringify({ v: 1, tag: tokenTag(S.token), at: Date.now(), r });
   if (json.length > 2e6) { clearSnap(); return; }
@@ -9798,7 +9974,7 @@ function readSnap() {
   } catch (e) { /* 깨졌으면 무시 */ }
   return null;
 }
-function clearSnap() { clearTimeout(snapTimer); store.del(K.snap); }
+function clearSnap() { clearTimeout(snapTimer); store.del(K.snap); store.del(K.pos); }
 function setRefreshing(on) {
   S.refreshing = !!on;
   const bar = $('#sync-bar');
@@ -9810,6 +9986,9 @@ function showFromSnap(s) {
   const hash = STATIC ? location.hash : (CFG.openPost ? '#/post/' + CFG.openPost : '');
   CFG.openPost = 0;
   loadBootstrap(s.r);
+  S.home.cuts = s.r.cuts || [];
+  if (s.r.notif && s.r.notif.ids) { ingest(s.r.notif.posts); S.notifKeep = { ids: s.r.notif.ids, hasMore: false, cursor: 0 }; }
+  loadPos();
   receiveTheme(s.r.theme, s.r.themeV); // 내 꾸미기는 저장해 둔 화면보다 따로 적어 둔 것(K.mine)이 최신
   $('#auth').hidden = true;
   $('#shell').hidden = false;
@@ -9827,9 +10006,9 @@ function showFromSnap(s) {
 function openBootHash(hash) {
   const deep = !!(hash && hash !== '#/');
   const reload = STATIC && !!(history.state && history.state.rp);
-  go('home', {}, { root: true, noHistory: deep && reload });
+  go('home', {}, { root: true, noHistory: deep && reload, restore: true });
   if (!deep) return;
-  if (!openHash(hash, reload ? { histReplace: true } : {})) go('home', {}, { root: true });
+  if (!openHash(hash, reload ? { histReplace: true, restore: true } : {})) go('home', {}, { root: true });
   S.notifOpen = { hash, at: Date.now() };
 }
 
@@ -10070,6 +10249,8 @@ function onAct(act, el) {
     case 'export': return doExport(el.dataset.fmt, el.dataset.to, el);
     case 'thread-export': return exportThread(el.dataset.fmt);
     case 'sheet-backup': return sheetBackup(el);
+    case 'ver-close': return el.closest('.ver-bar').remove();
+    case 'ver-apply':
     case 'retry': return location.reload();
     case 'open-import': return go('import');
     case 'key-copy': return copyText($('#key-text').textContent, null, '키를 복사했습니다.');
@@ -10116,7 +10297,13 @@ function onAct(act, el) {
   }
 }
 
+// 사람이 화면을 움직이기 시작하면 되찾던 자리는 잊습니다
+['touchstart', 'wheel', 'keydown'].forEach(t => window.addEventListener(t, () => { S.want = null; }, { passive: true, capture: true }));
+let moreFrame = 0;
 window.addEventListener('scroll', () => {
+  if (!moreFrame) moreFrame = requestAnimationFrame(() => { moreFrame = 0; autoMore(); });
+  clearTimeout(posTimer);
+  posTimer = setTimeout(savePos, 500);
   if (window.scrollY < 80 && S.newCount) {
     S.newCount = 0;
     const pill = $('.new-pill');
@@ -10135,7 +10322,9 @@ async function start() {
   S.mine = S.token ? storedMine() : null; // 내 꾸미기는 이 기기에 적어 둔 것부터(서버 답이 오면 맞춤)
   const savedAu = store.get(K.homeAu);
   S.homeAu = savedAu && /^(all|\d+)$/.test(savedAu) ? savedAu : 'all';
+  loadBaseFonts();
   applyTheme(shownTheme());
+  if (STATIC && 'scrollRestoration' in history) history.scrollRestoration = 'manual'; // 보던 자리는 직접 되찾습니다
   bindGlobal();
   bindAuth();
   setStrands();

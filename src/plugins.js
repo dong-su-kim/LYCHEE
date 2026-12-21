@@ -659,7 +659,7 @@ export function pluginCtx(c, id) {
         const au = opts.au != null ? String(Math.max(0, Number(opts.au) || 0)) : (pid ? '0' : '');
         hash = '#/x/' + id + '/' + page + (au ? '/' + au : '') + (pid ? '/' + pid : '');
       }
-      const job = notifyFromPlugin(c, id, uid, text, hash).catch(e => console.error('플러그인 알림 오류', id, e && e.stack ? e.stack : e));
+      const job = notifyFromPlugin(c, id, uid, text, hash, c.me ? ((c.users || []).find(u => Number(u.id) === Number(c.me.id)) || c.me) : null).catch(e => console.error('플러그인 알림 오류', id, e && e.stack ? e.stack : e));
       if (c.ctx && typeof c.ctx.waitUntil === 'function') c.ctx.waitUntil(job);
       return true;
     },

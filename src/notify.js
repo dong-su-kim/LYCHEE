@@ -173,6 +173,8 @@ async function sendNotify(c, to, msg, uid, info) {
   // 웹 푸시는 기기에서만 풀리게 암호화해 보냅니다. 누르면 그 글로 갑니다
   for (const { sub, preview } of to.push || []) {
     const data = { title: msg.title, body: body(preview), hash: msg.hash || (msg.postId ? '#/post/' + msg.postId : ''), tag: msg.tag || 'rp' };
+    // 알림을 준 사람(앱이 알림 오른쪽에 프로필 사진으로 보여 줌): n 이름, i 사진 주소(https), c 색
+    if (msg.from && msg.from.n) data.from = { n: msg.from.n, i: msg.from.i || '', c: msg.from.c || '' };
     jobs.push(sendPush(env, sub, data, info.subject).then(
       r => ({ via: 'push', label: sub.label || '', ok: r.ok, error: r.ok ? '' : (r.gone ? '구독이 만료되어 삭제했습니다' : 'HTTP ' + r.status), gone: r.gone ? sub.endpoint : '' }),
       e => ({ via: 'push', label: sub.label || '', ok: false, error: String((e && e.message) || e) })));
@@ -194,13 +196,14 @@ export function plainEm(t) {
     .replace(/(^|[^A-Za-z0-9_/@.=?&#:%~-])__(?=\S)((?:[^\n_]|_(?!_)|\n(?![ \t]*\n))*?[^\s_])__(?![A-Za-z0-9_])/g, '$1$2');
 }
 
-/** 세계관 속 이름(있으면) */
+/** 세계관 속 이름(있으면). avatar·color: 그 구분에서 쓰는 프로필 사진·색(없으면 기본 프로필) */
 export async function personaName(env, user, auRow) {
-  const base = (await publicUser(env, user)).displayName;
-  if (!auRow) return { name: base, au: '' };
+  const pu = await publicUser(env, user);
+  const base = pu.displayName;
+  if (!auRow) return { name: base, au: '', avatar: pu.avatarUrl || '', color: pu.color || '' };
   const pa = await publicAu(env, rowToAu(auRow));
   const p = pa.profiles[user.id];
-  return { name: (p && p.name) || base, au: pa.name };
+  return { name: (p && p.name) || base, au: pa.name, avatar: (p && p.avatarUrl) || pu.avatarUrl || '', color: (p && p.color) || pu.color || '' };
 }
 
 /** 새 글이 올라오면: 받을 사람이 알림을 켜 두었고, 지금(또는 45초 안에) 사이트를 보고 있지 않으면 보냅니다. 같은 사람에게 5분에 한 번까지 */
@@ -229,7 +232,12 @@ export async function notifyNewPost(c, post, author, looking) {
   if (!go.length) return;
   const [info, auRows] = await Promise.all([siteInfo(c), post.au ? all(env, 'SELECT * FROM aus WHERE id = ? AND deleted = 0', post.au) : []]);
   const who = await personaName(env, author, auRows[0]);
-  if (post.npcName) who.name = post.npcName; // NPC 글: 쓴 멤버 대신 NPC 이름
+  if (post.npcName) { // NPC 글: 쓴 멤버 대신 NPC 이름·사진
+    who.name = post.npcName;
+    who.avatar = (post.npcFace && post.npcFace.icon) || '';
+    who.color = (post.npcFace && post.npcFace.color) || '';
+  }
+  const from = { n: who.name, i: who.avatar, c: who.color };
   await Promise.all(go.map(x => {
     const missed = gate[x.u.id].missed || 0;
     const what = x.mentioned && post.replyToId ? '답글을 달았습니다' : x.mentioned ? '나를 멘션했습니다' : '새 글을 올렸습니다';
@@ -242,7 +250,7 @@ export async function notifyNewPost(c, post, author, looking) {
       const pics = post.media && post.media.length ? '(이미지 ' + post.media.length + '장)' : '';
       more = [t.slice(0, 120) + (t.length > 120 ? '…' : ''), pics].filter(Boolean).join(' ');
     }
-    return sendNotify(c, x.to, { title: info.name, text, more, url: linkUrl(info, post.id), postId: post.id, tag: 'rp-' + post.rootId }, x.u.id, info)
+    return sendNotify(c, x.to, { title: info.name, text, more, url: linkUrl(info, post.id), postId: post.id, tag: 'rp-' + post.rootId, from }, x.u.id, info)
       .catch(e => console.error('notify', e));
   }));
 }
@@ -253,7 +261,7 @@ export async function notifyNewPost(c, post, author, looking) {
  * - 같은 플러그인이 같은 사람에게 1분에 한 번까지(글 알림의 5분 간격과는 따로 셉니다).
  * hash: 알림을 누르면 열 화면(#/x/<플러그인>/…). 돌려주는 것: 보낸 기기 수
  */
-export async function notifyFromPlugin(c, pid, uid, text, hash) {
+export async function notifyFromPlugin(c, pid, uid, text, hash, sender) {
   const env = c.env;
   const s = await readSettings(env, uid, await all(env, SETTINGS_SQL, uid));
   if (!s.push.length) return 0;
@@ -267,6 +275,9 @@ export async function notifyFromPlugin(c, pid, uid, text, hash) {
   const gate = await room.gate([uid], 'pl:' + pid + ':', 60000);
   if (!gate[uid] || !gate[uid].send) return 0;
   const info = await siteInfo(c);
-  const res = await sendNotify(c, { email: '', push }, { title: info.name, text, more: '', url: '', hash, tag: 'rp-pl-' + pid }, uid, info);
+  // 보낸 사람(플러그인 기능을 부른 멤버)의 프로필 사진
+  let from = null;
+  if (sender) { try { const pu = await publicUser(env, sender); from = { n: pu.displayName, i: pu.avatarUrl || '', c: pu.color || '' }; } catch (e) { from = null; } }
+  const res = await sendNotify(c, { email: '', push }, { title: info.name, text, more: '', url: '', hash, tag: 'rp-pl-' + pid, from }, uid, info);
   return res.filter(r => r.ok).length;
 }

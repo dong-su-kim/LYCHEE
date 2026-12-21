@@ -60,14 +60,16 @@ async function fetchChecked(req, h) {
   return res;
 }
 
-// 알림 아이콘: 사이트 관리에 로고를 넣었으면 로고로 만든 아이콘(아직 없으면 로고. 화면이 열릴 때 적어 둠), 아니면 기본 아이콘
+// 알림 아이콘: 알림을 준 사람의 프로필 사진(서버가 from.i로 보냄)이 있으면 그것,
+// 없으면 사이트 관리에 넣은 로고로 만든 아이콘(아직 없으면 로고. 화면이 열릴 때 적어 둠), 아니면 기본 아이콘
 // 알림 배지(안드로이드 상태 표시줄의 작은 단색 아이콘): 로고 윤곽으로 만든 배지가 있으면 그것, 아니면 기본 배지
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = { body: e.data ? e.data.text() : '' }; }
   e.waitUntil(getMeta('brand').then(b => self.registration.showNotification(d.title || '새 알림', {
     body: d.body || '', tag: d.tag || 'rp', renotify: true,
-    icon: (b && typeof b.logo === 'string' && b.logo.indexOf('https://') === 0 && b.logo) || 'icons/icon-192.png',
+    icon: (d.from && typeof d.from.i === 'string' && d.from.i.indexOf('https://') === 0 && d.from.i) ||
+      (b && typeof b.logo === 'string' && b.logo.indexOf('https://') === 0 && b.logo) || 'icons/icon-192.png',
     badge: (b && typeof b.badge === 'string' && b.badge.indexOf('https://') === 0 && b.badge) || 'icons/badge-72.png', data: { hash: d.hash || '' },
   })));
 });

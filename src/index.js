@@ -23,6 +23,8 @@ import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPlugin
 import { sharePage, SHARE_PATH_RE } from './share.js';
 import { ADMIN_API, adminAuth } from './admin.js';
 import { assertOpen } from './db.js';
+import * as apps from './apps.js';
+import { appAuthorizePage, appConnectedPage } from './apppage.js';
 
 export { Room, Job };
 
@@ -104,6 +106,12 @@ const API = {
   apiSetHelper,
   apiBackupInfo: jobs.apiBackupInfo,
   apiSetAutoBackup: jobs.apiSetAutoBackup,
+  apiAppInfo: apps.apiAppInfo,
+  apiAppConsent: apps.apiAppConsent,
+  apiAppAuthorize: apps.apiAppAuthorize,
+  apiAppToken: apps.apiAppToken,
+  apiApps: apps.apiApps,
+  apiAppRevoke: apps.apiAppRevoke,
   ...ADMIN_API,
 };
 
@@ -132,6 +140,7 @@ const LOCK_FREE = new Set([
   'apiGetBot', 'apiPlugins', 'apiPluginCatalog', 'apiPluginUpdates', 'apiPluginCall',
   'apiMediaInfo', 'apiGetHelper', 'apiHelperTicket', 'apiBackupInfo',
   ...Object.keys(ADMIN_API), 'apiAdminSite',
+  'apiAppInfo', 'apiApps', 'apiAppRevoke',
 ]);
 
 const MAX_BODY = 8 * 1024 * 1024;
@@ -180,6 +189,7 @@ async function rpc(req, env, ctx, cors) {
     let value;
     const run = async () => {
       if (!LOCK_FREE.has(name)) await assertOpen(env);
+      await apps.appGate(c, name, body.args); // 앱 토큰이면 허락한 권한 안인지
       return fn(c, ...body.args);
     };
     try { value = await run(); } catch (e) {
@@ -224,6 +234,8 @@ export default {
       const fm = url.pathname.match(/^\/x\/([a-z0-9][a-z0-9-]{1,38}[a-z0-9])\/f\/([^/]{1,240})$/);
       if (fm) return pluginFileGet(req, env, fm[1], fm[2]);
     }
+    if (req.method === 'GET' && url.pathname === '/app/authorize') return appAuthorizePage();
+    if (req.method === 'GET' && url.pathname === '/app/connected') return appConnectedPage();
     if (url.pathname === '/' && req.method === 'GET') return new Response('리치(lychee) 서버가 동작 중입니다.', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     return new Response('not found', { status: 404 });
   },
@@ -234,6 +246,8 @@ export default {
     await batch(env, [
       q(env, 'DELETE FROM sessions WHERE expires_at < ?', now),
       q(env, 'DELETE FROM rate WHERE reset_at < ?', now),
+      q(env, 'DELETE FROM app_codes WHERE expires_at < ?', now),
+      q(env, 'DELETE FROM app_grants WHERE token_hash NOT IN (SELECT token_hash FROM sessions)'), // 비밀번호 변경 등으로 끊긴 앱
     ]);
     ctx.waitUntil(cleanOrphans(env).catch(e => console.error('media cleanup', e)));
     ctx.waitUntil(jobStub(env).daily(String(env.SITE_URL || '')));

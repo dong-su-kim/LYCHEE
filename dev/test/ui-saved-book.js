@@ -1,4 +1,4 @@
-// 보관한 타래의 제목·메모(나만 봄)와 책으로 읽기(GitHub판)
+// 보관한 타래의 제목·메모(나만 봄)와 타래 읽기(GitHub판)
 // 빈 DB로 띄운 서버(./reset.sh)에 대고 돌립니다: node ui-saved-book.js
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 const nodeCrypto = require('crypto');
@@ -53,7 +53,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   const P = await open({ width: 1280, height: 860 });
   await P.evaluate(id => { location.hash = '#/post/' + id; }, root.id);
   await P.waitForSelector('.thread-note');
-  check('타래 위에 내 제목·메모와 단추', /북쪽 성문의 겨울/.test(await P.textContent('.thread-note')) && /다시 읽을 것/.test(await P.textContent('.thread-note')) && !!(await P.$('.thread-note [data-act="read-book"]')));
+  check('타래 위에 내 제목·메모와 단추', /북쪽 성문의 겨울/.test(await P.textContent('.thread-note')) && /다시 읽을 것/.test(await P.textContent('.thread-note')) && !!(await P.$('.thread-au [data-act="read-book"]')));
   await P.click('.thread-note [data-act="thread-note"]');
   await P.waitForSelector('#note-form');
   check('제목·메모 창(나만 보인다는 안내)', (await P.inputValue('#note-form [name=title]')) === '북쪽 성문의 겨울' && /나에게만 보입니다/.test(await P.textContent('#note-form')));
@@ -66,8 +66,8 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await P.waitForSelector(`#alist .sv-item [data-act="read-book"][data-id="${root.id}"]`);
   const item = `#alist .sv-item:has([data-act="read-book"][data-id="${root.id}"])`;
   const first = await P.textContent(item);
-  check('보관함: 제목·메모와 [책으로 읽기]·[제목·메모 수정]', /북쪽 성문의 열 번째 겨울/.test(first) && /첫 장면/.test(first) && /책으로 읽기/.test(first) && /제목·메모 수정/.test(first));
-  // 책으로 읽기(리디 뷰어 참고)
+  check('보관함: 제목·메모와 [타래 읽기]·[제목·메모 수정]', /북쪽 성문의 열 번째 겨울/.test(first) && /첫 장면/.test(first) && /타래 읽기/.test(first) && /제목·메모 수정/.test(first));
+  // 타래 읽기(리디 뷰어 참고)
   const tids = (await api('apiThread', tA, root.id)).posts.map(x => x.id).sort((x, y) => x - y);
   sql(`UPDATE posts SET created_at = created_at - 172800000 WHERE id IN (${tids.slice(0, 4).join(',')})`);
   sql(`UPDATE posts SET created_at = created_at - 86400000 WHERE id IN (${tids.slice(4, 7).join(',')})`);
@@ -197,8 +197,8 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   // 휴대폰: 한 쪽씩, 넉넉한 양옆 여백, 눌러서·밀어서 넘기기, 뒤로 가기는 창부터
   const M = await open({ width: 390, height: 844 }, true);
   await M.evaluate(id => { location.hash = '#/post/' + id; }, root.id);
-  await M.waitForSelector('.thread-note [data-act="read-book"]');
-  await M.click('.thread-note [data-act="read-book"]');
+  await M.waitForSelector('.thread-au [data-act="read-book"]');
+  await M.click('.thread-au [data-act="read-book"]');
   await M.waitForSelector('.reader .rd-cover h1');
   await M.waitForTimeout(400);
   await M.keyboard.press('Home');

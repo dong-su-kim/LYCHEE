@@ -71,7 +71,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   check('답글 창에서 뒤로: 창 닫힘', (await P.$eval('#modal', m => m.hidden)) && (await view()) === 'home');
   await P.click(`#feed .post[data-id="${root.id}"] .post-text`);
   await P.waitForFunction(() => document.documentElement.dataset.view === 'thread');
-  await P.click('.thread-note [data-act="read-book"]');
+  await P.click('.thread-au [data-act="read-book"]');
   await P.waitForSelector('.reader');
   await backKey();
   check('책에서 뒤로: 책만 닫힘(타래 그대로)', !(await P.$('.reader')) && (await view()) === 'thread');

@@ -898,7 +898,7 @@ function postHTML(p, ctx) {
         ${p.editedAt ? `<span class="edited" title="${fullTime(p.editedAt)}">수정됨</span>` : ''}
         ${p.pub ? '<span class="pub-badge" title="로그인 없이 열람 가능한 게시물입니다.">공개</span>' : ''}
         ${p.imported && !CFG.importFeed ? `<span class="edited" title="${esc(p.sourceUri || '')}">${importedFrom(p)}</span>` : ''}
-        ${ctx.readBtn ? `<button type="button" class="link-btn" data-act="read-book" data-id="${ctx.readBtn}">책으로 읽기</button>` : ''}
+        ${ctx.readBtn ? `<button type="button" class="link-btn" data-act="read-book" data-id="${ctx.readBtn}">타래 읽기</button>` : ''}
         ${ctx.noteBtn ? `<button type="button" class="link-btn" data-act="thread-note" data-id="${ctx.noteBtn}">${ctx.hasNote ? '제목·메모 수정' : '제목·메모'}</button>` : ''}
         ${ctx.unsave ? `<button type="button" class="link-btn" data-act="unsave-thread" data-id="${ctx.unsave}">보관 해제</button>` : ''}
         <span class="pa-end">
@@ -2128,7 +2128,7 @@ function back() {
 }
 
 // ── 휴대폰의 뒤로 가기(브라우저 뒤로·앞으로) ──
-// 따로 올린 사이트·설치한 앱에서는 눌러서 옮긴 화면(하단 탭 포함)마다, 눌러서 연 창(이미지 크게 보기·책으로 읽기·목록 창·글쓰기 같은 창)마다
+// 따로 올린 사이트·설치한 앱에서는 눌러서 옮긴 화면(하단 탭 포함)마다, 눌러서 연 창(이미지 크게 보기·타래 읽기·목록 창·글쓰기 같은 창)마다
 // 주소 기록을 한 칸씩 쌓습니다. 뒤로 가기는 창을 먼저 닫고, 그다음 앞 화면으로 갑니다. 첫 화면에서 누르면 앱을 닫습니다.
 // 뒤로 가기는 이미 쌓인 칸을 되짚기만 하므로, 사용자 조작 없이 쌓은 칸을 건너뛰는 브라우저 규칙(크롬의 기록 조작 방지)에 걸리지 않습니다.
 // 창을 단추로 닫으면 그 칸은 지금 화면 칸으로 남고, 뒤로 가기로 같은 화면 칸에 오면 한 칸 더 갑니다
@@ -2440,7 +2440,7 @@ function renderThread(el, params) {
 function renderThreadAu() {
   const box = $('#thread-au');
   if (!box || !S.thread) return;
-  const save = threadSaveBtnHTML();
+  const save = threadReadBtnHTML() + threadSaveBtnHTML();
   const note = threadNoteHTML();
   if (!S.aus.size && !S.thread.au) { box.innerHTML = (save ? `<div class="thread-au">${save}</div>` : '') + note; return; }
   const name = auName(S.thread.au) || '기본';
@@ -2448,15 +2448,19 @@ function renderThreadAu() {
   box.innerHTML = `<div class="thread-au"><span>구분</span><b>${esc(name)}</b>${mode ? `<span class="au-mode">${esc(mode)}</span>` : ''}
     <button type="button" class="link-btn" data-act="thread-au">변경</button>${save}</div>${note}`;
 }
-/** 보관한 타래: 내 제목·메모와 [제목·메모]·[책으로 읽기](나만 봄) */
+/** 보관한 타래: 내 제목·메모와 [제목·메모](나만 봄). [타래 읽기]는 위 줄에 모든 타래에 있습니다 */
 function threadNoteHTML() {
   if (!CFG.threadSaves || !S.thread || isTemp(S.thread.rootId) || !(S.saved && S.saved.has(S.thread.rootId))) return '';
   const n = S.thread.note || {};
   return `<div class="thread-note">
     <div class="tn-text">${n.title ? `<b>${esc(n.title)}</b>` : '<b class="tn-empty">보관한 타래</b>'}${n.memo ? `<p>${esc(n.memo)}</p>` : ''}</div>
-    <div class="tn-acts"><button type="button" class="link-btn" data-act="thread-note" data-id="${S.thread.rootId}">${n.title || n.memo ? '제목·메모 수정' : '제목·메모 넣기'}</button>
-      <button type="button" class="link-btn" data-act="read-book" data-id="${S.thread.rootId}">책으로 읽기</button></div>
+    <div class="tn-acts"><button type="button" class="link-btn" data-act="thread-note" data-id="${S.thread.rootId}">${n.title || n.memo ? '제목·메모 수정' : '제목·메모 넣기'}</button></div>
   </div>`;
+}
+/** [타래 읽기]: 보관하지 않은 타래도 책처럼 읽기(GitHub판·lite 모두) */
+function threadReadBtnHTML() {
+  if (!S.thread || isTemp(S.thread.rootId)) return '';
+  return `<button type="button" class="link-btn thread-read" data-act="read-book" data-id="${S.thread.rootId}">타래 읽기</button>`;
 }
 // ───────────── 타래 보관(GitHub판 보관함): 사람마다, 고른 타래를 통째로 ─────────────
 function threadSaveBtnHTML() {
@@ -2524,7 +2528,7 @@ function openThreadNote(rootId) {
   });
 }
 
-// ───────────── 책으로 읽기: 타래를 전자책처럼(리디 뷰어 참고) ─────────────
+// ───────────── 타래 읽기(책으로 읽기): 타래를 전자책처럼(리디 뷰어 참고) ─────────────
 // 글을 쓴 순서대로 이어 붙여 쪽으로 나눕니다(넓은 화면은 두 쪽 펼침). 날짜가 바뀌는 곳이 장(목차)입니다.
 // 읽는 동안은 글만 보이고, 가운데를 누르면 위·아래 메뉴, 양옆을 누르거나 밀면 쪽을 넘깁니다.
 // 보기 설정(배경·밝기·글꼴·글자 크기·줄 간격·문단 간격·문단 너비·정렬·보기 방식)은 이 기기에, 읽던 곳·책갈피는 타래마다 기억합니다
@@ -2614,7 +2618,7 @@ async function openReader(rootId) {
   el.className = 'reader ui';
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
-  el.setAttribute('aria-label', `${title} 책으로 읽기`);
+  el.setAttribute('aria-label', `${title} 타래 읽기`);
   el.tabIndex = -1;
   el.innerHTML = `<div class="rd-view"><div class="rd-flow">
       <section class="rd-cover" data-k="cover"><p class="rd-kicker">${esc(au ? auName(au) || '' : '')}</p><h1>${esc(title)}</h1>

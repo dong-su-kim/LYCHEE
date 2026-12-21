@@ -855,7 +855,7 @@ button.persona-chip { cursor: pointer; }
 }
 .thread-au span { color: var(--muted); }
 .thread-au .link-btn { margin-left: auto; }
-.thread-au [data-act="thread-au"] + .thread-keep { margin-left: 4px; }
+.thread-au .link-btn + .link-btn { margin-left: 4px; }
 .thread-au .thread-keep[aria-pressed="true"] { color: var(--accent); }
 .thread-au .au-mode { padding: 0 8px; border-radius: var(--pill); font-size: 0.7667rem; line-height: 1.8; background: var(--surface); border: 1px solid var(--rule); }
 
@@ -1396,7 +1396,7 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
 .sv-note p { margin: 4px 0 0; font-size: 0.9rem; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 @media (max-width: 640px) { .sv-note { padding: 12px 16px 0; } }
 
-/* 책으로 읽기(리디 뷰어 참고): 읽는 동안은 글만, 가운데를 누르면 위·아래 메뉴, 양옆을 누르면 쪽 넘김 */
+/* 타래 읽기(책으로 읽기, 리디 뷰어 참고): 읽는 동안은 글만, 가운데를 누르면 위·아래 메뉴, 양옆을 누르면 쪽 넘김 */
 html.reading, html.reading body { overflow: hidden; }
 .reader {
   --rd-bg: #f4eee1; --rd-ink: #2b2620; --rd-muted: #857b6b; --rd-rule: #ded3bd; --rd-bar: #ebe3d1; --rd-accent: #8a5a2b; --rd-mark: #c2413a;

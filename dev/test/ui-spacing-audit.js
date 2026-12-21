@@ -148,7 +148,7 @@ const measureCard = sel => {
       await card('note-form', async () => { await P.click('.thread-note [data-act="thread-note"]'); }, '#modal .modal-card');
       await card('share', async () => { await P.click(`#thread-list [data-act="share"][data-id="${root.id}"]`); }, '#modal .modal-card');
       if (!ONLY || ONLY.includes('reader')) {
-        await P.click('.thread-note [data-act="read-book"]').catch(() => {});
+        await P.click('.thread-au [data-act="read-book"]').catch(() => {});
         await P.waitForSelector('.reader').catch(() => {});
         await P.waitForTimeout(500);
         await shot('reader');

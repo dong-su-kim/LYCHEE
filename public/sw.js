@@ -1,6 +1,6 @@
 // 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
-const CACHE = 'rp-fbb7234ce6';
-const SHELL = ['./', 'index.html', 'app.js?h=84910bbe80', 'style.css?h=8324b6faa4', 'config.js?v=fbb7234ce6', 'app.webmanifest', 'icons/icon-192.png'];
+const CACHE = 'rp-1eb15e4428';
+const SHELL = ['./', 'index.html', 'app.js?h=299c07be2c', 'style.css?h=90fddfeed8', 'config.js?v=1eb15e4428', 'app.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   // 내용 해시가 붙은 파일은 해시를 확인하며 받습니다(배포가 퍼지는 사이 앞 판 파일이 굳지 않게)

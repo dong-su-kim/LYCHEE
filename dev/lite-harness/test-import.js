@@ -115,7 +115,7 @@ async function openImport(page, mobile) {
   await A.click('#alist .post [data-act="read-book"]');
   await A.waitForSelector('.reader .rd-cover h1');
   await A.waitForTimeout(300);
-  check('archive: [책으로 읽기] opens the book (cover, all 7 posts, page label)', (await A.$$('.reader .rd-post')).length === 7 && /글 7개/.test(await A.textContent('.rd-cover')) && /^1 \/ \d+$/.test((await A.textContent('.rd-page')).trim()), await A.textContent('.rd-page'));
+  check('archive: [타래 읽기] opens the book (cover, all 7 posts, page label)', (await A.$$('.reader .rd-post')).length === 7 && /글 7개/.test(await A.textContent('.rd-cover')) && /^1 \/ \d+$/.test((await A.textContent('.rd-page')).trim()), await A.textContent('.rd-page'));
   await A.keyboard.press('Escape');
   await A.waitForFunction(() => !document.querySelector('.reader'));
   check('summary counts all', (await A.textContent('#arch-sum')).includes('가져온 글 9개'), await A.textContent('#arch-sum'));

@@ -843,11 +843,14 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
     await npcPost(env, { npc: npcCol, npc_enc: encNpc, user_id: me.id }, post);
     post.npc.mine = true;
     const nr = npcPick.id ? npcRows.find(x => Number(x.id) === npcPick.id) : null;
-    post.npcName = npcPick.id ? ((await publicNpcs(env, nr ? [nr] : []))[0] || {}).name || 'NPC' : npcPick.name;
+    const np = npcPick.id ? ((await publicNpcs(env, nr ? [nr] : []))[0] || {}) : npcPick;
+    post.npcName = npcPick.id ? np.name || 'NPC' : npcPick.name;
+    post.npcFace = { icon: /^https:\/\//.test(String(np.avatarUrl || '')) ? String(np.avatarUrl) : '', color: String(np.color || '') }; // 앱 알림의 프로필 사진
   }
   // 앱 알림은 숨은 받는 사람(npcTo)까지
   c.changed(Number(res[0][0].n), { newPost: Object.assign({}, post, { mentions: notifyAll }) }); // 알림은 사람이 쓴 글로만
   delete post.npcName;
+  delete post.npcFace;
   if (botPost) post.bot = botPost;
   return post;
 }

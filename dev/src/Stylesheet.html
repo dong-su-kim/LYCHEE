@@ -1571,4 +1571,23 @@ html.reading, html.reading body { overflow: hidden; }
 .rd-toast { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 132px); z-index: 5; max-width: calc(100% - 40px); margin: 0; padding: 9px 16px; transform: translateX(-50%); border-radius: var(--pill); background: var(--rd-ink); color: var(--rd-bg); font-size: 0.85rem; text-align: center; }
 .rd-toast[hidden] { display: none; }
 
+/* 고른 글: 아래의 작은 막대(기기의 복사 메뉴는 글 위에 뜨므로 겹치지 않게 아래에)와 이미지로 공유 */
+.rd-pick { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 20px); z-index: 4; display: flex; gap: 4px; padding: 5px; transform: translateX(-50%); border-radius: calc(16px * var(--round)); background: var(--rd-ink); color: var(--rd-bg); box-shadow: 0 6px 22px rgba(0, 0, 0, .28); user-select: none; -webkit-user-select: none; }
+.rd-pick[hidden] { display: none; }
+.rd-pick button { min-height: 44px; padding: 0 16px; border-radius: calc(12px * var(--round)); color: inherit; font: 500 0.92rem/1 var(--font-ui); white-space: nowrap; }
+.rd-pick button.is-main { background: var(--rd-bg); color: var(--rd-ink); font-weight: 600; }
+.rd-sheet[data-sheet="share"] { max-height: min(88vh, 760px); }
+.rd-shots { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-height: 42vh; overflow-y: auto; }
+.rd-shots img { display: block; width: auto; max-width: min(100%, 320px); height: auto; border-radius: calc(8px * var(--round)); box-shadow: 0 0 0 1px var(--rd-rule), 0 4px 14px rgba(0, 0, 0, .12); -webkit-touch-callout: default; }
+.rd-shot-note { width: 100%; margin: 4px 0; text-align: center; font-size: 0.85rem; color: var(--rd-muted); }
+.rd-shot-bg { justify-content: center; }
+.rd-shot-opts { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; }
+.rd-check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 0.92rem; cursor: pointer; }
+.rd-check input { width: 18px; height: 18px; accent-color: var(--rd-accent); }
+.rd-shot-acts { display: flex; gap: 8px; padding: 8px 16px 16px; }
+.rd-go { flex: 1; min-height: 48px; border-radius: calc(12px * var(--round)); background: color-mix(in srgb, var(--rd-ink) 9%, transparent); color: var(--rd-ink); font: 600 1rem/1 var(--font-ui); }
+.rd-go.is-main { background: var(--rd-ink); color: var(--rd-bg); }
+.rd-go[hidden] { display: none; }
+.rd-go:disabled { opacity: .45; }
+
 </style>

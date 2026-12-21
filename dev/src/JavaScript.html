@@ -2768,6 +2768,188 @@ const RD_ICON = {
   mark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="rd-mark-shape" d="M7 3.8h10a.8.8 0 0 1 .8.8V20l-5.8-4-5.8 4V4.6a.8.8 0 0 1 .8-.8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
   toc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5h11M9 12h11M9 17.5h11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="4.8" cy="6.5" r="1.3" fill="currentColor"/><circle cx="4.8" cy="12" r="1.3" fill="currentColor"/><circle cx="4.8" cy="17.5" r="1.3" fill="currentColor"/></svg>',
 };
+// ── 고른 글을 이미지로(타래 읽기의 [이미지로 공유]) ──
+const QUOTE = {
+  w: 420, px: 1080,          // 이미지 너비: 화면 기준 420으로 짜서 1080px로 그림
+  pad: 36, minH: 420, maxH: 1680, pages: 10, // 길면 여러 장으로(한 장은 1080×4320까지)
+};
+/** 책 본문(flow)에서 고른 부분을 글마다 {name, color, paras: [[{t, b, i}]]}로. 고른 글자가 없으면 null */
+function pickQuote(flow, range) {
+  const out = [];
+  $$('.rd-post', flow).forEach(sec => {
+    if (!range.intersectsNode(sec)) return;
+    const paras = [];
+    $$('.rd-p', sec).forEach(p => {
+      if (!range.intersectsNode(p)) return;
+      const runs = [];
+      const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (!range.intersectsNode(n)) continue;
+        const from = n === range.startContainer ? range.startOffset : 0, to = n === range.endContainer ? range.endOffset : n.data.length;
+        const t = n.data.slice(from, to);
+        if (t) runs.push({ t, b: !!n.parentElement.closest('strong'), i: !!n.parentElement.closest('em') });
+      }
+      paras.push(runs);
+    });
+    // 앞뒤의 빈 줄은 버리고, 사이의 빈 줄은 문단 간격으로 남김
+    const has = r => r.some(x => x.t.trim());
+    while (paras.length && !has(paras[0])) paras.shift();
+    while (paras.length && !has(paras[paras.length - 1])) paras.pop();
+    if (paras.length) out.push({ name: $('.rd-who', sec).textContent, color: $('.rd-who', sec).style.getPropertyValue('--c').trim(), paras: paras.map(r => (has(r) ? r : [])) });
+  });
+  return out.length ? out : null;
+}
+function quoteText(q) { return q.map(p => p.paras.map(r => r.map(x => x.t).join('')).join('\n').trim()).join('\n\n'); }
+/** 글자를 줄로: 양쪽 정렬이면 낱말 가운데서도 바꾸고, 아니면 띄어쓰기에서만(낱말이 너무 길면 가운데서) */
+function quoteLines(g, runs, width, font, justify) {
+  const units = [];
+  runs.forEach(r => {
+    const f = font(r);
+    (r.t.match(justify ? /\s+|[A-Za-z0-9'’_-]+|[\s\S]/gu : /\s+|[^\s]+/gu) || []).forEach(t => {
+      const last = units[units.length - 1];
+      // 닫는 부호는 앞 글자에, 여는 부호 뒤의 글자는 그 부호에 붙여 줄 첫머리·끝에 홀로 남지 않게
+      const glue = last && !last.sp && t.trim() && (justify ? /^[,.!?:;…·’”」』》〉)\]}~%、。]/u.test(t) || /[‘“「『《〈([{]$/u.test(last.p[last.p.length - 1].t) : true);
+      if (glue) last.p.push({ t, f }); else units.push({ sp: !t.trim(), p: [{ t, f }] });
+    });
+  });
+  const wOf = u => u.p.reduce((n, x) => { g.font = x.f; return n + g.measureText(x.t).width; }, 0);
+  const lines = [];
+  let cur = [], cw = 0;
+  const flush = last => {
+    while (cur.length && cur[cur.length - 1].sp) cw -= cur.pop().w;
+    if (cur.length) lines.push({ u: cur, w: cw, last });
+    cur = []; cw = 0;
+  };
+  units.forEach(u => {
+    u.w = wOf(u);
+    if (cw + u.w > width && !u.sp && cur.length) flush(false);
+    if (u.sp && !cur.length && lines.length) return; // 줄이 바뀐 곳의 빈칸
+    if (u.w > width) { // 한 줄보다 긴 낱말·주소
+      u.p.forEach(x => Array.from(x.t).forEach(ch => {
+        const c = { p: [{ t: ch, f: x.f }] };
+        c.w = wOf(c);
+        if (cw + c.w > width) flush(false);
+        cur.push(c); cw += c.w;
+      }));
+      return;
+    }
+    cur.push(u); cw += u.w;
+  });
+  flush(true);
+  return lines;
+}
+/** 책 배경의 색들 */
+function bookColors(theme) {
+  const x = document.createElement('div');
+  x.className = 'reader';
+  x.dataset.theme = theme;
+  x.style.display = 'none';
+  document.body.appendChild(x);
+  const cs = getComputedStyle(x);
+  const o = {};
+  ['bg', 'ink', 'muted', 'rule'].forEach(k => { o[k] = cs.getPropertyValue('--rd-' + k).trim(); });
+  x.remove();
+  o.dark = theme === 'gray' || theme === 'night';
+  return o;
+}
+/**
+ * 고른 글을 이미지 파일로. o: {quote, theme, names, source, title, site, size, line, para, justify, body, ui, display}
+ * 글은 화면에서 읽던 글꼴·크기 그대로. 길면 여러 장(다 담지 못하면 more: true)
+ */
+async function drawQuote(o) {
+  const c = bookColors(o.theme);
+  const k = QUOTE.px / QUOTE.w, inner = QUOTE.w - 2 * QUOTE.pad;
+  const size = Math.max(15, Math.min(24, o.size)), lh = size * o.line;
+  const font = r => `${r.i ? 'italic ' : ''}${r.b ? 700 : 400} ${size}px ${o.body}`;
+  const nameFont = `700 ${size * 0.76}px ${o.ui}`, titleFont = `600 14px ${o.display}`, siteFont = `400 11.5px ${o.ui}`;
+  // 웹 글꼴은 쓰는 글자의 조각만 받으므로, 그릴 글자로 미리 불러 둠(늦으면 있는 글꼴로)
+  if (document.fonts && document.fonts.load) {
+    const t = quoteText(o.quote);
+    const all = [document.fonts.load(font({}), t), document.fonts.load(titleFont, o.title), document.fonts.load(siteFont, o.site), document.fonts.load(nameFont, o.quote.map(p => p.name).join(''))];
+    if (o.quote.some(p => p.paras.some(r => r.some(x => x.b)))) all.push(document.fonts.load(font({ b: 1 }), t));
+    await Promise.race([Promise.all(all.map(p => p.catch(() => null))), new Promise(r => setTimeout(r, 4000))]);
+  }
+  const probe = document.createElement('canvas').getContext('2d');
+  // 1) 줄로 나눔: {h: 줄 높이, gap: 앞 간격(장 맨 위에서는 버림)}
+  const rows = [];
+  o.quote.forEach((p, pi) => {
+    let gap = pi ? size * 1.25 : 0;
+    if (o.names) { rows.push({ name: p.name, color: quoteNameColor(p.color, c), h: size * 1.35, gap, keep: true }); gap = 0; }
+    p.paras.forEach((r, ri) => {
+      if (!r.length) { gap += size * 0.6; return; }
+      if (ri) gap += size * o.para;
+      quoteLines(probe, r, inner, font, o.justify).forEach(l => { rows.push({ l, h: lh, gap }); gap = 0; });
+    });
+  });
+  // 2) 장으로 나눔(이름만 홀로 아래에 남지 않게)
+  const footH = o.source ? 62 : 0;
+  const room = QUOTE.maxH - 2 * QUOTE.pad - footH;
+  const sheets = [[]];
+  let h = 0;
+  rows.forEach((r, i) => {
+    let cur = sheets[sheets.length - 1];
+    const need = r.gap + r.h + (r.keep && rows[i + 1] ? rows[i + 1].h : 0);
+    if (cur.length && h + need > room) { cur = []; sheets.push(cur); h = 0; }
+    h += (cur.length ? r.gap : 0) + r.h;
+    cur.push(r);
+  });
+  // 3) 그리기
+  const out = [];
+  for (const sheet of sheets.slice(0, QUOTE.pages)) {
+    const th = sheet.reduce((n, r, i) => n + r.h + (i ? r.gap : 0), 0);
+    const H = Math.max(QUOTE.minH, Math.ceil(th + 2 * QUOTE.pad + footH));
+    const cv = document.createElement('canvas');
+    cv.width = QUOTE.px;
+    cv.height = Math.round(H * k);
+    const g = cv.getContext('2d');
+    g.scale(k, k);
+    g.fillStyle = c.bg;
+    g.fillRect(0, 0, QUOTE.w, H);
+    g.textBaseline = 'middle';
+    let y = QUOTE.pad + Math.max(0, (H - 2 * QUOTE.pad - footH - th) / 2); // 짧은 글은 가운데에
+    sheet.forEach((r, i) => {
+      if (i) y += r.gap;
+      if (r.name != null) {
+        g.font = nameFont;
+        g.fillStyle = r.color;
+        g.fillText(quoteFit(g, r.name, inner), QUOTE.pad, y + size * 0.55);
+      } else {
+        g.fillStyle = c.ink;
+        const gaps = r.l.u.length - 1;
+        const add = o.justify && !r.l.last && gaps > 0 ? Math.min(size * 0.5, (inner - r.l.w) / gaps) : 0;
+        let x = QUOTE.pad;
+        r.l.u.forEach(u => { u.p.forEach(q => { g.font = q.f; g.fillText(q.t, x, y + r.h / 2); x += g.measureText(q.t).width; }); x += add; });
+      }
+      y += r.h;
+    });
+    if (o.source) {
+      const fy = H - QUOTE.pad - 34;
+      g.fillStyle = c.rule;
+      g.fillRect(QUOTE.pad, fy, inner, 1);
+      g.fillStyle = c.ink;
+      g.font = titleFont;
+      g.fillText(quoteFit(g, o.title, inner), QUOTE.pad, fy + 19);
+      g.fillStyle = c.muted;
+      g.font = siteFont;
+      g.fillText(quoteFit(g, o.site, inner), QUOTE.pad, fy + 38);
+    }
+    out.push(await canvasBlob(cv, 'image/png'));
+  }
+  return { blobs: out, more: sheets.length > QUOTE.pages };
+}
+function quoteFit(g, t, w) {
+  if (g.measureText(t).width <= w) return t;
+  const a = Array.from(t);
+  while (a.length && g.measureText(a.join('') + '…').width > w) a.pop();
+  return a.join('') + '…';
+}
+/** 이름 색: 어두운 배경에서는 책 화면과 같은 비율로 밝게 */
+function quoteNameColor(color, c) {
+  const m = String(color).match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (!m) return c.muted;
+  return c.dark ? `rgb(${m.slice(1).map(x => Math.round(parseInt(x, 16) * 0.62 + 255 * 0.38)).join(',')})` : color;
+}
+
 async function openReader(rootId) {
   let r;
   try { r = await call('apiThread', S.token, rootId); } catch (e) { handleErr(e); return; }
@@ -2874,6 +3056,17 @@ async function openReader(rootId) {
         <div class="rd-set-row" data-only="page"><span class="rd-set-l">두 쪽 보기</span>${seg('spread', [['auto', '넓은 화면에서'], ['one', '한 쪽만']])}</div>
       </div>
     </section>
+    <section class="rd-sheet" data-sheet="share" role="dialog" aria-label="이미지로 공유" hidden>
+      <div class="rd-sheet-head"><b>이미지로 공유</b>
+        <button type="button" class="rd-btn" data-rd="sheet-close" aria-label="닫기">${RD_ICON.close}</button></div>
+      <div class="rd-sheet-body rd-set">
+        <div class="rd-shots" aria-live="polite"></div>
+        <div class="rd-swatches rd-shot-bg" role="group" aria-label="이미지 배경">${BOOK.themes.map(([k, l, bg, ink]) => `<button type="button" data-shot-theme="${k}" aria-pressed="false"><span class="rd-sw" style="--sw-bg:${bg};--sw-ink:${ink}">가</span>${l}</button>`).join('')}</div>
+        <div class="rd-shot-opts"><label class="rd-check"><input type="checkbox" data-shot-opt="names"> 이름</label><label class="rd-check"><input type="checkbox" data-shot-opt="source"> 제목과 사이트 이름</label></div>
+      </div>
+      <div class="rd-shot-acts"><button type="button" class="rd-go" data-rd="shot-save">저장</button><button type="button" class="rd-go is-main" data-rd="shot-share">공유</button></div>
+    </section>
+    <div class="rd-pick" role="toolbar" aria-label="고른 글" hidden><button type="button" data-rd="pick-copy">복사</button><button type="button" class="is-main" data-rd="pick-share">이미지로 공유</button></div>
     <p class="rd-toast" role="status" hidden></p>
     <p class="sr-only rd-say" aria-live="polite"></p>`;
   document.body.appendChild(el);
@@ -3026,6 +3219,7 @@ async function openReader(rootId) {
     dropLayer(closeSheet);
     s0.hidden = true;
     el.classList.remove('has-sheet');
+    if (s0.dataset.sheet === 'share') { shotN++; el.focus(); return; } // 읽던 화면으로
     const t = $(`[data-rd="${s0.dataset.sheet}"]`, el);
     setUI(true);
     if (t) t.focus();
@@ -3061,6 +3255,68 @@ async function openReader(rootId) {
         : '<p class="rd-empty">책갈피가 없습니다. 메뉴 오른쪽 위의 책갈피 단추로 지금 쪽을 표시해 두세요.</p>';
     }
   };
+
+  // ── 고른 글: 복사, 이미지로 공유 ──
+  let picked = null, shots = null, shotN = 0, pickT = 0;
+  const pickBar = $('.rd-pick', el);
+  const shotTitle = note.title || (au && auName(au)) || ''; // 붙인 제목이 없으면 첫 줄이 제목이라 본문과 겹치므로 구분 이름이나 사이트 이름만
+  const canShareFiles = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] })); } catch (e) { return false; } })();
+  const selRange = () => {
+    const s0 = window.getSelection();
+    return s0 && s0.rangeCount && !s0.isCollapsed && flow.contains(s0.getRangeAt(0).commonAncestorContainer) ? s0.getRangeAt(0) : null;
+  };
+  const onSelect = () => {
+    clearTimeout(pickT);
+    const r0 = selRange();
+    const q = r0 && !sheet ? pickQuote(flow, r0) : null;
+    if (q) {
+      picked = q;
+      if (pickBar.hidden) { pickBar.hidden = false; setUI(false); }
+    } else pickT = setTimeout(() => { pickBar.hidden = true; }, 200); // 단추를 누르는 순간 고른 것이 풀리는 기기가 있어 잠깐 기다림
+  };
+  const shotOpts = Object.assign({ theme: prefs.theme, names: true, source: true }, (() => { try { return JSON.parse(store.get('rp.book.shot') || '{}'); } catch (e) { return {}; } })());
+  if (!BOOK.themes.some(t => t[0] === shotOpts.theme)) shotOpts.theme = prefs.theme;
+  const paintShots = async () => {
+    const n = ++shotN;
+    const s0 = $('.rd-sheet[data-sheet="share"]', el), box = $('.rd-shots', s0);
+    $$('[data-shot-theme]', s0).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.shotTheme === shotOpts.theme)));
+    $$('[data-shot-opt]', s0).forEach(i => { i.checked = !!shotOpts[i.dataset.shotOpt]; });
+    const btns = $$('.rd-go', s0);
+    btns.forEach(b => { b.disabled = true; });
+    $('[data-rd="shot-share"]', s0).hidden = !canShareFiles;
+    $('[data-rd="shot-save"]', s0).hidden = canShareFiles && platform().ios; // 아이폰은 공유 창의 [이미지 저장]으로 사진 앱에
+    const css = getComputedStyle(flow), root = getComputedStyle(document.documentElement);
+    try {
+      const r1 = await drawQuote({
+        quote: picked, theme: shotOpts.theme, names: shotOpts.names, source: shotOpts.source, title: shotTitle || siteTitle(), site: shotTitle ? siteTitle() : '',
+        size: BOOK.sizes[prefs.size - 1], line: BOOK.lines[prefs.line - 1], para: BOOK.paras[prefs.para - 1], justify: prefs.align === 'justify',
+        body: css.fontFamily, ui: getComputedStyle(el).fontFamily, display: root.getPropertyValue('--font-display') ? getComputedStyle($('.rd-cover h1', flow)).fontFamily : css.fontFamily,
+      });
+      if (n !== shotN || !el.isConnected) return;
+      dropShots();
+      const stamp = fileStamp();
+      shots = r1.blobs.map((b, i) => new File([b], `${safeName(title).slice(0, 40)} ${stamp}${r1.blobs.length > 1 ? '-' + (i + 1) : ''}.png`, { type: 'image/png' }));
+      shots.urls = r1.blobs.map(b => URL.createObjectURL(b));
+      box.innerHTML = shots.urls.map((u, i) => `<img src="${u}" alt="${shots.length > 1 ? `${i + 1}번째 이미지` : '만든 이미지'}">`).join('') +
+        (r1.more ? `<p class="rd-shot-note">고른 글이 길어 앞부분만 ${QUOTE.pages}장으로 만들었습니다.</p>` : shots.length > 1 ? `<p class="rd-shot-note">길어서 ${shots.length}장으로 나눴습니다.</p>` : '');
+      btns.forEach(b => { b.disabled = false; });
+    } catch (e) { if (n === shotN) box.innerHTML = '<p class="rd-shot-note">이미지를 만들지 못했습니다. 조금 짧게 골라 다시 시도하세요.</p>'; }
+  };
+  const dropShots = () => { if (shots && shots.urls) shots.urls.forEach(u => URL.revokeObjectURL(u)); shots = null; };
+  const openShots = () => {
+    if (!picked) return;
+    pickBar.hidden = true;
+    const s0 = window.getSelection();
+    if (s0) s0.removeAllRanges();
+    $('.rd-shots', el).innerHTML = '<p class="rd-shot-note">만드는 중…</p>';
+    openSheet('share');
+    paintShots();
+  };
+  pickBar.addEventListener('pointerdown', e => e.preventDefault());
+  pickBar.addEventListener('mousedown', e => e.preventDefault()); // 누를 때 고른 것이 풀리지 않게
+  document.addEventListener('selectionchange', onSelect);
+  $$('[data-shot-opt]', el).forEach(i => i.addEventListener('change', () => { shotOpts[i.dataset.shotOpt] = i.checked; saveShotOpts(); paintShots(); }));
+  const saveShotOpts = () => { try { store.set('rp.book.shot', JSON.stringify(shotOpts)); } catch (e) { /* noop */ } };
 
   // ── 옮기기 ──
   const goPage = (n, user) => {
@@ -3100,6 +3356,9 @@ async function openReader(rootId) {
     dropLayer(close);
     saveState();
     document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('selectionchange', onSelect);
+    clearTimeout(pickT);
+    dropShots();
     window.removeEventListener('resize', onResize);
     el.remove();
     document.documentElement.classList.remove('reading');
@@ -3131,6 +3390,11 @@ async function openReader(rootId) {
       else if (k === 'mark') toggleMark();
       else if (k === 'toc' || k === 'prefs') openSheet(k);
       else if (k === 'sheet-close') closeSheet();
+      else if (k === 'pick-share') openShots();
+      else if (k === 'pick-copy') { copyText(quoteText(picked), null, '글을 복사했습니다.'); pickBar.hidden = true; const s0 = window.getSelection(); if (s0) s0.removeAllRanges(); }
+      else if (k === 'shot-share' && shots) giveFiles(Array.from(shots));
+      else if (k === 'shot-save' && shots) giveFiles(Array.from(shots), true);
+      else if (b.dataset.shotTheme) { shotOpts.theme = b.dataset.shotTheme; saveShotOpts(); paintShots(); }
       else if (k === 'reset') { const a = anchorNow(); Object.assign(prefs, BOOK_DEF); savePrefs(); apply(); layout(a); }
       else if (b.dataset.pick) {
         const a = anchorNow(); // 보기 방식을 바꾸면 쪽 정보가 달라지므로 바꾸기 전에 위치를 잡아 둠
@@ -3148,7 +3412,7 @@ async function openReader(rootId) {
       else if (b.dataset.delMark != null) { marks.splice(Number(b.dataset.delMark), 1); saveState(); paint(); renderList('marks'); }
       return;
     }
-    if (e.target.closest('.rd-sheet, .rd-top, .rd-bottom') || !e.target.closest('.rd-view')) return;
+    if (e.target.closest('.rd-sheet, .rd-top, .rd-bottom, .rd-pick') || !e.target.closest('.rd-view')) return;
     if (String(window.getSelection() || '').length) return; // 글자를 고르는 중
     if (sheet) { closeSheet(); setUI(false); return; }
     if (el.classList.contains('ui')) { setUI(false); return; }
@@ -3187,6 +3451,7 @@ async function openReader(rootId) {
     if (sx == null) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
     sx = null;
+    if (selRange()) return; // 길게 눌러 글자를 고르는 중
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.4) goPage(page + (dx < 0 ? 1 : -1), true);
   });
   view.addEventListener('pointercancel', () => { sx = null; });

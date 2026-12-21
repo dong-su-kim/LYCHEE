@@ -192,3 +192,24 @@ CREATE TABLE IF NOT EXISTS rate (
 -- 글 검색 색인(search.js): 글 내용 대신 '두 글자 조각을 사이트 키로 바꾼 기호'만 넣습니다. 번호(rowid)는 쓴 시각(초) × 2^21 + 글 번호 아래 21비트.
 -- 내용을 따로 두지 않고(content=''), 지울 수 있게(contentless_delete), 위치는 빼고(detail=none) 작게 둡니다
 CREATE VIRTUAL TABLE IF NOT EXISTS post_search USING fts5(t, content='', contentless_delete=1, detail=none, tokenize='ascii');
+
+-- 앱 연결(리치 앱 등): 앱마다 권한과 함께 발급한 토큰. 토큰 자체는 sessions에 오래 가는 로그인으로 들어가고, 여기에는 권한과 이름을 둡니다
+CREATE TABLE IF NOT EXISTS app_grants (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  user_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_used INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS app_grants_user ON app_grants (user_id);
+-- 앱 연결 화면에서 [허용]을 누르면 만드는 일회용 코드(5분)
+CREATE TABLE IF NOT EXISTS app_codes (
+  code_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);

@@ -7,6 +7,7 @@ import { publicError } from './util.js';
 import { assertOpen } from './db.js';
 import * as sched from './sched.js';
 import * as search from './search.js';
+import { appGate } from './apps.js';
 
 export const HEAVY = {
   apiImportMastodon: jobs.apiImportMastodon,
@@ -42,6 +43,7 @@ export class Job extends DurableObject {
       let value;
       const run = async () => {
         if (!LOCK_FREE.has(fn)) await assertOpen(this.env);
+        await appGate(c, fn, j.args); // 앱 토큰이면 허락한 권한 안인지
         return HEAVY[fn](c, ...j.args);
       };
       try { value = await run(); } catch (e) {

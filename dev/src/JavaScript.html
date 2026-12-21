@@ -79,6 +79,8 @@ function rpc(fn, ...args) {
     });
 }
 function rawMsg(e) { return (e && e.message) || String(e || ''); }
+/** 서버에 닿지 못했거나(끊김·시간 초과·서버 장애) 다른 화면(와이파이 로그인 등)이 답한 것: 나중에 다시 하면 됨 */
+function isNetErr(e) { return /NetworkError|HTTP 0|Failed to fetch|서버 응답을 읽지 못했습니다/i.test(rawMsg(e)); }
 function isAuthErr(e) { return rawMsg(e).indexOf('AUTH|') >= 0; }
 function errMsg(e) {
   const m = rawMsg(e);
@@ -808,7 +810,7 @@ function renderTray(ctx) {
   tray.hidden = !ctx.media.length;
   tray.innerHTML = ctx.media.map((it, i) => `<div class="mt-item${it.state === 'ok' ? '' : ' is-busy'}">` +
     (it.preview ? `<img src="${esc(it.preview)}" alt="${esc(it.a || '')}" referrerpolicy="no-referrer">` : '') +
-    (it.state === 'ok' ? '' : `<span class="mt-busy" role="status">${it.state === 'read' ? '준비 중…' : '업로드 중…'}</span>`) +
+    (it.state === 'ok' ? '' : `<span class="mt-busy" role="status">${it.state === 'read' ? '준비 중…' : it.state === 'wait' ? '올릴 때 업로드' : '업로드 중…'}</span>`) +
     `<button type="button" class="mt-del" data-media-del="${it.id}" aria-label="${i + 1}번째 이미지 제거">✕</button></div>`).join('');
   if (ctx.refresh) ctx.refresh();
 }
@@ -817,6 +819,24 @@ function mediaItemFrom(m) {
   const v = { u: m.u, w: m.w || 0, h: m.h || 0 };
   if (m.a) v.a = m.a;
   return { id: 'm' + (++MEDIA_SEQ), state: 'ok', preview: m.preview || mediaSrc(m), u: m.u, w: v.w, h: v.h, a: m.a || '', done: Promise.resolve(v) };
+}
+const UPLOAD_KEEP = 12 * 3600e3; // 글에 붙지 않은 사진은 서버가 정리하므로, 오래 기다린 글의 사진은 다시 올립니다
+async function uploadItem(it) {
+  it.u = await uploadPostImage(it.img, 'post');
+  it.upAt = Date.now();
+  it.state = 'ok';
+  const v = { u: it.u, w: it.w, h: it.h };
+  if (it.a) v.a = it.a;
+  return v;
+}
+/** 글에 붙일 값. 연결이 끊겨 올리지 못했던 사진은 한 번 더 올립니다 */
+async function mediaReady(it) {
+  try {
+    const v = await it.done;
+    if (!(it.img && it.upAt && Date.now() - it.upAt > UPLOAD_KEEP)) return v;
+  } catch (e) { if (!it.img || !isNetErr(e)) throw e; }
+  it.done = uploadItem(it);
+  return it.done;
 }
 function addMediaFiles(ctx, files) {
   if (!files.length || !ctx.mediaTray) return;
@@ -827,17 +847,17 @@ function addMediaFiles(ctx, files) {
     const it = { id: 'm' + (++MEDIA_SEQ), state: 'read', preview: '', u: '', w: 0, h: 0, a: '' };
     ctx.media.push(it);
     it.done = (async () => {
-      const img = await readPostImage(f);
-      Object.assign(it, { preview: URL.createObjectURL(img.blob), w: img.w, h: img.h, state: 'up' });
+      it.read = readPostImage(f);
+      const img = await it.read;
+      Object.assign(it, { img, preview: URL.createObjectURL(img.blob), w: img.w, h: img.h, state: 'up' });
       renderTray(ctx);
-      it.u = await uploadPostImage(img, 'post');
-      it.state = 'ok';
-      renderTray(ctx);
-      return { u: it.u, w: it.w, h: it.h };
+      return uploadItem(it).then(v => { renderTray(ctx); return v; });
     })();
     it.done.catch(e => {
       const k = ctx.media.indexOf(it);
       if (k < 0) return; // 이미 글과 함께 보냈으면 글 쪽에서 알립니다
+      // 연결이 끊긴 것이면 그대로 두고, 글을 올릴 때 다시 업로드합니다
+      if (it.img && isNetErr(e)) { it.state = 'wait'; renderTray(ctx); return; }
       ctx.media.splice(k, 1);
       renderTray(ctx);
       if (isAuthErr(e)) { expired(); return; }
@@ -945,6 +965,7 @@ async function nextTicket(purpose) {
 }
 /** 이미지 하나 올리기 → 글에 붙일 주소(드라이브: https://lh3…, R2: r2:m/…) */
 async function uploadPostImage(img, purpose) {
+  if (!S.media) throw new Error('NetworkError: 서버 정보를 아직 받지 못함'); // 저장해 둔 화면으로 막 연 참
   const store = S.media && S.media.store;
   if (store === 'r2') {
     const r = await fetch(API_BASE + '/media/upload?purpose=' + (purpose === 'import' ? 'import' : 'post'), {
@@ -1049,7 +1070,7 @@ function pendingPostHTML(p, u, replyLine, ctx) {
     <div class="post-av">${avatar(u)}</div>
     <div class="post-main">
       <header class="post-head"><span class="name"><strong>${esc(u.displayName)}</strong><span class="handle">@${esc(u.handle)}</span></span>
-        ${auTag}<span class="sending">보내는 중…</span></header>
+        ${auTag}<span class="sending">${sendingHTML(p)}</span></header>
       ${replyLine}
       ${postBodyHTML(p, ctx)}
     </div>
@@ -1622,22 +1643,54 @@ function bindComposer(form, ctx) {
 const TEMP_BASE = 2e9;
 let TEMP_SEQ = 0;
 function isTemp(id) { return id >= TEMP_BASE; }
-const sendState = { chain: Promise.resolve(), pending: 0, real: new Map() };
+const sendState = { real: new Map() }; // 임시 번호 → 서버가 준 번호
+// GitHub판: 서버에 닿지 않으면 글(사진 포함)을 이 기기에 보관했다가, 연결되면 쓴 순서대로 저절로 보냅니다. 앱을 닫아도 남습니다.
+// 글마다 표(nonce)를 붙여 보내므로, 답을 못 받아 다시 보내도 서버가 한 번만 올립니다. lite는 예전처럼 입력칸으로 되돌립니다
+const OUT = { q: [], busy: false, timer: 0, tries: 0, uid: 0 };
+const outboxOn = () => CF && !!CFG.sendOnce && 'indexedDB' in window;
+const outDb = {
+  db: null,
+  open() {
+    if (!this.db) {
+      this.db = new Promise((resolve, reject) => {
+        const r = indexedDB.open('lychee-outbox', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('posts', { keyPath: 'nonce' });
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+      this.db.catch(() => { this.db = null; });
+    }
+    return this.db;
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('posts', mode);
+      const r = fn(tx.objectStore('posts'));
+      tx.oncomplete = () => resolve(r.result);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  },
+  put(v) { return this.run('readwrite', o => o.put(v)); },
+  get(k) { return this.run('readonly', o => o.get(k)); },
+  all() { return this.run('readonly', o => o.getAll()); },
+  del(k) { return this.run('readwrite', o => o.delete(k)); },
+};
 window.addEventListener('beforeunload', e => {
-  if (!sendState.pending) return;
+  if (!OUT.q.some(t => !t.saved)) return;
   e.preventDefault();
-  e.returnValue = ''; // 보내는 중인 글이 있으면 창을 닫기 전에 물어봅니다
+  e.returnValue = ''; // 기기에 보관하지 못한, 보내는 중인 글이 있으면 창을 닫기 전에 물어봅니다
 });
-function postNow(form, ctx, text, cw, items, npc, ev) {
-  const replyTo = ctx.replyTo || 0;
-  const parent = replyTo ? S.posts.get(replyTo) : null;
+/** 화면에 먼저 보여 줄 글. d: { content, cw, createdAt, replyTo, rootId, au, npc, event } */
+function makeTemp(d, items) {
   const id = TEMP_BASE + (++TEMP_SEQ);
   const temp = {
-    id, userId: S.me.id, content: text, cw, createdAt: now(), replyToId: replyTo,
-    rootId: parent ? (parent.rootId || parent.id) : id, mentions: [], editedAt: 0, deleted: false,
-    au: parent ? (parent.au || 0) : ctx.auNow(), pub: false, pubKey: '', pending: true,
+    id, userId: S.me.id, content: d.content, cw: d.cw, createdAt: d.createdAt, replyToId: d.replyTo || 0,
+    rootId: d.replyTo ? d.rootId || d.replyTo : id, mentions: [], editedAt: 0, deleted: false,
+    au: d.au || 0, pub: false, pubKey: '', pending: true,
   };
-  if (ev && !replyTo) temp.event = ev;
+  const npc = d.npc;
+  if (d.event && !d.replyTo) temp.event = d.event;
   if (npc) {
     temp.npcPick = npc;
     temp.userId = npc.id ? NPC_BASE - npc.id : ONEOFF_BASE - id;
@@ -1648,40 +1701,191 @@ function postNow(form, ctx, text, cw, items, npc, ev) {
     temp.media = items.map(x => ({ preview: x.preview, w: x.w, h: x.h }));
     temp.mediaItems = items;
   }
-  applyChanges([temp], []);
-  sendState.pending++;
-  sendState.chain = sendState.chain.then(() => sendTemp(temp, ctx));
   return temp;
 }
-async function sendTemp(temp, ctx) {
+function postNow(form, ctx, text, cw, items, npc, ev) {
+  const replyTo = ctx.replyTo || 0;
+  const parent = replyTo ? S.posts.get(replyTo) : null;
+  const temp = makeTemp({
+    content: text, cw, createdAt: now(), replyTo, rootId: parent ? parent.rootId || parent.id : 0,
+    au: parent ? parent.au || 0 : ctx.auNow(), npc, event: ev,
+  }, items);
+  temp.ctx = ctx;
+  if (outboxOn() && (navigator.onLine === false || OUT.q.some(x => x.waiting))) temp.waiting = true; // 끊긴 것을 이미 앎
+  applyChanges([temp], []);
+  OUT.q.push(temp);
+  if (outboxOn()) {
+    temp.nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    temp.uid = S.me.id;
+    temp.keeping = (async () => {
+      await Promise.all((items || []).map(x => (x.read ? x.read.catch(() => null) : null))); // 사진을 줄이는 중이면 끝난 뒤 함께
+      await keepTemp(temp);
+    })();
+  }
+  pumpOut();
+  return temp;
+}
+/** 기기에 보관(고쳐 적기도). 보관하지 못해도(개인 정보 보호 모드 등) 보내기는 그대로 합니다 */
+async function keepTemp(t) {
+  try {
+    const up = isTemp(t.replyToId) ? OUT.q.find(x => x.id === t.replyToId) : null;
+    await outDb.put({
+      nonce: t.nonce, uid: t.uid, seq: t.id, at: t.createdAt, content: t.content, cw: t.cw, au: t.au, key: (t.ctx && t.ctx.key) || 'home',
+      replyTo: up ? 0 : t.replyToId, replyNonce: up ? up.nonce : '', rootId: isTemp(t.rootId) ? 0 : t.rootId, npc: t.npcPick || null, event: t.event || null,
+      media: (t.mediaItems || []).map(x => ({ u: x.u || '', upAt: x.upAt || 0, w: x.w, h: x.h, a: x.a || '', blob: x.img ? x.img.blob : null, type: x.img ? x.img.type : '' })),
+    });
+    t.saved = true;
+  } catch (e) { console.warn('outbox', e); }
+}
+function forgetTemp(t) { if (t.nonce) outDb.del(t.nonce).catch(() => {}); }
+/** 지난번에 보내지 못하고 남은 글을 다시 줄에 넣음(로그인한 사람의 것만) */
+async function outboxStart() {
+  if (!S.me || !outboxOn() || OUT.uid === S.me.id) return;
+  const uid = OUT.uid = S.me.id;
+  let list;
+  try { list = (await outDb.all()).filter(r => r.uid === uid); } catch (e) { return; }
+  if (!S.me || S.me.id !== uid) return;
+  const byNonce = new Map(OUT.q.map(t => [t.nonce, t]));
+  const back = [];
+  list.sort((a, b) => a.at - b.at || a.seq - b.seq).forEach(r => {
+    if (byNonce.has(r.nonce)) return;
+    const items = (r.media || []).map(m => {
+      const img = m.blob ? { blob: m.blob, type: m.type, w: m.w, h: m.h } : null;
+      const v = { u: m.u, w: m.w, h: m.h };
+      if (m.a) v.a = m.a;
+      const it = { id: 'm' + (++MEDIA_SEQ), state: m.u ? 'ok' : 'wait', preview: img ? URL.createObjectURL(img.blob) : mediaSrc(m), img, u: m.u, upAt: m.upAt, w: m.w, h: m.h, a: m.a || '' };
+      it.done = m.u ? Promise.resolve(v) : Promise.reject(new Error('NetworkError: 아직 올리지 못함'));
+      it.done.catch(() => {});
+      return it;
+    });
+    const up = r.replyNonce ? byNonce.get(r.replyNonce) : null;
+    const t = makeTemp({ content: r.content, cw: r.cw, createdAt: r.at, replyTo: up ? up.id : r.replyTo, rootId: up ? up.rootId : r.rootId, au: r.au, npc: r.npc, event: r.event }, items);
+    Object.assign(t, { nonce: r.nonce, uid, ctx: { key: r.key }, saved: true, waiting: true });
+    byNonce.set(r.nonce, t);
+    back.push(t);
+  });
+  if (!back.length) return;
+  OUT.q = back.concat(OUT.q);
+  applyChanges(back, []);
+  pumpOut();
+}
+/** 첫 화면을 새로 받은 뒤에도 보내는 중인 글이 목록에 남게 */
+function outboxKeep() {
+  if (!OUT.q.length) return;
+  ingest(OUT.q);
+  OUT.q.forEach(t => addSorted(S.home.ids, t.id));
+}
+function sendingHTML(p) {
+  return p.waiting ? `연결되면 보냅니다 <button type="button" class="link-btn" data-act="unsend" data-id="${p.id}">취소</button>` : '보내는 중…';
+}
+function paintSending(t) { $$(`#view [data-id="${t.id}"] .sending`).forEach(x => { x.innerHTML = sendingHTML(t); }); }
+function outRetry() {
+  clearTimeout(OUT.timer);
+  OUT.timer = setTimeout(pumpOut, Math.min(60000, 3000 * Math.pow(2, OUT.tries++)));
+}
+/** 줄의 맨 앞부터 하나씩. 서버에 닿지 않으면 멈추고 조금 뒤(또는 연결되면) 이어서 합니다 */
+async function pumpOut() {
+  if (OUT.busy) return;
+  clearTimeout(OUT.timer);
+  OUT.busy = true;
+  let late = 0;
+  try {
+    while (OUT.q.length && S.me) {
+      const t = OUT.q[0];
+      const waited = t.waiting;
+      t.sending = true;
+      const r = await sendTemp(t);
+      t.sending = false;
+      if (r === 'wait') {
+        if (OUT.q.indexOf(t) < 0) break; // 그사이 로그아웃
+        if (!waited) toast(KEPT_TEXT);
+        OUT.q.forEach(x => { if (!x.waiting) { x.waiting = true; paintSending(x); } });
+        outRetry();
+        break;
+      }
+      OUT.tries = 0;
+      if (waited && r === 'ok') late++;
+      const i = OUT.q.indexOf(t);
+      if (i >= 0) OUT.q.splice(i, 1);
+    }
+  } finally { OUT.busy = false; }
+  if (late) toast(late > 1 ? `기다리던 글 ${late}개를 올렸습니다.` : '기다리던 글을 올렸습니다.');
+}
+const KEPT_TEXT = '연결이 끊겨 글을 이 기기에 보관했습니다. 연결되면 저절로 올라갑니다.';
+const outKick = () => { if (OUT.q.length && !OUT.busy) { OUT.tries = 0; pumpOut(); } };
+window.addEventListener('online', outKick);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) outKick(); });
+/** 앞 글이 올라갔거나(id) 빠졌으면(원래 대상) 그 글에 이어 쓴 글의 대상을 바꿈 */
+function moveReplies(temp, id, rootId) {
+  OUT.q.forEach(t => {
+    if (t.replyToId !== temp.id) return;
+    t.replyToId = id;
+    t.rootId = id ? rootId || id : t.id;
+    if (t.saved) keepTemp(t);
+  });
+}
+/** 보내기를 그만두고 쓴 글을 입력칸으로 */
+async function unsend(id) {
+  const t = OUT.q.find(x => x.id === id);
+  if (!t) return;
+  const pics = (t.mediaItems || []).length;
+  if (!await confirmBox('이 글을 보내지 않고 입력창으로 되돌리시겠습니까?' + (pics ? ' 첨부한 이미지는 다시 골라야 할 수 있습니다.' : ''), '되돌리기')) return;
+  const i = OUT.q.indexOf(t);
+  if (i < 0) return;
+  if (t.sending) { toast('지금 보내고 있습니다. 잠시 후 다시 시도하세요.'); return; }
+  OUT.q.splice(i, 1);
+  sendState.real.set(t.id, t.replyToId || 0);
+  forgetTemp(t);
+  moveReplies(t, t.replyToId, t.rootId);
+  dropTemp(t);
+  restoreDraft(t.ctx || { key: 'home' }, t.content, t.cw, t.mediaItems || []);
+}
+const SEND_WAIT = 45000; // 답이 이만큼 없으면 끊긴 것으로 보고 다시 보냄(표가 같아 두 번 올라가지 않음)
+/** 하나 보내기. 'ok' 올라감, 'wait' 나중에 다시, 'drop' 빠짐(입력칸으로 되돌렸거나 다른 창에서 처리됨) */
+async function sendTemp(temp) {
+  const ctx = temp.ctx || { key: 'home' };
+  if (temp.keeping) await temp.keeping;
+  const keep = !!temp.nonce; // 다시 보내도 되는 글
+  if (temp.saved && !await outDb.get(temp.nonce).catch(() => true)) { dropTemp(temp); poll(); return 'drop'; } // 다른 창에서 이미 보냈거나 취소함
   let replyTo = temp.replyToId;
   if (isTemp(replyTo)) replyTo = sendState.real.get(replyTo) || 0; // 앞서 보낸 글에 이어 쓴 글
   try {
+    if (keep && navigator.onLine === false) throw new Error('NetworkError: offline');
     let media;
     if (temp.mediaItems) {
-      try { media = await Promise.all(temp.mediaItems.map(x => x.done)); } catch (e) { e.mediaFailed = true; throw e; }
+      try { media = await Promise.all(temp.mediaItems.map(mediaReady)); } catch (e) { e.mediaFailed = true; throw e; }
+      if (temp.saved) await keepTemp(temp); // 올린 주소를 적어 둠(다시 열어도 사진을 두 번 올리지 않게)
     }
-    // 빈 칸은 보내지 않음(옛 서버와도 맞게): [본문, 답글 대상, 구분, CW, 사진, NPC, 장소·날짜]
-    const args = [temp.content, replyTo, replyTo ? 0 : temp.au, temp.cw, media || null, temp.npcPick || null, temp.event || null];
+    // 빈 칸은 보내지 않음(옛 서버와도 맞게): [본문, 답글 대상, 구분, CW, 사진, NPC, 장소·날짜, 표]
+    const args = [temp.content, replyTo, replyTo ? 0 : temp.au, temp.cw, media || null, temp.npcPick || null, temp.event || null, temp.nonce || null];
     while (args.length > 4 && args[args.length - 1] == null) args.pop();
-    const p = await call('apiCreatePost', S.token, ...args);
+    const req = call('apiCreatePost', S.token, ...args);
+    const p = await (keep ? Promise.race([req, new Promise((_, no) => setTimeout(() => no(new Error('NetworkError: timeout')), SEND_WAIT))]) : req);
     const bot = p.bot; // 봇을 불렀으면 서버가 뽑은 결과 답글
     delete p.bot;
     sendState.real.set(temp.id, p.id);
+    forgetTemp(temp);
+    moveReplies(temp, p.id, p.rootId);
+    if (!S.me) return 'ok'; // 보내는 사이 로그아웃
     dropTemp(temp);
     applyChanges(bot ? [p, bot] : [p], []);
     saveSnap();
+    return 'ok';
   } catch (e) {
+    if (keep && isNetErr(e)) return 'wait';
+    if (temp.saved && isAuthErr(e)) { expired(); return 'wait'; } // 다시 로그인하면 이어서 보냄
     // 이 글에 이어 쓴 글은 원래 글에 달리게 하고, 쓴 글은 입력칸으로 돌려놓습니다
     sendState.real.set(temp.id, replyTo || 0);
+    forgetTemp(temp);
+    moveReplies(temp, replyTo || 0, temp.rootId);
+    if (!S.me) return 'drop';
     dropTemp(temp);
     restoreDraft(ctx, temp.content, temp.cw, (temp.mediaItems || []).filter(x => x.state === 'ok'));
     if (temp.npcPick && ctx.setNpc && !ctx.npc && ctx.form && document.body.contains(ctx.form)) ctx.setNpc(temp.npcPick);
-    if (isAuthErr(e)) { expired(); return; }
+    if (isAuthErr(e)) { expired(); return 'drop'; }
     if (e && e.mediaFailed) toast('이미지를 업로드하지 못해 글을 올리지 않았습니다. ' + errMsg(e) + ' 작성하던 글은 입력창에 남아있습니다.');
     else toast('글이 올라가지 않았습니다. ' + errMsg(e) + ' 작성하던 글은 입력창에 남아있습니다.');
-  } finally {
-    sendState.pending--;
+    return 'drop';
   }
 }
 function dropTemp(temp) {
@@ -1700,7 +1904,7 @@ function restoreDraft(ctx, text, cw, items) {
   const ta = form && form.elements.content;
   // 다 올라간 이미지는 입력칸이 열려 있고 비어 있으면 다시 놓습니다(창이 닫혔으면 이미지는 되돌릴 수 없음)
   if (form && items && items.length && ctx.media && !ctx.media.length && ctx.form === form) {
-    ctx.media = items.map(x => mediaItemFrom(x));
+    ctx.media = items.map(x => (x.img ? x : mediaItemFrom(x)));
     renderTray(ctx);
   }
   if (ta && !ta.value) {
@@ -1713,8 +1917,12 @@ function restoreDraft(ctx, text, cw, items) {
     }
     return;
   }
+  // 그사이 다른 글을 쓰고 있었으면 그 아래에 이어 붙여 둘 다 남깁니다
+  if (ta && text) { ta.value += '\n\n' + text; ta.dispatchEvent(new Event('input')); return; }
   // 입력칸이 닫혔으면(답글 창 등) 임시 저장해 두었다가 다시 열 때 채웁니다
-  if (!store.get(key)) { store.set(key, text); if (cw) store.set(key + '.cw', cw); }
+  const had = store.get(key);
+  store.set(key, had ? had + '\n\n' + text : text);
+  if (cw && !had) store.set(key + '.cw', cw);
 }
 
 async function submitComposer(form, ctx) {
@@ -1758,7 +1966,7 @@ async function submitComposer(form, ctx) {
   try {
     const cw = ctx.cwNow();
     // 수정: 이미지 목록도 함께(아직 올라가는 중이면 끝날 때까지 기다림). 이미지 기능이 없는 판에서는 보내지 않습니다
-    const media = ctx.media ? await Promise.all(items.map(x => x.done)) : undefined;
+    const media = ctx.media ? await Promise.all(items.map(mediaReady)) : undefined;
     const p = ctx.editId
       ? await call('apiEditPost', S.token, ctx.editId, text, cw, media === undefined ? null : media, ...(ctx.eventOk ? [ctx.eventNow() || false] : []))
       : await call('apiCreatePost', S.token, text, ctx.replyTo || 0, ctx.replyTo ? 0 : ctx.auNow(), cw, media);
@@ -1861,7 +2069,7 @@ async function scheduleComposer(form, ctx, text, items) {
   if (at < Date.now() + 55000) { toast('예약 시각은 지금부터 1분 뒤 이후로 정해 주세요.'); form.elements.schedAt.focus(); return; }
   btn.disabled = true;
   try {
-    const media = items.length ? await Promise.all(items.map(x => x.done)) : [];
+    const media = items.length ? await Promise.all(items.map(mediaReady)) : [];
     const r = await call('apiSchedulePost', S.token, at, text, ctx.replyTo || 0, ctx.replyTo ? 0 : ctx.auNow(), ctx.cwNow(), media, ctx.npc || null, (ctx.eventNow && ctx.eventNow()) || null);
     ta.value = '';
     store.del(K.draft(ctx.key));
@@ -2092,16 +2300,56 @@ function defaultAu() {
 }
 // 휴대폰 폭: 홈 위의 작성창 대신 하단 메뉴의 작성 단추로 씁니다
 const narrow = () => { try { return matchMedia('(max-width: 720px)').matches; } catch (e) { return false; } };
-function openCompose() {
+/** give: 다른 앱에서 공유받은 { text, files } */
+function openCompose(give) {
   // 휴대폰에서는 숨긴 홈 작성창과 같은 임시 저장을 이어 씁니다
-  const key = narrow() ? 'home' : 'new';
+  const key = give ? 'share' : narrow() ? 'home' : 'new';
   openModal(modalHead('새 글') + composerHTML(key, { placeholder: '무슨 일이 일어나고 있나요?', rows: 4, auPick: true, au: defaultAu() }), card => {
     const form = $('.composer', card);
-    bindComposer(form, { key, replyTo: 0, onDone: () => { closeModal(); toast('게시했습니다.'); } });
+    const ctx = { key, replyTo: 0, onDone: t => { closeModal(); toast(t.waiting ? KEPT_TEXT : '게시했습니다.'); } };
+    bindComposer(form, ctx);
+    if (give) {
+      form.elements.content.value = give.text;
+      form.elements.content.dispatchEvent(new Event('input'));
+      if (give.files.length) { if (mediaOn()) addMediaFiles(ctx, give.files); else toast('이 사이트에서는 글에 이미지를 첨부할 수 없습니다.'); }
+    }
     form.elements.content.focus();
   });
 }
+/** 다른 앱의 '공유'에서 리치를 골라 열었으면(서비스 워커가 잠깐 적어 둠) 그 내용으로 새 글 창을 엽니다 */
+async function takeShare() {
+  if (!CF || !S.me || !/[?&]share=1/.test(location.search) || !('caches' in window)) return;
+  history.replaceState(history.state, '', location.pathname + location.hash);
+  try {
+    const c = await caches.open('lychee-share');
+    const r = await c.match('data');
+    if (!r) return;
+    const d = await r.json();
+    const files = [];
+    for (let i = 0; i < d.n; i++) {
+      const f = await c.match('file-' + i);
+      if (f) { const b = await f.blob(); files.push(new File([b], 'share-' + i, { type: b.type })); }
+    }
+    await caches.delete('lychee-share');
+    if (Date.now() - d.at > 10 * 60000) return;
+    // 크롬은 주소를 text에 넣어 주는 일이 많아 같은 것은 한 번만
+    const parts = [];
+    [d.title, d.text, d.url].forEach(x => { x = String(x || '').trim(); if (x && !parts.some(p => p.indexOf(x) >= 0)) parts.push(x); });
+    openCompose({ text: parts.join('\n').slice(0, CFG.maxPost), files });
+  } catch (e) { console.warn('share', e); }
+}
 
+let replyWait = 0;
+function replySoon(id) {
+  clearInterval(replyWait);
+  let n = 0;
+  replyWait = setInterval(() => {
+    const here = S.view && S.view.name === 'thread' && S.thread && S.posts.has(id) && S.thread.ids && S.thread.ids.indexOf(id) >= 0;
+    if (!here && ++n < 60) return;
+    clearInterval(replyWait);
+    if (here && !S.locked) openReply(id);
+  }, 150);
+}
 function openReply(id) {
   const p = S.posts.get(id);
   if (!p) return;
@@ -2112,7 +2360,7 @@ function openReply(id) {
     composerHTML(key, { placeholder: `${u.displayName} 님에게 답글`, submitLabel: '답글 달기', rows: 3, au: p.au || 0, cw: store.get(K.draft(key) + '.cw') || splitCw(p).cw }), card => {
     $('.parent .post', card).classList.add('ln-bottom');
     const form = $('.composer', card);
-    bindComposer(form, { key, replyTo: id, rootId: p.rootId, au: p.au || 0, onDone: () => { closeModal(); toast('답글을 달았습니다.'); } });
+    bindComposer(form, { key, replyTo: id, rootId: p.rootId, au: p.au || 0, onDone: t => { closeModal(); toast(t.waiting ? KEPT_TEXT : '답글을 달았습니다.'); } });
     form.elements.content.focus();
   });
 }
@@ -2382,6 +2630,9 @@ function routeHash(name, params) {
   return '#/' + name;
 }
 function parseHash(h) {
+  // 알림의 [답글] 단추: 그 글을 열고 답글 창까지
+  const rp = String(h || '').match(/^#\/post\/(\d+)\/reply$/);
+  if (rp) { replySoon(+rp[1]); return ['thread', { id: +rp[1] }]; }
   const x = String(h || '').match(/^#\/x\/([a-z0-9][a-z0-9-]{1,38}[a-z0-9])\/([a-z0-9][a-z0-9-]{0,29})(?:\/(\d{1,9}))?(?:\/([A-Za-z0-9_-]{1,40}))?\/?$/);
   if (x) { const prm = { pl: x[1], page: x[2] }; if (x[3] != null) prm.au = +x[3]; if (x[4]) prm.id = x[4]; return ['plugin', prm]; }
   const m = String(h || '').match(/^#\/(post|user|notifs|bookmarks|archive|import|backup|settings|theme|siteadmin|more|aus|plugins|extras|scheduled|search)(?:\/(\d+|[a-z]+))?\/?$/);
@@ -2799,7 +3050,7 @@ function pickQuote(flow, range) {
   });
   return out.length ? out : null;
 }
-function quoteText(q) { return q.map(p => p.paras.map(r => r.map(x => x.t).join('')).join('\n').trim()).join('\n\n'); }
+function pickedText(q) { return q.map(p => p.paras.map(r => r.map(x => x.t).join('')).join('\n').trim()).join('\n\n'); }
 /** 글자를 줄로: 양쪽 정렬이면 낱말 가운데서도 바꾸고, 아니면 띄어쓰기에서만(낱말이 너무 길면 가운데서) */
 function quoteLines(g, runs, width, font, justify) {
   const units = [];
@@ -2864,7 +3115,7 @@ async function drawQuote(o) {
   const nameFont = `700 ${size * 0.76}px ${o.ui}`, titleFont = `600 14px ${o.display}`, siteFont = `400 11.5px ${o.ui}`;
   // 웹 글꼴은 쓰는 글자의 조각만 받으므로, 그릴 글자로 미리 불러 둠(늦으면 있는 글꼴로)
   if (document.fonts && document.fonts.load) {
-    const t = quoteText(o.quote);
+    const t = pickedText(o.quote);
     const all = [document.fonts.load(font({}), t), document.fonts.load(titleFont, o.title), document.fonts.load(siteFont, o.site), document.fonts.load(nameFont, o.quote.map(p => p.name).join(''))];
     if (o.quote.some(p => p.paras.some(r => r.some(x => x.b)))) all.push(document.fonts.load(font({ b: 1 }), t));
     await Promise.race([Promise.all(all.map(p => p.catch(() => null))), new Promise(r => setTimeout(r, 4000))]);
@@ -3391,7 +3642,7 @@ async function openReader(rootId) {
       else if (k === 'toc' || k === 'prefs') openSheet(k);
       else if (k === 'sheet-close') closeSheet();
       else if (k === 'pick-share') openShots();
-      else if (k === 'pick-copy') { copyText(quoteText(picked), null, '글을 복사했습니다.'); pickBar.hidden = true; const s0 = window.getSelection(); if (s0) s0.removeAllRanges(); }
+      else if (k === 'pick-copy') { copyText(pickedText(picked), null, '글을 복사했습니다.'); pickBar.hidden = true; const s0 = window.getSelection(); if (s0) s0.removeAllRanges(); }
       else if (k === 'shot-share' && shots) giveFiles(Array.from(shots));
       else if (k === 'shot-save' && shots) giveFiles(Array.from(shots), true);
       else if (b.dataset.shotTheme) { shotOpts.theme = b.dataset.shotTheme; saveShotOpts(); paintShots(); }
@@ -3600,7 +3851,7 @@ function msgHTML(p, prevId, last, mine) {
   }
   if (p.pending) {
     cls.push('is-pending');
-    return `<div class="${cls.join(' ')}" data-id="${p.id}" aria-busy="true">${quote}<div class="bubble">${postBodyHTML(p, { inThread: true })}</div><div class="msg-meta"><span class="sending">보내는 중…</span></div></div>`;
+    return `<div class="${cls.join(' ')}" data-id="${p.id}" aria-busy="true">${quote}<div class="bubble">${postBodyHTML(p, { inThread: true })}</div><div class="msg-meta"><span class="sending">${sendingHTML(p)}</span></div></div>`;
   }
   const meta = [];
   if (p.editedAt) meta.push(`<span class="edited" title="${fullTime(p.editedAt)}">수정됨</span>`);
@@ -9903,7 +10154,25 @@ function syncSearchNav() {
   $$('.rail .nav[data-nav="search"]').forEach(n => { n.hidden = !CFG.search; });
   $$('.top-search').forEach(n => { n.hidden = !CFG.search || !S.me || !!(S.view && S.view.name === 'search'); });
 }
+/** 서비스 워커가 볼 수 있게 적어 두는 작은 기록(lychee-meta). null이면 지움 */
+function setSwMeta(k, v) {
+  if (!STATIC || !('caches' in window)) return;
+  caches.open('lychee-meta').then(c => (v == null ? c.delete(k) : c.put(k, new Response(JSON.stringify(v))))).catch(() => {});
+}
+/** 홈 화면 앱 아이콘의 안 읽음 숫자(아이폰·컴퓨터. 안드로이드는 알림이 오면 저절로 점이 붙음) */
+let appCount = -1;
+function setAppCount(n) {
+  if (!CF || n === appCount) return;
+  appCount = n;
+  setSwMeta('badge', { n });
+  try { const p = n ? navigator.setAppBadge && navigator.setAppBadge(n) : navigator.clearAppBadge && navigator.clearAppBadge(); if (p) p.catch(() => {}); } catch (e) { /* 지원하지 않음 */ }
+}
+let swToken = '';
 function updateBadges() {
+  if (S.me) {
+    setAppCount(S.unread || 0);
+    if (CF && S.token && swToken !== S.token) { swToken = S.token; setSwMeta('auth', { token: S.token, api: API_BASE + '/api' }); } // 알림의 [마음] 단추용
+  }
   syncSearchNav();
   $$('.nav[data-nav="notifs"] .badge').forEach(b => {
     b.hidden = !S.unread;
@@ -9936,6 +10205,7 @@ function liveStart() {
     try { m = JSON.parse(e.data); } catch (x) { return; }
     if (m.t === 'ok') {
       LIVE.on = true;
+      outKick();
       LIVE.tries = 0;
       clearInterval(LIVE.ping);
       LIVE.ping = setInterval(() => { if (LIVE.on && !document.hidden) { try { ws.send('ping'); } catch (x) { /* noop */ } } }, 30000);
@@ -10223,6 +10493,7 @@ function loadBootstrap(r, merge) {
   if (!merge) { S.posts.clear(); S.kids.clear(); }
   ingest(r.posts);
   S.home = { ids: r.posts.map(p => p.id), hasMore: r.hasMore, loading: false, loaded: true };
+  outboxKeep();
   const saved = store.get(K.notifRead(S.me.id));
   S.notifRead = saved == null ? S.lastId : Number(saved);
   if (saved == null) store.set(K.notifRead(S.me.id), S.notifRead);
@@ -10309,6 +10580,8 @@ async function boot(isNew, refresh) {
   else {
     openBootHash(hash);
     takePendingOpen();
+    outboxStart();
+    takeShare();
   }
   schedulePoll(500);
   liveStart();
@@ -10360,6 +10633,7 @@ function writeSnap() {
     me: S.me, users: Array.from(S.users.values()), aus: Array.from(S.aus.values()),
     cfg: (() => { const c = Object.assign({}, CFG); delete c.openPost; delete c.publicRef; return c; })(), theme: S.theme, themeV: S.themeV,
     code: PLUG.list.map(pl => ({ id: pl.id, on: !PLUG.off.has(pl.id) })),
+    media: S.media || null, // 끊긴 채 열어도 사진을 붙여 쓸 수 있게
     rev: S.rev, lastId: S.lastId, now: now(), hasMore: S.home.hasMore || S.home.ids.length > ids.length,
     posts: ids.map(id => S.posts.get(id)).filter(Boolean),
     pins: Array.from(S.pins || []), // 프로필에 고정한 글(몇 개뿐)
@@ -10404,6 +10678,8 @@ function showFromSnap(s) {
   S.view = null;
   openBootHash(hash);
   takePendingOpen();
+  outboxStart();
+  takeShare();
 }
 /** 처음 열 때: 홈을 깔고, 알림·주소로 바로 들어온 글이면 그 위에 엽니다(뒤로 가기 → 홈).
  *  새로 고침이면 이 칸 그대로 그 화면만(기록 칸이 늘지 않게) */
@@ -10426,6 +10702,12 @@ function showAuth() {
 }
 
 function logoutLocal() {
+  clearTimeout(OUT.timer);
+  OUT.q = []; // 기기에 보관한 글은 남아, 다시 로그인하면 이어서 보냅니다
+  OUT.uid = 0;
+  swToken = '';
+  setSwMeta('auth', null);
+  setAppCount(0);
   clearTimeout(S.pollTimer);
   liveStop();
   clearSnap();
@@ -10453,8 +10735,10 @@ function expired() {
   toast('로그인이 만료되었습니다. 다시 로그인해 주세요.');
 }
 async function logout() {
-  const ok = await confirmBox('이 기기에서 로그아웃하시겠습니까?', '로그아웃');
+  const left = OUT.q.slice();
+  const ok = await confirmBox((left.length ? `아직 보내지 못한 글 ${left.length}개가 삭제됩니다. ` : '') + '이 기기에서 로그아웃하시겠습니까?', '로그아웃');
   if (!ok) return;
+  left.forEach(forgetTemp);
   const t = S.token;
   // 이 기기의 앱 알림도 끕니다(다른 사람이 이 기기로 로그인해도 내 알림이 오지 않게)
   if (pushSupported()) await disablePush(null, true);
@@ -10616,6 +10900,7 @@ function onAct(act, el) {
     case 'pin': return togglePin(id);
     case 'notif-hide': return hideNotif(id);
     case 'like': return toggleLike(id);
+    case 'unsend': return unsend(id);
     case 'post-menu': return openPostMenu(el, id);
     case 'copy-post': { const p = S.posts.get(id); return p && copyText(plainText(splitCw(p).body).trim(), null, '글을 복사했습니다.'); }
     case 'npc-new': return openNpcEditor(0);

@@ -213,3 +213,12 @@ CREATE TABLE IF NOT EXISTS app_codes (
   challenge TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+
+-- 글을 보낼 때 브라우저가 붙인 표: 답을 못 받아 같은 글을 다시 보내도 한 번만 올라가게(60일 뒤 정리)
+CREATE TABLE IF NOT EXISTS post_nonces (
+  user_id INTEGER NOT NULL,
+  nonce TEXT NOT NULL,
+  post_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, nonce)
+) WITHOUT ROWID;

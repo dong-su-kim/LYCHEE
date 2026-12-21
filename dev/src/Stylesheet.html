@@ -391,6 +391,45 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .post-actions .pa-end { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 /* 좁은 휴대폰·큰 글자: 단추 사이를 좁혀 한 줄에 들어가게(그래도 넘치면 오른쪽 묶음만 다음 줄) */
 @media (max-width: 420px) { .post-actions { margin-left: -5px; } .post-actions .link-btn { padding-left: 5px; padding-right: 5px; } }
+.pa-wide { display: contents; }
+.pa-dots { display: none; }
+.bm-btn svg { display: none; }
+@media (max-width: 720px) {
+  /* 휴대폰: 자주 쓰는 것만 두고 나머지는 ⋯ 안으로. 단추마다 손가락에 맞는 크기(높이 44px) */
+  .post-actions { flex-wrap: nowrap; gap: 0; margin: 0 -8px -6px -8px; }
+  .post-actions .link-btn { min-height: 44px; padding: 0 8px; }
+  .post-actions .pa-end { gap: 0; }
+  .post-actions .pa-end .link-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; }
+  .post-actions .pa-end svg { width: 19px; height: 19px; }
+  .post-actions .pa-end .like-btn svg { width: 18px; height: 18px; }
+  .post-actions .edited { margin-left: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .post-actions .pa-wide { display: none; }
+  .post-actions .bm-btn svg { display: block; }
+  .post-actions .bm-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .post-actions .todo-x { width: 44px; height: 44px; margin: 0; }
+}
+.post-menu .pm-snip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.post-menu .is-danger, .post-menu .is-danger svg { color: var(--danger); }
+/* 손가락으로 쓰는 화면: 누르는 순간 반응이 보이고, 누른 뒤 강조가 남지 않게 */
+@media (hover: none) {
+  a, button, .post { -webkit-tap-highlight-color: transparent; }
+  .post:hover { background: none; }
+  .post.is-mention:hover { background: color-mix(in srgb, var(--c) 6%, var(--surface)); }
+  .post.is-focus:hover { background: color-mix(in srgb, var(--c) 9%, var(--surface)); }
+  .link-btn:hover { background: none; color: var(--muted); }
+  .link-btn:active, .icon-btn:active, .btn:active, .au-menu-acts button:active, .menu-list button:active { background: var(--sunk); }
+  .post:not(.is-deleted):active:not(:has(button:active, a:active)) { background: color-mix(in srgb, var(--sunk) 70%, var(--surface)); }
+  .tabbar .nav:active svg { transform: scale(.88); }
+}
+/* 당겨서 새로 받기 */
+.pull { position: fixed; z-index: 5; top: calc(env(safe-area-inset-top) + 14px); left: 50%; width: 36px; height: 36px; margin-left: -18px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--surface); box-shadow: 0 2px 10px rgba(0, 0, 0, .18); transform: translateY(var(--pull, 0px)); opacity: min(1, calc(var(--pull, 0px) / 40px)); pointer-events: none; }
+.pull:not(.is-busy) { transition: opacity .15s; }
+.pull i { width: 18px; height: 18px; border-radius: 50%; border: 2.4px solid var(--rule); border-top-color: var(--muted); transform: rotate(calc(var(--pull, 0px) / 1px * 4deg)); }
+.pull.is-ready i { border-top-color: var(--accent); }
+.pull.is-busy i { border-top-color: var(--accent); animation: pull-spin .7s linear infinite; }
+@keyframes pull-spin { to { transform: rotate(360deg); } }
+@media (max-width: 720px) { html { overscroll-behavior-y: contain; } } /* 브라우저의 당겨서 새로 고침(화면 전체를 다시 엶) 대신 */
 .post.is-deleted { cursor: default; }
 .post.is-deleted .gone { margin: 10px 0 8px; color: var(--faint); font-size: 0.9333rem; }
 .post.is-deleted:hover { background: none; }
@@ -826,7 +865,7 @@ button.persona-chip { cursor: pointer; }
 .au-menu.is-sheet .au-opt { min-height: 64px; padding: 8px 12px; border-radius: calc(10px * var(--round)); }
 .au-menu.is-sheet .au-opt .av { --size: 40px; }
 .au-menu.is-sheet .au-menu-acts { flex-direction: column; }
-.au-menu.is-sheet .au-menu-acts button { height: 52px; padding: 0 12px; font-size: 1rem; gap: 12px; }
+.au-menu.is-sheet .au-menu-acts button { flex: none; height: 52px; padding: 0 12px; font-size: 1rem; gap: 12px; }
 .au-menu.is-sheet .au-menu-acts svg { width: 20px; height: 20px; }
 @media (max-width: 720px) {
   /* 휴대폰 새 글 창: 위쪽에 이미지가 든 넓은 모습 줄, 입력칸은 그 아래 꽉 차게 */
@@ -1013,19 +1052,20 @@ button.msg-reply:hover .msg-reply-text { color: var(--ink); }
 .composer.is-drop { outline: 2px dashed var(--accent); outline-offset: -4px; border-radius: calc(12px * var(--round)); }
 
 /* 크게 보기 */
-.lightbox { position: fixed; inset: 0; z-index: 45; background: rgb(12 9 11 / .94); }
+.lightbox { position: fixed; inset: 0; z-index: 45; background: rgb(12 9 11 / calc(.94 * var(--lb-dim, 1))); touch-action: none; }
+.lb-save { position: absolute; top: 12px; left: 12px; z-index: 1; min-width: 60px; height: 44px; padding: 0 16px; border-radius: var(--pill); border: 0; background: rgb(60 55 58 / .72); color: #fff; font-size: 0.9rem; }
 .lb-fig { box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 60px 72px 64px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .lb-fig img { max-width: 100%; max-height: calc(100% - 8px); min-height: 0; object-fit: contain; border-radius: calc(4px * var(--round)); }
 .lb-fig figcaption { margin-top: 12px; max-width: 680px; color: #eee; font-size: 0.9333rem; line-height: 1.6; text-align: center; white-space: pre-wrap; }
 .lightbox.is-av .lb-fig img { width: min(100%, 480px); height: auto; background: color-mix(in srgb, var(--c, #8a879c) 20%, var(--surface)); } /* 투명 배경 이미지는 아바타와 같은 바탕 위에 */ /* 작은 프로필 이미지도 알아볼 만한 크기로 */
-.lb-close { position: absolute; top: 12px; right: 12px; z-index: 1; width: 44px; height: 44px; border-radius: calc(50% * var(--round)); border: 0; background: rgb(255 255 255 / .12); color: #fff; font-size: 18px; }
+.lb-close { position: absolute; top: 12px; right: 12px; z-index: 1; width: 44px; height: 44px; border-radius: calc(50% * var(--round)); border: 0; background: rgb(60 55 58 / .72); color: #fff; font-size: 18px; }
 .lb-nav { position: absolute; top: 50%; z-index: 1; transform: translateY(-50%); width: 48px; height: 64px; border: 0; border-radius: calc(12px * var(--round));
   background: rgb(255 255 255 / .1); color: #fff; font-size: 34px; line-height: 1; }
 .lb-prev { left: 12px; }
 .lb-next { right: 12px; }
-.lb-close:hover, .lb-nav:hover { background: rgb(255 255 255 / .22); }
-.lb-close:focus-visible, .lb-nav:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.lb-save:hover, .lb-close:hover, .lb-nav:hover { background: rgb(255 255 255 / .22); }
+.lb-save:focus-visible, .lb-close:focus-visible, .lb-nav:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .lb-count { position: absolute; left: 0; right: 0; bottom: 18px; margin: 0; text-align: center; color: #cfcfcf; font-size: 0.8667rem; }
 @media (max-width: 640px) {
   .lb-fig { padding: 60px 6px 56px; }

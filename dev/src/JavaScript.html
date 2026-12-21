@@ -591,12 +591,13 @@ function openLightbox(items, start, opts) {
   lb.setAttribute('aria-modal', 'true');
   lb.setAttribute('aria-label', '이미지 보기');
   const many = items.length > 1;
-  lb.innerHTML = `<button type="button" class="lb-close" aria-label="닫기">✕</button>
+  lb.innerHTML = `<button type="button" class="lb-save">저장</button><button type="button" class="lb-close" aria-label="닫기">✕</button>
     ${many ? '<button type="button" class="lb-nav lb-prev" aria-label="이전 이미지">‹</button><button type="button" class="lb-nav lb-next" aria-label="다음 이미지">›</button>' : ''}
     <figure class="lb-fig"><img alt="" referrerpolicy="no-referrer"><figcaption hidden></figcaption></figure>
     ${many ? '<p class="lb-count" aria-live="polite"></p>' : ''}`;
   const img = $('img', lb), cap = $('figcaption', lb), cnt = $('.lb-count', lb);
   const show = () => {
+    zoom.reset();
     img.src = items[i].src;
     img.alt = items[i].alt;
     cap.textContent = items[i].alt;
@@ -604,6 +605,7 @@ function openLightbox(items, start, opts) {
     if (cnt) cnt.textContent = `${i + 1} / ${items.length}`;
   };
   const step = d => { i = (i + d + items.length) % items.length; show(); };
+  $('.lb-save', lb).addEventListener('click', e => saveLbImage(e.currentTarget, items[i], i));
   const close = () => {
     dropLayer(close);
     lb.remove();
@@ -629,20 +631,135 @@ function openLightbox(items, start, opts) {
     if (e.target.closest('.lb-next')) return step(1);
     if (e.target === lb || e.target.classList.contains('lb-fig')) close(); // 바깥(어두운 곳)을 누르면 닫기
   });
-  // 휴대폰: 옆으로 밀어 넘기기
-  let sx = null;
-  lb.addEventListener('touchstart', e => { sx = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
-  lb.addEventListener('touchend', e => {
-    if (sx == null || !many) return;
-    const dx = e.changedTouches[0].clientX - sx;
-    if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
-    sx = null;
-  });
+  // 휴대폰: 옆으로 밀어 넘기기, 아래로 밀어 닫기, 두 손가락·두 번 눌러 확대, 확대했을 때는 끌어서 옮기기
+  const zoom = lbGestures(lb, img, { step: d => { if (many) step(d); }, close });
   document.addEventListener('keydown', onKey, true);
   document.body.appendChild(lb);
   document.body.style.overflow = 'hidden';
   show();
   $('.lb-close', lb).focus();
+}
+/** 크게 보기의 손동작. 돌려주는 reset()은 사진을 넘길 때 원래 크기로 */
+function lbGestures(lb, img, on) {
+  let k = 1, x = 0, y = 0;      // 배율과 옮긴 거리(화면 픽셀)
+  let g = null;                 // 지금 하는 손동작
+  let lastTap = 0;
+  const paint = smooth => {
+    img.style.transition = smooth ? 'transform .2s ease' : 'none';
+    img.style.transform = k === 1 && !x && !y ? '' : `translate(${x}px, ${y}px) scale(${k})`;
+  };
+  // 확대한 사진이 화면 밖으로 달아나지 않게
+  const clamp = () => {
+    const mx = Math.max(0, (img.offsetWidth * k - lb.clientWidth) / 2), my = Math.max(0, (img.offsetHeight * k - lb.clientHeight) / 2);
+    x = Math.max(-mx, Math.min(mx, x));
+    y = Math.max(-my, Math.min(my, y));
+  };
+  const reset = smooth => { k = 1; x = 0; y = 0; g = null; lb.style.removeProperty('--lb-dim'); paint(smooth === true); };
+  /** (cx, cy) 아래의 점이 제자리에 있도록 배율을 nk로 */
+  const zoomAt = (nk, cx, cy) => {
+    const r = img.getBoundingClientRect();
+    const ox = cx - (r.left + r.width / 2), oy = cy - (r.top + r.height / 2);
+    x += ox * (1 - nk / k);
+    y += oy * (1 - nk / k);
+    k = nk;
+  };
+  const mid = t => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) });
+  lb.addEventListener('touchstart', e => {
+    const t = e.touches;
+    if (t.length === 1 && e.target.closest('.lb-close, .lb-save')) { g = null; return; }
+    if (t.length === 2) { const m = mid(t); g = { type: 'pinch', d: Math.max(1, m.d), k, mx: m.x, my: m.y }; } else if (t.length === 1) g = { type: k > 1 ? 'pan' : 'swipe', sx: t[0].clientX, sy: t[0].clientY, x, y, dx: 0, dy: 0 };
+    else g = null;
+  }, { passive: true });
+  lb.addEventListener('touchmove', e => {
+    if (!g) return;
+    if (e.cancelable) e.preventDefault(); // 화면 전체가 확대되거나 밀리지 않게
+    const t = e.touches;
+    if (g.type === 'pinch' && t.length === 2) {
+      const m = mid(t);
+      zoomAt(Math.max(1, Math.min(6, g.k * m.d / g.d)), m.x, m.y);
+      x += m.x - g.mx; y += m.y - g.my;
+      g.mx = m.x; g.my = m.y;
+      clamp();
+      paint();
+      return;
+    }
+    if (g.type === 'pinch') return;
+    g.dx = t[0].clientX - g.sx;
+    g.dy = t[0].clientY - g.sy;
+    if (g.type === 'pan') { x = g.x + g.dx; y = g.y + g.dy; clamp(); paint(); return; }
+    if (!g.axis && Math.hypot(g.dx, g.dy) > 10) g.axis = Math.abs(g.dx) > Math.abs(g.dy) ? 'x' : 'y';
+    x = g.axis === 'x' ? g.dx : 0;
+    y = g.axis === 'y' ? Math.max(0, g.dy) : 0;
+    if (g.axis === 'y') lb.style.setProperty('--lb-dim', String(Math.max(0.35, 1 - y / 500)));
+    paint();
+  }, { passive: false });
+  const end = e => {
+    if (!g) return;
+    if (e.touches.length) { // 두 손가락 중 하나만 뗌: 남은 손가락으로 이어서 옮기기
+      const t = e.touches[0];
+      g = k > 1 ? { type: 'pan', sx: t.clientX, sy: t.clientY, x, y, dx: 0, dy: 0 } : null;
+      if (!g) reset(true);
+      return;
+    }
+    const was = g;
+    g = null;
+    if (was.type === 'pinch') { if (k < 1.05) reset(true); return; }
+    const moved = Math.hypot(was.dx, was.dy) > 10;
+    if (was.type === 'swipe' && moved) {
+      if (was.axis === 'y' && was.dy > 90) { on.close(); return; }
+      reset(true);
+      if (was.axis === 'x' && Math.abs(was.dx) > 50) on.step(was.dx < 0 ? 1 : -1);
+      return;
+    }
+    if (moved || e.target !== img) { lastTap = 0; return; }
+    if (Date.now() - lastTap < 320) {
+      lastTap = 0;
+      if (k > 1) reset(true); else { zoomAt(2.5, was.sx, was.sy); clamp(); paint(true); }
+    } else lastTap = Date.now();
+  };
+  lb.addEventListener('touchend', end);
+  lb.addEventListener('touchcancel', () => { g = null; if (k <= 1) reset(true); });
+  return { reset };
+}
+/** 크게 보던 이미지를 이 기기에 저장 */
+async function saveLbImage(btn, item, i) {
+  btn.disabled = true;
+  try {
+    if (!btn.blob || btn.blobSrc !== item.src) {
+      btn.textContent = '받는 중…';
+      const r = await imageFile(item.src);
+      btn.blob = new Blob([r.data], { type: 'image/' + (r.ext === 'jpg' ? 'jpeg' : r.ext) });
+      btn.blobName = `${safeName(siteTitle())} ${fileStamp()}-${i + 1}.${r.ext}`;
+      btn.blobSrc = item.src;
+    }
+    await giveFiles([new File([btn.blob], btn.blobName, { type: btn.blob.type })], !platform().ios);
+  } catch (e) {
+    // 다른 곳에 있는 프로필 이미지처럼 직접 받을 수 없으면 새 창으로 열어 브라우저에서 저장하게
+    window.open(item.src, '_blank', 'noopener');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '저장';
+  }
+}
+/** 화면에 보이는 이미지 주소의 파일. 이 사이트 서버의 것은 바로, 드라이브는 서버가 대신(CF판) */
+async function imageFile(src) {
+  let r2 = '';
+  try { const u = new URL(src, location.href); if (CF && u.origin === new URL(API_BASE).origin && u.pathname.indexOf('/media/') === 0) r2 = 'r2:' + u.pathname.slice(7); } catch (e) { /* 아래에서 처리 */ }
+  if (CF && (r2 || /^https:\/\/lh3\.googleusercontent\.com\//.test(src))) return fetchMediaBytes({ u: r2 || src });
+  const r = await fetch(src, { credentials: 'omit' });
+  const type = (r.headers.get('content-type') || '').toLowerCase();
+  if (!r.ok || !/^image\//.test(type)) throw new Error('HTTP ' + r.status);
+  return { data: new Uint8Array(await r.arrayBuffer()), ext: /png/.test(type) ? 'png' : /gif/.test(type) ? 'gif' : /webp/.test(type) ? 'webp' : 'jpg' };
+}
+/** 파일을 기기의 공유 창으로(아이폰은 여기의 [이미지 저장]이 사진 앱으로 감). 공유할 수 없거나 save면 내려받기 */
+async function giveFiles(files, save) {
+  if (!save && navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files }); return; } catch (e) {
+      if (e && e.name === 'AbortError') return; // 공유 창을 닫음
+      if (e && e.name === 'NotAllowedError') { toast('준비되었습니다. 한 번 더 눌러 주세요.'); return; } // 받는 사이 누른 효력이 끝남
+    }
+  }
+  for (const f of files) { downloadBlob(f.name, f); if (files.length > 1) await new Promise(r => setTimeout(r, 400)); }
 }
 
 // 글쓰기 칸: 이미지 고르기·붙여넣기·끌어 놓기 → 줄여서 바로 올리고, 글을 올릴 때 주소만 함께 보냅니다
@@ -911,11 +1028,14 @@ function postHTML(p, ctx) {
         <span class="pa-end">
         ${likeBtnHTML(p)}
         ${bookmarkBtnHTML(p)}
+        <span class="pa-wide">
         ${p.id ? `<button type="button" class="link-btn" data-act="share" data-id="${p.id}">공유</button>` : ''}
         ${pinBtnHTML(p, ctx)}
         ${mine ? `<button type="button" class="link-btn" data-act="edit" data-id="${p.id}">수정</button><button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${isMyBot(p) ? `<button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${ctx.notif ? `<button type="button" class="link-btn" data-act="notif-hide" data-id="${p.id}">알림 삭제</button>` : ''}
+        </span>
+        ${p.id ? `<button type="button" class="link-btn pa-dots" data-act="post-menu" data-id="${p.id}" aria-haspopup="dialog" aria-label="더 보기"><svg aria-hidden="true"><use href="#i-dots"/></svg></button>` : ''}
         ${ctx.todo ? `<button type="button" class="todo-x" data-act="todo-done" data-id="${p.id}" aria-label="대기열에서 빼기" title="대기열에서 빼기">×</button>` : ''}
         </span>
       </footer>
@@ -3705,15 +3825,34 @@ async function toggleLike(id, want) {
   }
 }
 
+// ───────────── 글 메뉴(⋯, 휴대폰 폭) ─────────────
+// 넓은 화면에서 글 아래에 늘어놓는 단추(.pa-wide)를 휴대폰에서는 아래에서 올라오는 목록 하나로 모읍니다.
+// 그 글에 실제로 있는 단추를 읽어서 만들므로, 넓은 화면과 할 수 있는 일이 늘 같습니다
+const POST_MENU_ICON = { share: 'i-link', pin: 'i-tack', edit: 'i-pen', delete: 'i-trash', 'notif-hide': 'i-bell' };
+function openPostMenu(btn, id) {
+  const p = S.posts.get(id);
+  const post = btn.closest('.post');
+  if (!p || !post) return;
+  const item = (act, label, icon) => `<button type="button" data-act="${act}" data-id="${id}"${act === 'delete' ? ' class="is-danger"' : ''}><svg aria-hidden="true"><use href="#${icon}"/></svg>${esc(label)}</button>`;
+  const acts = $$('.pa-wide [data-act]', post).map(b => item(b.dataset.act, b.textContent.trim(), POST_MENU_ICON[b.dataset.act] || 'i-dots'));
+  const text = splitCw(p).body.trim();
+  if (text) acts.unshift(item('copy-post', '글 복사', 'i-copy'));
+  const who = persona(p.userId, p.au).displayName;
+  const el = openChipMenu(btn, `<div class="au-menu-head"><b id="pm-title">${esc(who)} 님의 글</b>${text ? `<span class="pm-snip">${esc(plainText(text).replace(/\s+/g, ' ').slice(0, 60))}</span>` : ''}</div><div class="au-menu-acts">${acts.join('')}</div>`,
+    'pm-title', e => { if (e.target.closest('[data-act]')) closeAuMenu(); }, 'post-menu'); // 누른 일은 화면 공통 처리(onAct)가 이어서 합니다
+  const first = $('.au-menu-acts button', el);
+  if (first) first.focus({ preventScroll: true });
+}
+
 // ───────────── 북마크 ─────────────
 function bookmarkBtnHTML(p) {
   if (!S.me || !p.id || p.pending || p.deleted || (p.id >= ARCH_BASE() && !CFG.importFeed)) return '';
   const on = !!(S.bookmarks && S.bookmarks.has(p.id));
-  return `<button type="button" class="link-btn bm-btn" data-act="bookmark" data-id="${p.id}" aria-pressed="${on}">${on ? '북마크 해제' : '북마크'}</button>`;
+  return `<button type="button" class="link-btn bm-btn" data-act="bookmark" data-id="${p.id}" aria-pressed="${on}"><svg aria-hidden="true"><use href="#i-bookmark${on ? '-on' : ''}"/></svg><span>${on ? '북마크 해제' : '북마크'}</span></button>`;
 }
 function paintBookmark(id) {
   const on = S.bookmarks.has(id);
-  $$(`[data-act="bookmark"][data-id="${id}"]`).forEach(b => { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '북마크 해제' : '북마크'; });
+  $$(`[data-act="bookmark"][data-id="${id}"]`).forEach(b => { b.setAttribute('aria-pressed', String(on)); const t = $('span', b), u = $('use', b); if (t) t.textContent = on ? '북마크 해제' : '북마크'; if (u) u.setAttribute('href', on ? '#i-bookmark-on' : '#i-bookmark'); });
 }
 // ───────────── 프로필에 고정한 글(메인트) ─────────────
 const PIN_MAX = 5;
@@ -10212,6 +10351,8 @@ function onAct(act, el) {
     case 'pin': return togglePin(id);
     case 'notif-hide': return hideNotif(id);
     case 'like': return toggleLike(id);
+    case 'post-menu': return openPostMenu(el, id);
+    case 'copy-post': { const p = S.posts.get(id); return p && copyText(plainText(splitCw(p).body).trim(), null, '글을 복사했습니다.'); }
     case 'npc-new': return openNpcEditor(0);
     case 'sched-edit': return schedAction('edit', id);
     case 'sched-now': return schedAction('now', id);
@@ -10296,6 +10437,62 @@ function onAct(act, el) {
     case 'notify-test': return testNotify(el);
   }
 }
+
+// ───────────── 당겨서 새로 받기(휴대폰) ─────────────
+const PULL_VIEWS = ['home', 'notifs', 'profile', 'bookmarks', 'thread'];
+const PULL_AT = 70;
+let pull = null;
+function pullEl() {
+  let el = $('#pull');
+  if (!el) {
+    document.body.insertAdjacentHTML('beforeend', '<div id="pull" class="pull" aria-hidden="true"><i></i></div>');
+    el = $('#pull');
+  }
+  return el;
+}
+async function refreshView() {
+  const v = S.view;
+  // 바뀐 글 받기. 이미 확인하는 중이면 끝난 뒤 한 번 더 받도록 표시됩니다
+  for (let i = 0; i < 20 && S.polling; i++) await new Promise(r => setTimeout(r, 100));
+  await poll();
+  if (S.pollFails) { toast('서버에 연결하지 못했습니다. 잠시 후 다시 시도하세요.'); return; }
+  if (S.view === v && ['notifs', 'profile', 'bookmarks'].indexOf(v.name) >= 0) go(v.name, v.params, { replace: true, restore: true, noHistory: true });
+}
+document.addEventListener('touchstart', e => {
+  pull = null;
+  if (!S.me || !S.view || PULL_VIEWS.indexOf(S.view.name) < 0 || window.scrollY > 0 || e.touches.length !== 1 || !narrow()) return;
+  if (!e.target.closest('#view, .topbar') || e.target.closest('textarea, input, .thread-dock')) return;
+  pull = { x: e.touches[0].clientX, y: e.touches[0].clientY, d: 0 };
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!pull || pull.busy) return;
+  const dx = e.touches[0].clientX - pull.x, dy = e.touches[0].clientY - pull.y;
+  if (!pull.on) {
+    if (Math.hypot(dx, dy) < 8) return;
+    if (dy <= Math.abs(dx) || window.scrollY > 0) { pull = null; return; }
+    pull.on = true;
+  }
+  pull.d = Math.max(0, Math.min(110, dy * 0.5));
+  const el = pullEl();
+  el.classList.remove('is-busy');
+  el.classList.toggle('is-ready', pull.d >= PULL_AT);
+  el.style.setProperty('--pull', pull.d + 'px');
+}, { passive: true });
+['touchend', 'touchcancel'].forEach(t => document.addEventListener(t, async e => {
+  const p = pull;
+  if (!p || !p.on || p.busy) return;
+  const el = pullEl();
+  if (e.type === 'touchend' && p.d >= PULL_AT) {
+    p.busy = true;
+    el.classList.add('is-busy');
+    el.style.setProperty('--pull', '56px');
+    await Promise.all([refreshView(), new Promise(r => setTimeout(r, 450))]);
+  }
+  if (pull && pull !== p) return; // 그사이 새로 당기는 중
+  pull = null;
+  el.classList.remove('is-busy', 'is-ready');
+  el.style.setProperty('--pull', '0px');
+}, { passive: true }));
 
 // 사람이 화면을 움직이기 시작하면 되찾던 자리는 잊습니다
 ['touchstart', 'wheel', 'keydown'].forEach(t => window.addEventListener(t, () => { S.want = null; }, { passive: true, capture: true }));

@@ -83,6 +83,7 @@ export function publicConfig(c, storedSite) {
     postEvent: true, // 타래 첫 글의 장소·날짜(연표)
     schedule: true, // 예약 글
     search: true, // 글 검색(search.js)
+    savedCopy: true, // 보관한 타래 오프라인 저장(apiSavedIndex·apiSavedCopy)
     sendOnce: true, // 같은 표(nonce)로 다시 보낸 글은 한 번만 올림(apiCreatePost의 마지막 칸)
     backend: 'cf', live: true, pwIt: C.pwIterations,
   };
@@ -479,11 +480,10 @@ export async function apiSaveThread(c, token, postId, on) {
   return { rootId: root, on: true };
 }
 
-/**
- * 보관함 목록. order: 'saved'(최근 보관한 순) | 'desc'(최근에 글이 달린 순) | 'asc'(오래된 타래부터). au: 구분(타래 첫 글 기준)
- * 타래마다 첫 글(지워졌으면 남은 글 중 가장 먼저 쓴 글)과 글 수·기간·쓴 사람
- */
-export async function apiSavedThreads(c, token, offset, order, au) {
+/** 제목·메모가 바뀌면 달라지는 표(암호문의 끝자락) */
+function noteMark(n) { return n ? '.' + String(n.title).slice(-6) + '.' + String(n.memo).slice(-6) : ''; }
+/** 내가 보관한 타래마다 글 수·기간·쓴 사람·구분·표(fp), 그리고 제목·메모(암호문) */
+async function savedInfo(c, token) {
   const env = c.env;
   const me = await auth(c, token, th => [q(env, `SELECT t.root_id AS saved, t.created_at AS at, t.title, t.memo, p.root_id AS root FROM sessions s
     JOIN thread_saves t ON t.user_id = s.user_id LEFT JOIN posts p ON p.id = t.root_id WHERE s.token_hash = ?`, th)]);
@@ -506,7 +506,7 @@ export async function apiSavedThreads(c, token, offset, order, au) {
   const info = new Map();
   if (savedAt.size) {
     // 타래마다 글 수·기간·쓴 사람·구분(첫 글 기준)을 한 번에. 쓴 사람: NPC로 쓴 글은 빼고(쓴 멤버가 드러나지 않게), 바깥 계정하고만 나눈 남의 DM도 빼고
-    const st = await all(env, `SELECT p.root_id, COUNT(*) AS n, MIN(p.created_at) AS a, MAX(p.created_at) AS b,
+    const st = await all(env, `SELECT p.root_id, COUNT(*) AS n, MAX(p.rev) AS rv, MIN(p.created_at) AS a, MAX(p.created_at) AS b,
         GROUP_CONCAT(DISTINCT CASE WHEN p.npc = 0 THEN p.user_id END) AS u, (SELECT h.au FROM posts h WHERE h.id = p.root_id) AS au
       FROM posts p WHERE p.root_id IN (${SAVED_ROOTS_OF}) AND p.deleted = 0 AND ${VISIBLE_SQL('p.')} GROUP BY p.root_id`, me.id, me.id, me.id);
     st.forEach(x => {
@@ -516,10 +516,20 @@ export async function apiSavedThreads(c, token, offset, order, au) {
         rootId: root, count: Number(x.n) || 0, firstAt: Number(x.a) || 0, lastAt: Number(x.b) || 0,
         userIds: String(x.u || '').split(',').filter(Boolean).map(Number).sort((a, b) => a - b),
         au: Number(x.au) || 0, savedAt: savedAt.get(root) || 0,
+        fp: Number(x.rv) + '.' + Number(x.n) + noteMark(noteOf.get(root)), // 타래의 글이 바뀌면 달라지는 표(오프라인 저장이 다시 받을 타래를 고를 때)
       });
     });
   }
-  let list = Array.from(info.values()); // 남은 글이 하나도 없는 타래는 빼고
+  return { me, info, noteOf }; // 남은 글이 하나도 없는 타래는 빠짐
+}
+/**
+ * 보관함 목록. order: 'saved'(최근 보관한 순) | 'desc'(최근에 글이 달린 순) | 'asc'(오래된 타래부터). au: 구분(타래 첫 글 기준)
+ * 타래마다 첫 글(지워졌으면 남은 글 중 가장 먼저 쓴 글)과 글 수·기간·쓴 사람
+ */
+export async function apiSavedThreads(c, token, offset, order, au) {
+  const env = c.env;
+  const { me, info, noteOf } = await savedInfo(c, token);
+  let list = Array.from(info.values(), t => { const o = Object.assign({}, t); delete o.fp; return o; });
   const res = { threads: [], total: 0, saved: list.length, nextOffset: 0 };
   if (isAuArg(au)) { const want = Number(au) || 0; list = list.filter(t => t.au === want); }
   if (order === 'asc') list.sort((a, b) => a.firstAt - b.firstAt || a.rootId - b.rootId);
@@ -646,13 +656,8 @@ export async function apiImportCount(c, token) {
   return { posts: Number(r.n) || 0, mine: Number(r.mine) || 0 };
 }
 
-export async function apiThread(c, token, postId) {
-  postId = Number(postId) || 0;
-  await auth(c, token, [q(c.env, 'SELECT * FROM posts WHERE root_id = (SELECT root_id FROM posts WHERE id = ?) ORDER BY created_at, id', postId)]);
-  const rows = c.extra[0].filter(r => !hiddenFor(r, c.me.id)); // 바깥 계정하고만 나눈 남의 DM은 빼고
-  const focus = rows.find(r => Number(r.id) === postId);
-  if (!focus) throw new Error('글을 찾을 수 없습니다.');
-  const rootId = Number(focus.root_id) || postId;
+/** 타래 화면에 보낼 글(한 타래의 줄, 쓴 순서) */
+function threadRows(rows) {
   // 지운 글은 그 아래에 아직 남은 답글이 있을 때만 '삭제된 글' 자리로 남깁니다(타래가 끊기지 않게)
   const parentOf = new Map(rows.map(r => [Number(r.id), Number(r.reply_to) || 0]));
   const needed = new Set();
@@ -660,8 +665,49 @@ export async function apiThread(c, token, postId) {
     if (Number(r.deleted)) return;
     for (let up = parentOf.get(Number(r.id)), guard = 0; up && !needed.has(up) && guard < 10000; up = parentOf.get(up), guard++) needed.add(up);
   });
-  const keep = rows.filter(r => !Number(r.deleted) || needed.has(Number(r.id)));
-  const posts = await decoratePosts(c, await rowsToPosts(c.env, keep));
+  return rows.filter(r => !Number(r.deleted) || needed.has(Number(r.id)));
+}
+// ───── 오프라인 저장: 브라우저가 보관한 타래를 기기에 받아 둡니다 ─────
+const OFF_ROOTS = 20, OFF_POSTS = 150; // 한 번에 보낼 타래·글 수(첫 타래는 길어도 통째로)
+/** 보관한 타래마다 지금의 표(fp). 기기에 있는 것과 다르거나 없는 타래만 apiSavedCopy로 받습니다 */
+export async function apiSavedIndex(c, token) {
+  const { info } = await savedInfo(c, token);
+  return { threads: Array.from(info.values(), t => [t.rootId, t.fp, t.count, t.savedAt]) };
+}
+/** 고른 타래(보관한 것만)의 글 전부와 목록 정보. 다 담지 못한 타래는 rest로 돌려주므로 이어서 부릅니다 */
+export async function apiSavedCopy(c, token, roots) {
+  const env = c.env;
+  const want = [...new Set((Array.isArray(roots) ? roots : []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))].slice(0, 200);
+  const { me, info, noteOf } = await savedInfo(c, token);
+  const list = want.filter(r => info.has(r));
+  const pick = [];
+  let n = 0;
+  for (const r of list) {
+    const k = info.get(r).count;
+    if (pick.length && (pick.length >= OFF_ROOTS || n + k > OFF_POSTS)) break;
+    pick.push(r);
+    n += k;
+  }
+  const out = { threads: [], gone: want.filter(r => !info.has(r)), rest: list.slice(pick.length) };
+  if (!pick.length) return out;
+  const rows = (await all(env, `SELECT * FROM posts WHERE root_id IN (${pick.map(() => '?').join(',')}) ORDER BY created_at, id`, ...pick)).filter(r => !hiddenFor(r, me.id));
+  const of = new Map(pick.map(r => [r, []]));
+  rows.forEach(r => of.get(Number(r.root_id)).push(r));
+  const posts = await decoratePosts(c, await rowsToPosts(env, pick.flatMap(r => threadRows(of.get(r)))));
+  for (const r of pick) {
+    out.threads.push(Object.assign({}, info.get(r), await openNote(env, me.id, noteOf.get(r)), { posts: posts.filter(p => (p.rootId || p.id) === r) }));
+  }
+  return out;
+}
+
+export async function apiThread(c, token, postId) {
+  postId = Number(postId) || 0;
+  await auth(c, token, [q(c.env, 'SELECT * FROM posts WHERE root_id = (SELECT root_id FROM posts WHERE id = ?) ORDER BY created_at, id', postId)]);
+  const rows = c.extra[0].filter(r => !hiddenFor(r, c.me.id)); // 바깥 계정하고만 나눈 남의 DM은 빼고
+  const focus = rows.find(r => Number(r.id) === postId);
+  if (!focus) throw new Error('글을 찾을 수 없습니다.');
+  const rootId = Number(focus.root_id) || postId;
+  const posts = await decoratePosts(c, await rowsToPosts(c.env, threadRows(rows)));
   const root = posts.find(p => p.id === rootId);
   const out = { rootId, focusId: postId, posts, au: root ? root.au : Number(focus.au) || 0 };
   const note = await threadNote(c.env, c.me.id, rootId); // 내가 보관한 타래면 내 제목·메모

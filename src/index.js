@@ -57,6 +57,8 @@ const API = {
   apiSaveThread: posts.apiSaveThread,
   apiSaveThreadNote: posts.apiSaveThreadNote,
   apiSavedThreads: posts.apiSavedThreads,
+  apiSavedIndex: posts.apiSavedIndex,
+  apiSavedCopy: posts.apiSavedCopy,
   apiSaveThreadsBulk: posts.apiSaveThreadsBulk,
   apiPinPost: posts.apiPinPost,
   apiUndoSaveThreadsBulk: posts.apiUndoSaveThreadsBulk,
@@ -135,7 +137,7 @@ API.apiAdminSite = async (c, token, name, args) => {
 const LOCK_FREE = new Set([
   'apiPublic', 'apiPublicPost', 'apiLoginSalt', 'apiLogin', 'apiLogout', 'apiChangePassword', 'apiShowKey',
   'apiBootstrap', 'apiTimeline', 'apiPoll', 'apiThread', 'apiNotifications', 'apiUserPosts', 'apiImportCount',
-  'apiHideNotification', 'apiClearNotifications', 'apiUnanswered', 'apiMentionDone', 'apiMentionDoneAll', 'apiBookmark', 'apiBookmarks', 'apiSaveThread', 'apiSaveThreadNote', 'apiSavedThreads', 'apiSaveThreadsBulk', 'apiUndoSaveThreadsBulk', 'apiSaveMyTheme',
+  'apiHideNotification', 'apiClearNotifications', 'apiUnanswered', 'apiMentionDone', 'apiMentionDoneAll', 'apiBookmark', 'apiBookmarks', 'apiSaveThread', 'apiSaveThreadNote', 'apiSavedThreads', 'apiSavedIndex', 'apiSavedCopy', 'apiSaveThreadsBulk', 'apiUndoSaveThreadsBulk', 'apiSaveMyTheme',
   'apiGetNotify', 'apiSaveNotify', 'apiTestNotify', 'apiSavePush', 'apiDeletePush', 'apiSavePushPrefs',
   'apiGetBot', 'apiPlugins', 'apiPluginCatalog', 'apiPluginUpdates', 'apiPluginCall',
   'apiMediaInfo', 'apiGetHelper', 'apiHelperTicket', 'apiBackupInfo',

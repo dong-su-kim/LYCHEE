@@ -170,6 +170,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   check('notifications list has the mention', (await A.$$('#nlist .post')).length >= 1);
   check('badge cleared after opening', await A.$eval('.rail .badge', b => b.hidden));
   await A.click('#nlist .post .name');
+  await A.click('.p-tabs [data-tab="reply"]'); // 엘레나는 답글만 썼음
   await A.waitForSelector('#plist .post');
   check('partner profile shows her posts', (await A.textContent('.p-name')) === '엘레나');
   await A.click('.rail [data-nav="profile"]');

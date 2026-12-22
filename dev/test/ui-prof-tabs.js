@@ -1,4 +1,4 @@
-// 프로필 탭: 글 / 이미지 / 링크 (서버 + 화면)
+// 프로필 탭: 글 / 답글 / 이미지 / 링크 (서버 + 화면)
 // R2 사진 저장을 켜서 띄운 서버(R2=1 ./reset.sh)에 대고 돌립니다: node ui-prof-tabs.js
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 const nodeCrypto = require('crypto');
@@ -57,6 +57,20 @@ async function allPages(token, uid, au, kind) {
   const lb = await allPages(tA, uid, 0, 'links');
   check('서버: 기본 구분의 링크 글', same(lb.ids, [M2, L2, L1]), lb);
 
+  // 글(타래를 시작한 글)과 답글: 상대 타래에 단 글, 내 글에 이어 쓴 글
+  const T = (await api('apiCreatePost', tB, '엘레나가 연 타래', 0, 0, '')).id;
+  const R1 = (await api('apiCreatePost', tA, '상대 타래에 답글', T, 0, '')).id;
+  const R2 = (await api('apiCreatePost', tA, '내 답글에 이어 쓰기', R1, 0, '')).id;
+  const RA = (await api('apiCreatePost', tA, '현대 쪽 답글', LA, 0, '')).id;
+  const fst = await api('apiUserPosts', tA, uid, 0, undefined, 'first');
+  check('서버: first는 타래를 시작한 글만(멘션이 있어도 첫 글이면 들어감)', fst.posts.length === 40 && fst.posts.every(p => !p.replyToId) && ids(fst).indexOf(L2) >= 0, ids(fst));
+  check('서버: 글 탭(first) 첫 쪽에 고정한 글 목록도', Array.isArray(fst.pinned));
+  const rep = await api('apiUserPosts', tA, uid, 0, undefined, 'reply');
+  check('서버: reply는 답글만', same(ids(rep), [RA, R2, R1]) && !rep.hasMore && rep.pinned === undefined, ids(rep));
+  check('서버: 구분을 고르면 그 구분의 답글만', same(ids(await api('apiUserPosts', tA, uid, 0, auId, 'reply')), [RA]));
+  const whole = await allPages(tA, uid, undefined, ''), firsts = await allPages(tA, uid, undefined, 'first');
+  check('서버: 글과 답글을 합치면 전체(빠짐·겹침 없음)', same(firsts.ids.concat([RA, R2, R1]).sort((x, y) => x - y), whole.ids.slice().sort((x, y) => x - y)));
+
   // ── 화면 ──
   const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const errors = [];
@@ -68,8 +82,23 @@ async function allPages(token, uid, au, kind) {
   await W.goto(BASE + '#/user/' + uid);
   await W.waitForSelector('#plist .post');
   const tabs = await W.$$eval('.p-tabs [data-act="profile-tab"]', els => els.map(el => [el.textContent, el.getAttribute('aria-selected')]));
-  check('화면: 글·이미지·링크 탭, 처음엔 글', same(tabs, [['글', 'true'], ['이미지', 'false'], ['링크', 'false']]), tabs);
+  check('화면: 글·답글·이미지·링크 탭, 처음엔 글', same(tabs, [['글', 'true'], ['답글', 'false'], ['이미지', 'false'], ['링크', 'false']]), tabs);
   const listIds = () => W.$$eval('#plist > .post', els => els.map(el => +el.dataset.id));
+
+  check('화면: 글 탭에는 답글이 없음', !(await listIds()).some(i => [R1, R2, RA].indexOf(i) >= 0));
+  await W.click('.p-tabs [data-tab="reply"]');
+  await W.waitForFunction(() => document.querySelectorAll('#plist > .post').length === 3 && !document.querySelector('#plist .loading'), null, { timeout: 10000 });
+  check('화면: 답글 탭은 답글만', same(await listIds(), [RA, R2, R1]), await listIds());
+  await W.screenshot({ path: SHOTS + '/reply-desktop.png' });
+  // 실시간: 새 답글만 들어옴
+  const F9 = (await api('apiCreatePost', tA, '새 타래', 0, 0, '')).id;
+  const R9 = (await api('apiCreatePost', tA, '새 답글', T, 0, '')).id;
+  await W.waitForFunction(id => !!document.querySelector(`#plist > .post[data-id="${id}"]`), R9, { timeout: 10000 });
+  await W.waitForTimeout(800);
+  check('화면: 답글 탭에는 새 답글만 바로 들어옴', same(await listIds(), [R9, RA, R2, R1]), await listIds());
+  await W.click('.p-tabs [data-tab=""]');
+  await W.waitForFunction(id => !!document.querySelector(`#plist > .post[data-id="${id}"]`), F9, { timeout: 10000 });
+  check('화면: 새 타래는 글 탭에', (await listIds()).indexOf(R9) < 0);
 
   await W.click('.p-tabs [data-tab="links"]');
   await W.waitForFunction(n => document.querySelectorAll('#plist > .post').length === n && !document.querySelector('#plist .loading'), 4, { timeout: 15000 });
@@ -98,7 +127,7 @@ async function allPages(token, uid, au, kind) {
 
   await W.click('.p-tabs [data-tab=""]');
   await W.waitForFunction(() => document.querySelectorAll('#plist > .post').length >= 40, null, { timeout: 10000 });
-  check('화면: 글 탭으로 돌아오면 모든 글', (await listIds()).length >= 40);
+  check('화면: 글 탭으로 돌아오면 타래를 시작한 글', (await listIds()).length >= 40);
 
   // 구분 칩과 함께
   await W.click('.p-tabs [data-tab="links"]');
@@ -122,6 +151,9 @@ async function allPages(token, uid, au, kind) {
   M.on('pageerror', e => errors.push(String(e)));
   await M.goto(BASE + '#/user/' + uid);
   await M.waitForSelector('#plist .post');
+  await M.click('.p-tabs [data-tab="reply"]');
+  await M.waitForFunction(() => document.querySelectorAll('#plist > .post').length === 4, null, { timeout: 10000 });
+  await M.screenshot({ path: SHOTS + '/reply-mobile.png' });
   await M.click('.p-tabs [data-tab="media"]');
   await M.waitForFunction(() => document.querySelectorAll('#plist > .post').length === 2, null, { timeout: 10000 });
   check('휴대폰: 탭이 화면 안에', !(await M.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));

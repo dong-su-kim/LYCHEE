@@ -4020,11 +4020,12 @@ function fieldsHTML(fields) {
   return `<dl class="p-fields">${list.map(f => `<div><dt>${esc(f.name)}</dt><dd>${renderText(f.value)}</dd></div>`).join('')}</dl>`;
 }
 function joined(ts) { const d = new Date(ts); return `${d.getFullYear()}년 ${d.getMonth() + 1}월에 가입`; }
-// 프로필 탭: 글 / 이미지(첨부가 있는 글, GitHub판) / 링크(본문에 주소가 있는 글)
+// 프로필 탭: 글(타래를 시작한 글) / 답글 / 이미지(첨부가 있는 글, GitHub판) / 링크(본문에 주소가 있는 글)
 const LINK_RE = /https?:\/\/[^\s<>"']/i;
 function profTabs() {
   return [
-    { id: '', label: '글', empty: '아직 작성한 글이 없습니다.' },
+    { id: '', label: '글', empty: '타래를 시작한 글이 없습니다.' },
+    { id: 'reply', label: '답글', empty: '답글이 없습니다.' },
     CF ? { id: 'media', label: '이미지', empty: '이미지를 첨부한 글이 없습니다.' } : null,
     { id: 'links', label: '링크', empty: '링크가 있는 글이 없습니다.' },
   ].filter(Boolean).concat(pluginProfTabs());
@@ -4033,7 +4034,9 @@ function profTab(id) { return profTabs().find(t => t.id === (id || '')) || profT
 function profMatch(p, tab) {
   if (tab === 'media') return !!(p.media && p.media.length);
   if (tab === 'links') return LINK_RE.test(p.content || '');
-  return true;
+  const reply = !!(p.replyToId || p.orphan); // orphan: 원글을 가져오지 않은 답글
+  if (tab === 'reply') return reply;
+  return !reply;
 }
 function renderProfile(el, params) {
   const au = params.au != null && (params.au === 0 || S.aus.has(params.au)) ? params.au : null;
@@ -4101,7 +4104,7 @@ async function fetchProf(first) {
   let cursor = first ? 0 : st.cursor;
   let hasMore = true;
   do {
-    const r = await call('apiUserPosts', S.token, st.uid, cursor, st.au, st.tab || '');
+    const r = await call('apiUserPosts', S.token, st.uid, cursor, st.au, st.tab || 'first');
     if (S.view !== myView || S.prof !== st) return;
     ingest(r.posts);
     if (first && rounds === 0 && Array.isArray(r.pinned)) { ingest(r.pinned); st.pins = r.pinned.map(p => p.id); rememberPins(st); }

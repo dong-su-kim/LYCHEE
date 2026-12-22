@@ -25,7 +25,7 @@ const tok={get(){try{return localStorage.getItem('rp.token')||''}catch(e){return
 const b64=u=>{let s='';u.forEach(b=>s+=String.fromCharCode(b));return btoa(s)};
 async function proof(pw,salt,it){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);return b64(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:Uint8Array.from(atob(salt),c=>c.charCodeAt(0)),iterations:it},k,256)))}
 function loginForm(after){
-  $('#box').innerHTML='<h1>먼저 로그인해 주세요</h1><p class="muted">이 사이트의 아이디로 로그인하면 계속할 수 있어요.</p>'+
+  $('#box').innerHTML='<h1>먼저 로그인해 주세요</h1><p class="muted">이 사이트의 아이디로 로그인하면 계속할 수 있습니다.</p>'+
   '<form id="lf"><label for="h">아이디</label><input id="h" autocomplete="username" required><label for="p">비밀번호</label><input id="p" type="password" autocomplete="current-password" required>'+
   '<p class="err" id="le"></p><div class="row"><button class="main" id="lb">로그인</button></div></form>';
   $('#lf').onsubmit=async e=>{e.preventDefault();const b=$('#lb');b.disabled=true;b.textContent='확인하는 중…';$('#le').textContent='';
@@ -40,14 +40,14 @@ const req={client:P.get('client')||'',scope:P.get('scope')||'',redirect:P.get('r
 const state=P.get('state')||'';
 function back(params){const u=req.redirect;const sep=u.indexOf('?')<0?'?':'&';const qs=Object.entries(Object.assign({state},params)).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');location.href=u+sep+qs}
 async function start(){
-  if((P.get('code_challenge_method')||'S256')!=='S256'){$('#box').innerHTML='<h1>연결할 수 없어요</h1><p class="err">지원하지 않는 요청입니다(code_challenge_method).</p>';return}
+  if((P.get('code_challenge_method')||'S256')!=='S256'){$('#box').innerHTML='<h1>연결할 수 없습니다</h1><p class="err">지원하지 않는 요청입니다(code_challenge_method).</p>';return}
   if(!tok.get())return loginForm(start);
   let info;
   try{info=await call('apiAppConsent',tok.get(),req)}
-  catch(e){if(e.auth)return loginForm(start);$('#box').innerHTML='<h1>연결할 수 없어요</h1><p class="err">'+esc(e.message)+'</p>';return}
-  $('#box').innerHTML='<h1>'+esc(info.client)+'</h1><p><b>'+esc(info.displayName)+'</b> <span class="muted">@'+esc(info.handle)+'</span> 계정에 연결하려고 해요. 허용하면 이 앱이 다음 일을 할 수 있어요.</p>'+
+  catch(e){if(e.auth)return loginForm(start);$('#box').innerHTML='<h1>연결할 수 없습니다</h1><p class="err">'+esc(e.message)+'</p>';return}
+  $('#box').innerHTML='<h1>'+esc(info.client)+'</h1><p><b>'+esc(info.displayName)+'</b> <span class="muted">@'+esc(info.handle)+'</span> 계정에 연결을 요청합니다. 허용하면 이 앱이 다음 작업을 할 수 있습니다.</p>'+
     '<ul>'+info.scopes.map(s=>'<li>'+esc(s.label)+'</li>').join('')+'</ul>'+
-    '<p class="muted">비밀번호는 앱에 전달되지 않아요. 연결은 이 사이트의 <a href="/app/connected">연결된 앱</a>에서 언제든 끊을 수 있어요.</p>'+
+    '<p class="muted">비밀번호는 앱에 전달되지 않습니다. 연결은 이 사이트의 <a href="/app/connected">연결된 앱</a>에서 언제든 끊을 수 있습니다.</p>'+
     '<p class="err" id="ae"></p><div class="row"><button id="no">거절</button><button class="main" id="yes">허용</button></div>'+
     '<p class="muted" style="margin-top:16px">다른 계정으로 연결하려면 <a href="#" id="sw">다른 계정으로 로그인</a></p>';
   $('#no').onclick=()=>back({error:'access_denied'});
@@ -63,8 +63,8 @@ async function start(){
   let list;
   try{list=await call('apiApps',tok.get())}catch(e){if(e.auth)return loginForm(start);$('#box').innerHTML='<p class="err">'+esc(e.message)+'</p>';return}
   const SL={read:'읽기','write:posts':'글쓰기','write:profile':'프로필 수정',push:'알림'};const d=t=>{const x=new Date(t);return x.getFullYear()+'. '+(x.getMonth()+1)+'. '+x.getDate()+'.'};
-  $('#box').innerHTML='<h1>연결된 앱</h1><p class="muted">내 계정에 연결된 앱이에요. 끊으면 그 앱은 바로 이 사이트에 접근할 수 없어요.</p>'+
-    (list.length?'<ul>'+list.map(a=>'<li class="app"><div><b>'+esc(a.name)+'</b><div class="muted">'+esc(a.scopes.map(x=>SL[x]||x).join(', '))+' · '+d(a.createdAt)+' 연결 · '+d(a.lastUsed)+' 마지막 사용</div></div><button data-id="'+esc(a.id)+'">끊기</button></li>').join('')+'</ul>':'<p>연결된 앱이 없어요.</p>')+
+  $('#box').innerHTML='<h1>연결된 앱</h1><p class="muted">내 계정에 연결된 앱입니다. 끊으면 그 앱은 바로 이 사이트에 접근할 수 없습니다.</p>'+
+    (list.length?'<ul>'+list.map(a=>'<li class="app"><div><b>'+esc(a.name)+'</b><div class="muted">'+esc(a.scopes.map(x=>SL[x]||x).join(', '))+' · '+d(a.createdAt)+' 연결 · '+d(a.lastUsed)+' 마지막 사용</div></div><button data-id="'+esc(a.id)+'">끊기</button></li>').join('')+'</ul>':'<p>연결된 앱이 없습니다.</p>')+
     '<p class="muted"><a href="/">사이트로 돌아가기</a></p>';
   document.querySelectorAll('button[data-id]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await call('apiAppRevoke',tok.get(),b.dataset.id);start()}catch(e){alert(e.message);b.disabled=false}});
 }

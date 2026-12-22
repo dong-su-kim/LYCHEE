@@ -6,7 +6,7 @@ import { Job, HEAVY, SEARCH_FNS, jobStub, searchStub } from './job.js';
 import { makeCtx, afterWrite } from './context.js';
 import { q, batch } from './db.js';
 import { publicError } from './util.js';
-import { ensureSchema, isMissingTable } from './schema.js';
+import { ensureSchema, isMissingTable, withSchema } from './schema.js';
 import * as accounts from './accounts.js';
 import * as posts from './posts.js';
 import { apiSaveTheme, apiSaveMyTheme } from './theme.js';
@@ -234,6 +234,7 @@ export default {
       const fm = url.pathname.match(/^\/x\/([a-z0-9][a-z0-9-]{1,38}[a-z0-9])\/f\/([^/]{1,240})$/);
       if (fm) return pluginFileGet(req, env, fm[1], fm[2]);
     }
+    if (req.method === 'POST' && url.pathname === '/share') return Response.redirect(new URL('/', url).toString(), 303); // 공유받기: 보통은 서비스 워커가 먼저 받음(아직 없으면 첫 화면으로)
     if (req.method === 'GET' && url.pathname === '/app/authorize') return appAuthorizePage();
     if (req.method === 'GET' && url.pathname === '/app/connected') return appConnectedPage();
     if (url.pathname === '/' && req.method === 'GET') return new Response('리치(lychee) 서버가 동작 중입니다.', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -249,6 +250,7 @@ export default {
       q(env, 'DELETE FROM app_codes WHERE expires_at < ?', now),
       q(env, 'DELETE FROM app_grants WHERE token_hash NOT IN (SELECT token_hash FROM sessions)'), // 비밀번호 변경 등으로 끊긴 앱
     ]);
+    ctx.waitUntil(withSchema(env, () => q(env, 'DELETE FROM post_nonces WHERE created_at < ?', now - 60 * 86400e3).run()).catch(e => console.error('nonces', e)));
     ctx.waitUntil(cleanOrphans(env).catch(e => console.error('media cleanup', e)));
     ctx.waitUntil(jobStub(env).daily(String(env.SITE_URL || '')));
     ctx.waitUntil(searchStub(env).searchKick().catch(e => console.error('search kick', e))); // 검색 색인: 남은 예전 글을 오늘 몫만큼

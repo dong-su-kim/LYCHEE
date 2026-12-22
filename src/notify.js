@@ -173,6 +173,7 @@ async function sendNotify(c, to, msg, uid, info) {
   // 웹 푸시는 기기에서만 풀리게 암호화해 보냅니다. 누르면 그 글로 갑니다
   for (const { sub, preview } of to.push || []) {
     const data = { title: msg.title, body: body(preview), hash: msg.hash || (msg.postId ? '#/post/' + msg.postId : ''), tag: msg.tag || 'rp' };
+    if (msg.me) data.me = 1; // 나를 부른 글(앱 아이콘의 안 읽음 숫자)
     // 알림을 준 사람(앱이 알림 오른쪽에 프로필 사진으로 보여 줌): n 이름, i 사진 주소(https), c 색
     if (msg.from && msg.from.n) data.from = { n: msg.from.n, i: msg.from.i || '', c: msg.from.c || '' };
     jobs.push(sendPush(env, sub, data, info.subject).then(
@@ -250,7 +251,7 @@ export async function notifyNewPost(c, post, author, looking) {
       const pics = post.media && post.media.length ? '(이미지 ' + post.media.length + '장)' : '';
       more = [t.slice(0, 120) + (t.length > 120 ? '…' : ''), pics].filter(Boolean).join(' ');
     }
-    return sendNotify(c, x.to, { title: info.name, text, more, url: linkUrl(info, post.id), postId: post.id, tag: 'rp-' + post.rootId, from }, x.u.id, info)
+    return sendNotify(c, x.to, { title: info.name, text, more, url: linkUrl(info, post.id), postId: post.id, tag: 'rp-' + post.rootId, me: x.mentioned, from }, x.u.id, info)
       .catch(e => console.error('notify', e));
   }));
 }

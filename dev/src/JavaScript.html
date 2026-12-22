@@ -1055,6 +1055,7 @@ function postHTML(p, ctx) {
         <span class="pa-wide">
         ${p.id ? `<button type="button" class="link-btn" data-act="share" data-id="${p.id}">공유</button>` : ''}
         ${pinBtnHTML(p, ctx)}
+        ${auMoveBtnHTML(p, ctx, kids)}
         ${mine ? `<button type="button" class="link-btn" data-act="edit" data-id="${p.id}">수정</button><button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${isMyBot(p) ? `<button type="button" class="link-btn" data-act="delete" data-id="${p.id}">삭제</button>` : ''}
         ${ctx.notif ? `<button type="button" class="link-btn" data-act="notif-hide" data-id="${p.id}">알림 삭제</button>` : ''}
@@ -3728,12 +3729,21 @@ async function openReader(rootId) {
   $$('.rd-img', el).forEach(img => img.addEventListener('load', () => { if (el.isConnected) onResize(); }, { once: true }));
   el.focus();
 }
-function openThreadAu() {
-  if (!S.thread) return;
-  const cur = S.thread.au || 0;
+/** 목록의 글에서 바로 [구분 변경]: 타래를 시작한 글(답글 없는 글 포함)에만. 타래 화면은 위의 [변경], 보관함 목록은 타래를 열어서 */
+function auMoveBtnHTML(p, ctx, kids) {
+  if (!S.me || !p.id || p.replyToId || (p.rootId || p.id) !== p.id || ctx.inThread || ctx.compact || ctx.metaLine || (!S.aus.size && !p.au)) return '';
+  return `<button type="button" class="link-btn" data-act="post-au" data-id="${p.id}">${kids > 0 ? '타래 구분 변경' : '구분 변경'}</button>`;
+}
+/** 구분 옮기기 창: 글 하나든 타래든 첫 글과 답글이 모두 함께 옮겨 갑니다 */
+function openAuMove(rootId) {
+  const inThread = !!(S.view && S.view.name === 'thread' && S.thread && S.thread.rootId === rootId);
+  const root = S.posts.get(rootId);
+  if (!inThread && !root) return;
+  const cur = (inThread ? S.thread.au : root.au) || 0;
+  const single = inThread ? threadPosts().length < 2 : !S.kids.get(rootId);
   const opts = [{ id: 0, name: '기본' }].concat(auList());
-  openModal(modalHead('이 타래의 구분') + `<form class="stack au-choose" id="au-choose">
-      <p class="lead">타래의 글 모두(가져온 글 포함)가 선택한 구분으로 옮겨 가고, 그 구분에서 정한 이름·이미지로 보입니다.</p>
+  openModal(modalHead(single ? '이 글의 구분' : '이 타래의 구분') + `<form class="stack au-choose" id="au-choose">
+      <p class="lead">${single ? '글이' : '타래의 글 모두(가져온 글 포함)가'} 선택한 구분으로 옮겨 가고, 그 구분에서 정한 이름·이미지로 보입니다.</p>
       <div class="checks">${opts.map(a => `<label class="check"><input type="radio" name="au" value="${a.id}"${a.id === cur ? ' checked' : ''}><span>${esc(a.name)}${a.id && auViewName(a.id) ? ` <small>${esc(auViewName(a.id))}</small>` : ''}</span></label>`).join('')}</div>
       <p class="form-err" role="alert"></p>
       <div class="row"><button type="submit" class="btn btn-primary">옮기기</button><button type="button" class="btn" data-act="close">취소</button></div>
@@ -3746,16 +3756,10 @@ function openThreadAu() {
       if (v === cur) { closeModal(); return; }
       btn.disabled = true;
       try {
-        const rootId = S.thread.rootId;
         await call('apiSetThreadAu', S.token, rootId, v);
         forgetArchive();
-        S.thread.ids.forEach(id => { const p = S.posts.get(id); if (p) p.au = v; });
-        S.thread.au = v;
-        Object.keys(S.lists).forEach(k => { S.lists[k].loaded = false; });
         closeModal();
-        renderThreadAu();
-        renderThreadList();
-        renderThreadComposer();
+        paintAuMoved(rootId, v);
         const nm = auName(v) || '기본';
         toast(`‘${nm}’${ro(nm)} 이동했습니다.`);
       } catch (ex) {
@@ -3764,6 +3768,25 @@ function openThreadAu() {
       } finally { btn.disabled = false; }
     });
   });
+}
+/** 옮긴 글을 보고 있는 화면에 바로 반영합니다(받아 두지 않은 답글은 곧이어 오는 확인에서 받습니다) */
+function paintAuMoved(rootId, au) {
+  const moved = [];
+  S.posts.forEach(p => { if ((p.rootId || p.id) === rootId && !p.pending) { p.au = au; moved.push(p); } });
+  if (S.view && S.view.name === 'thread' && S.thread && S.thread.rootId === rootId) {
+    S.thread.au = au;
+    Object.keys(S.lists).forEach(k => { S.lists[k].loaded = false; });
+    renderThreadAu();
+    renderThreadList();
+    renderThreadComposer();
+    return;
+  }
+  applyChanges([], moved);
+  // 검색 결과처럼 고친 글을 따로 다시 그리지 않는 목록
+  if (S.view && ['home', 'profile', 'thread'].indexOf(S.view.name) < 0) {
+    moved.forEach(p => $$(`#view .feed > .post[data-id="${p.id}"]`).forEach(el => { el.outerHTML = postHTML(p, feedCtx(el.parentElement)); }));
+    $$('#view .feed').forEach(linkLines);
+  }
 }
 function threadPosts() {
   const posts = S.thread.ids.map(id => S.posts.get(id))
@@ -4371,7 +4394,7 @@ async function toggleLike(id, want) {
 // ───────────── 글 메뉴(⋯, 휴대폰 폭) ─────────────
 // 넓은 화면에서 글 아래에 늘어놓는 단추(.pa-wide)를 휴대폰에서는 아래에서 올라오는 목록 하나로 모읍니다.
 // 그 글에 실제로 있는 단추를 읽어서 만들므로, 넓은 화면과 할 수 있는 일이 늘 같습니다
-const POST_MENU_ICON = { share: 'i-link', pin: 'i-tack', edit: 'i-pen', delete: 'i-trash', 'notif-hide': 'i-bell' };
+const POST_MENU_ICON = { share: 'i-link', pin: 'i-tack', 'post-au': 'i-globe', edit: 'i-pen', delete: 'i-trash', 'notif-hide': 'i-bell' };
 function openPostMenu(btn, id) {
   const p = S.posts.get(id);
   const post = btn.closest('.post');
@@ -11262,7 +11285,8 @@ function onAct(act, el) {
       S.auNew.delete(Number(el.dataset.au));
       return setHomeAu(el.dataset.au);
     case 'home-au-go': return setHomeAu(el.dataset.au);
-    case 'thread-au': return openThreadAu();
+    case 'thread-au': return S.thread && openAuMove(S.thread.rootId);
+    case 'post-au': return openAuMove(id);
     case 'au-rename': return openAuRename(+el.dataset.au);
     case 'au-delete': return deleteAu(+el.dataset.au);
     case 'au-persona': closeModal(); return openPersona(+el.dataset.au);

@@ -523,7 +523,7 @@ async function savedInfo(c, token) {
   return { me, info, noteOf }; // 남은 글이 하나도 없는 타래는 빠짐
 }
 /**
- * 보관함 목록. order: 'saved'(최근 보관한 순) | 'desc'(최근에 글이 달린 순) | 'asc'(오래된 타래부터). au: 구분(타래 첫 글 기준)
+ * 보관함 목록. order: 'saved'(최근 보관한 순) | 'desc'(최근에 시작한 타래부터) | 'asc'(오래된 타래부터). 둘 다 타래 첫 글의 날짜 기준. au: 구분(타래 첫 글 기준)
  * 타래마다 첫 글(지워졌으면 남은 글 중 가장 먼저 쓴 글)과 글 수·기간·쓴 사람
  */
 export async function apiSavedThreads(c, token, offset, order, au) {
@@ -533,7 +533,7 @@ export async function apiSavedThreads(c, token, offset, order, au) {
   const res = { threads: [], total: 0, saved: list.length, nextOffset: 0 };
   if (isAuArg(au)) { const want = Number(au) || 0; list = list.filter(t => t.au === want); }
   if (order === 'asc') list.sort((a, b) => a.firstAt - b.firstAt || a.rootId - b.rootId);
-  else if (order === 'desc') list.sort((a, b) => b.lastAt - a.lastAt || b.rootId - a.rootId);
+  else if (order === 'desc') list.sort((a, b) => b.firstAt - a.firstAt || b.rootId - a.rootId);
   else list.sort((a, b) => b.savedAt - a.savedAt || b.rootId - a.rootId);
   offset = Math.max(0, Number(offset) || 0);
   res.total = list.length;

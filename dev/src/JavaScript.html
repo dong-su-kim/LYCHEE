@@ -1302,7 +1302,7 @@ function composerHTML(key, o) {
           <span class="sched-quick"><button type="button" class="chip-btn" data-sched-q="60">1시간 뒤</button><button type="button" class="chip-btn" data-sched-q="t9">내일 오전 9시</button><button type="button" class="chip-btn" data-sched-q="t21">내일 오후 9시</button></span>
           <button type="button" class="link-btn sched-list-link" data-nav="scheduled">예약된 글${schedCountText()}</button></div>` : ''}
         ${evOk ? eventFieldHTML(o.event) : ''}
-        <div class="cw-field"${cwOn ? '' : ' hidden'}><input name="cw" maxlength="100" value="${esc(cwVal)}" placeholder="내용 경고 문구 (예: 유혈 묘사, 스포일러)" aria-label="내용 경고(CW) 문구" autocomplete="off"></div>
+        <div class="cw-field"${cwOn ? '' : ' hidden'}><input name="cw" maxlength="100" value="${esc(cwVal)}" placeholder="내용 경고 문구" aria-label="내용 경고(CW) 문구" autocomplete="off"></div>
         <textarea name="content" rows="${o.rows || 2}" placeholder="${esc(o.placeholder || '')}" aria-label="${esc(o.placeholder || '글 내용')}">${esc(value)}</textarea>
         ${mediaOn() ? '<div class="media-tray" hidden></div>' : ''}
         <div class="ac" role="listbox" hidden></div>
@@ -2003,9 +2003,9 @@ function eventFieldHTML(ev) {
   const months = ['월 없음'].concat(Array.from({ length: 12 }, (_, i) => `${i + 1}월`));
   const days = ['일 없음'].concat(Array.from({ length: 31 }, (_, i) => `${i + 1}일`));
   return `<div class="ev-field"${ev ? '' : ' hidden'}>
-    <div class="ev-row"><label class="ev-place"><span>장소</span><input name="evPlace" maxlength="40" value="${esc(d.place || '')}" placeholder="역극 배경이 되는 장소를 작성하세요" autocomplete="off"></label>
+    <div class="ev-row"><label class="ev-place"><span>장소</span><input name="evPlace" maxlength="40" value="${esc(d.place || '')}" placeholder="장소 이름" autocomplete="off"></label>
       <label class="ev-title"><span>사건 이름 <small>비우면 글 첫 줄</small></span><input name="evTitle" maxlength="60" value="${esc(d.title || '')}" autocomplete="off"></label></div>
-    <div class="ev-row ev-date"><label class="ev-era"><span>수식어</span><input name="evEra" maxlength="12" value="${esc(d.era || '')}" placeholder="예: 제국력" autocomplete="off"></label>
+    <div class="ev-row ev-date"><label class="ev-era"><span>수식어</span><input name="evEra" maxlength="12" value="${esc(d.era || '')}" placeholder="연도 앞" autocomplete="off"></label>
       <label class="ev-year"><span>연도</span><input name="evYear" type="number" step="1" inputmode="numeric" value="${d.year == null ? '' : esc(String(d.year))}"></label>
       <label class="ev-month"><span class="sr-only">월</span><select name="evMonth">${months.map((m, i) => `<option value="${i}"${Number(d.month) === i ? ' selected' : ''}>${m}</option>`).join('')}</select></label>
       <label class="ev-day"><span class="sr-only">일</span><select name="evDay">${days.map((m, i) => `<option value="${i}"${Number(d.day) === i ? ' selected' : ''}>${m}</option>`).join('')}</select></label></div>
@@ -2308,7 +2308,7 @@ const narrow = () => { try { return matchMedia('(max-width: 720px)').matches; } 
 function openCompose(give) {
   // 휴대폰에서는 숨긴 홈 작성창과 같은 임시 저장을 이어 씁니다
   const key = give ? 'share' : narrow() ? 'home' : 'new';
-  openModal(modalHead('새 글') + composerHTML(key, { placeholder: '무슨 일이 일어나고 있나요?', rows: 4, auPick: true, au: defaultAu() }), card => {
+  openModal(modalHead('새 글') + composerHTML(key, { placeholder: '글 내용', rows: 4, auPick: true, au: defaultAu() }), card => {
     const form = $('.composer', card);
     const ctx = { key, replyTo: 0, onDone: t => { closeModal(); toast(t.waiting ? KEPT_TEXT : '게시했습니다.'); } };
     bindComposer(form, ctx);
@@ -2699,7 +2699,7 @@ function auTabsHTML() {
 function renderHome(el) {
   const L = homeList();
   el.innerHTML = installTipHTML() + auTabsHTML() +
-    '<div class="home-composer">' + composerHTML('home', { placeholder: '무슨 일이 일어나고 있나요?', auPick: true, au: defaultAu() }) + '</div>' +
+    '<div class="home-composer">' + composerHTML('home', { placeholder: '글 내용', auPick: true, au: defaultAu() }) + '</div>' +
     '<div class="new-pill-wrap"><button type="button" class="new-pill" data-act="totop" hidden></button></div>' +
     '<div class="feed" id="feed"></div><div class="feed-more" id="feed-more"></div>';
   bindComposer($('.composer', el), { key: 'home', replyTo: 0 });
@@ -2971,8 +2971,8 @@ function openThreadNote(rootId) {
   const n = noteOf(rootId);
   openModal(modalHead('제목·메모') + `<form class="stack modal-body" id="note-form" novalidate>
       <p class="hint-line">보관한 타래에 붙이는 제목과 메모입니다. 나에게만 보입니다.</p>
-      <label>제목 <input name="title" maxlength="60" value="${esc(n.title)}" placeholder="예: 북쪽 성문의 겨울" autocomplete="off"></label>
-      <label>메모 <textarea class="field" name="memo" rows="5" maxlength="1000" placeholder="이 타래에 대해 남겨 둘 말">${esc(n.memo)}</textarea></label>
+      <label>제목 <input name="title" maxlength="60" value="${esc(n.title)}" placeholder="60자까지" autocomplete="off"></label>
+      <label>메모 <textarea class="field" name="memo" rows="5" maxlength="1000" placeholder="1000자까지">${esc(n.memo)}</textarea></label>
       <p class="form-err" role="alert"></p>
       <div class="row"><button type="submit" class="btn btn-primary">저장</button></div>
     </form>`, card => {
@@ -4665,12 +4665,12 @@ function renderSearchResults() {
     more.innerHTML = '';
     return;
   }
-  renderIdList('#slist', st.ids, `‘${st.q.trim()}’ 검색 결과가 없습니다.`, '다른 낱말로 찾거나 조건을 줄여 보세요.');
+  renderIdList('#slist', st.ids, `‘${st.q.trim()}’ 검색 결과가 없습니다.`, '낱말이나 조건을 바꿔 다시 찾을 수 있습니다.');
   highlightIn(list, st.words);
   const bits = [];
   if (st.ids.length) bits.push(`<b>${st.ids.length}개</b>${st.hasMore ? ' 찾음, 더 있을 수 있습니다.' : ' 찾았습니다.'}`);
   const ix = st.index || {};
-  if (ix.pending) bits.push('방금 올라온 글 일부는 색인하는 중이라 빠졌을 수 있습니다. 잠시 후 다시 찾아 보세요.');
+  if (ix.pending) bits.push('방금 올라온 글 일부는 색인하는 중이라 빠졌을 수 있습니다. 잠시 후 다시 찾아 주세요.');
   if (ix.before) bits.push(`${esc(koDate(ix.before))} 이전 글은 아직 색인하는 중이라 결과에 나오지 않습니다. ${CF ? '예전 글은 하루에 2만 개씩 색인합니다.' : '예전 글은 검색할 때마다 조금씩 색인합니다.'}`);
   note.innerHTML = bits.join(' ');
   more.innerHTML = st.hasMore ? `<button type="button" class="btn" data-act="search-more"${st.loading ? ' disabled' : ''}>${st.loading ? '찾는 중…' : '더 찾기'}</button>` : '';
@@ -5634,16 +5634,16 @@ function renderPlugins(el) {
 function botHelpHTML(handle, where) {
   const h = '@' + esc(handle);
   return `<p><code>${h} [2d6]</code> 6면 주사위 2개. <code>[d20]</code> <code>[1d100+5]</code> <code>[3d6-2]</code>도 됩니다</p>
-    <p><code>${h} [선택](사과, 배, 귤)</code> 쉼표로 나눈 항목 중 하나</p>
-    <p><code>${h} [운세]</code> ${where === 'modal' ? '설정 → 자동봇에서' : '아래에서'} 만든 ‘운세’ 목록에서 한 줄</p>
+    <p><code>${h} [선택](항목1, 항목2, 항목3)</code> 쉼표로 나눈 항목 중 하나</p>
+    <p><code>${h} [목록 이름]</code> ${where === 'modal' ? '설정 → 자동봇에서' : '아래에서'} 만든 문구 목록에서 한 줄</p>
     ${(S.plugins || []).filter(p => p.cmds && p.cmds.length).map(p => `<p>${esc(p.name)}: ${p.cmds.map(c => `<code>[${esc(c)}]</code>`).join(' ')}</p>`).join('')}
     <p class="hint-line">한 글에 명령을 10개까지 작성할 수 있습니다. 내가 호출한 봇 답글은 삭제할 수 있지만 수정할 수는 없습니다.</p>`;
 }
 function botListHTML(l) {
   return `<div class="bot-list">
-    <div class="row"><input name="ln" maxlength="20" placeholder="목록 이름 (예: 운세)" value="${esc(l.name || '')}" aria-label="목록 이름">
+    <div class="row"><input name="ln" maxlength="20" placeholder="목록 이름" value="${esc(l.name || '')}" aria-label="목록 이름">
       <button type="button" class="link-btn" data-bot-del>목록 삭제</button></div>
-    <textarea class="field" rows="4" placeholder="한 줄에 하나씩 (예: 대길)" aria-label="문구, 한 줄에 하나씩">${esc((l.items || []).join('\n'))}</textarea>
+    <textarea class="field" rows="4" placeholder="한 줄에 하나씩" aria-label="문구, 한 줄에 하나씩">${esc((l.items || []).join('\n'))}</textarea>
   </div>`;
 }
 function bindBotForm(form) {
@@ -5795,7 +5795,7 @@ function npcMgrHTML() {
       <div class="npc-row-main"><strong>${esc(u.displayName)}</strong><span>${n.handle ? '@' + esc(n.handle) : '멘션 아이디 없음'} · ${n.au ? esc(auLabel(n.au)) + ' 전용' : '모든 구분'}</span></div>
       <button type="button" class="btn btn-sm" data-act="npc-edit" data-id="${n.id}">수정</button>
       <button type="button" class="link-btn" data-act="npc-del" data-id="${n.id}" aria-label="${esc(u.displayName)} 삭제">삭제</button></li>`;
-  }).join('')}</ul>` : emptyHTML('아직 NPC가 없습니다.', '스토리에 나오는 인물을 NPC로 만들어 두면 멤버 누구나 그 이름으로 글을 올릴 수 있습니다.')) +
+  }).join('')}</ul>` : emptyHTML('아직 NPC가 없습니다.', 'NPC를 만들면 멤버 누구나 그 이름으로 글을 올릴 수 있습니다.')) +
     '<div class="row"><button type="button" class="btn" data-act="npc-new">NPC 만들기</button></div>';
 }
 function renderNpcMgr() { $$('.npc-mgr').forEach(el => { el.innerHTML = npcMgrHTML(); }); }
@@ -5808,7 +5808,7 @@ function openNpcEditor(id) {
       <div class="compact" id="npc-preview"></div>
       <label>이름<input name="name" maxlength="30" value="${esc(cur.name)}" autocomplete="off"></label>
       <label>멘션 아이디 <small>@아이디로 멘션하면 그 NPC로 글을 쓴 멤버에게 알림이 갑니다. 비워 두면 멘션할 수 없습니다.</small>
-        <input name="handle" maxlength="21" value="${esc(cur.handle)}" placeholder="예: butler" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+        <input name="handle" maxlength="21" value="${esc(cur.handle)}" placeholder="영문·숫자·_ 2~20자" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
       ${S.aus.size ? `<label>쓸 수 있는 구분<select name="au"><option value="0">모든 구분</option>${auList().map(a => `<option value="${a.id}"${a.id === cur.au ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>` : ''}
       <fieldset class="fs"><legend>프로필 이미지</legend>
         <div class="img-field"><span class="pf-av" id="npc-av"></span>
@@ -6087,7 +6087,7 @@ function bindProfileForm(form, onboarding) {
         color: form.dataset.color,
       });
       applyMe(me);
-      if (onboarding) { go('home', {}, { root: true }); toast('준비가 완료되었습니다. 첫 글을 올려 보세요.'); }
+      if (onboarding) { go('home', {}, { root: true }); toast('프로필을 저장했습니다.'); }
       else toast('프로필을 저장했습니다.');
     } catch (ex) {
       if (isAuthErr(ex)) return expired();
@@ -6165,7 +6165,7 @@ function renderAus(el) {
   el.innerHTML = `<div class="page">
     <p class="lead">구분마다 캐릭터의 이름·이미지·색을 따로 설정할 수 있습니다. 새 타래를 작성할 때 구분을 선택하면, 그 타래에 다는 답글은 모두 같은 구분으로 이어집니다.</p>
     <form id="au-new" class="au-new" novalidate>
-      <input name="name" maxlength="20" placeholder="새 구분 이름 (예: 현대 AU)" aria-label="새 구분 이름" autocomplete="off">
+      <input name="name" maxlength="20" placeholder="새 구분 이름" aria-label="새 구분 이름" autocomplete="off">
       <button class="btn btn-primary" type="submit">만들기</button>
       ${auViewPicker()
         ? `<label class="au-new-view">보기 방식 <select name="view">${auViewOptions('')}</select><small>나중에 변경할 수 있습니다.</small></label>`
@@ -6192,7 +6192,7 @@ function renderAus(el) {
       const r = await call('apiSaveAu', S.token, form.elements.view ? { name, view: form.elements.view.value } : { name, chat: form.elements.chat.checked });
       setAus(r.aus);
       go('aus', {}, { replace: true, noHistory: true });
-      toast(`‘${name}’ 구분을 만들었습니다. 이 구분에서 사용할 프로필을 설정해 보세요.`);
+      toast(`‘${name}’ 구분을 만들었습니다. 이 구분에서 사용할 프로필을 설정할 수 있습니다.`);
     } catch (ex) {
       if (isAuthErr(ex)) return expired();
       err.textContent = errMsg(ex);
@@ -6416,7 +6416,7 @@ function afterAusChanged() {
 // ───────────── 백업 ─────────────
 const FORMATS = [
   { key: 'log', label: '역극 로그 (텍스트)', desc: '타래별로 묶어 시간순으로 정리합니다', ext: 'txt', mime: 'text/plain' },
-  { key: 'html', label: '역극 로그 (웹 페이지)', desc: '캐릭터 색을 살려 브라우저에서 읽기 좋게', ext: 'html', mime: 'text/html' },
+  { key: 'html', label: '역극 로그 (웹 페이지)', desc: '캐릭터 색을 표시하며 브라우저에서 열 수 있습니다', ext: 'html', mime: 'text/html' },
   { key: 'csv', label: '표 (CSV)', desc: '엑셀이나 구글 시트에서 열 수 있습니다', ext: 'csv', mime: 'text/csv' },
   { key: 'json', label: '전체 데이터 (JSON)', desc: '프로필과 글 전체. 다른 곳으로 옮길 때', ext: 'json', mime: 'application/json' },
 ];
@@ -10021,7 +10021,7 @@ async function enablePush(btn) {
     const n = await call('apiSavePush', S.token, sub.toJSON(), deviceLabel());
     store.set(K.push, '1');
     await renderPushBox(n);
-    toast('이 기기에서 알림을 켰습니다. ‘시험 알림 보내기’로 확인해 보세요.');
+    toast('이 기기에서 알림을 켰습니다. ‘시험 알림 보내기’로 확인할 수 있습니다.');
   } catch (e) {
     if (isAuthErr(e)) return expired();
     toast(/permission|denied|NotAllowed/i.test(rawMsg(e)) ? '알림 권한을 얻지 못했습니다.' : errMsg(e));
@@ -10262,7 +10262,7 @@ function renderPresence() {
   const top = $('#top-presence');
   if (!S.me) { side.innerHTML = ''; top.innerHTML = ''; return; }
   const list = others();
-  side.innerHTML = `<div class="pp-mark">${logoSlot('pp')}${list.length ? '멤버 목록' : '아직 혼자입니다'}</div>` +
+  side.innerHTML = `<div class="pp-mark">${logoSlot('pp')}${list.length ? '멤버 목록' : '다른 멤버가 없습니다'}</div>` +
     list.map(u => `<button type="button" class="pp" data-act="profile" data-uid="${u.id}">
         <span class="av-wrap">${avatar(u, 'sm')}</span>
         <span><span class="pp-name">${esc(u.displayName)}</span><br><span class="pp-status">@${esc(u.handle)}</span></span></button>`).join('') +

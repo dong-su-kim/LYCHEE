@@ -26,7 +26,7 @@ export const SCOPES = {
 // 앱 토큰으로 부를 수 있는 기능과 필요한 권한. 여기 없는 기능(비밀번호, 사이트 관리, 플러그인 설치, 가져오기, 백업, 관리 계정 등)은 앱으로 할 수 없습니다
 const FN_SCOPE = {
   apiBootstrap: 'read', apiTimeline: 'read', apiPoll: 'read', apiThread: 'read', apiNotifications: 'read',
-  apiUserPosts: 'read', apiUnanswered: 'read', apiBookmarks: 'read', apiSavedThreads: 'read', apiGetBot: 'read',
+  apiUserPosts: 'read', apiUnanswered: 'read', apiBookmarks: 'read', apiSavedThreads: 'read', apiSavedIndex: 'read', apiSavedCopy: 'read', apiGetBot: 'read',
   apiScheduled: 'read', apiSearch: 'read', apiGetNotify: 'read', apiMediaInfo: 'read', apiImportCount: 'read', apiPlugins: 'read',
 
   apiCreatePost: 'write:posts', apiEditPost: 'write:posts', apiDeletePost: 'write:posts', apiLike: 'write:posts',

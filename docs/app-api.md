@@ -23,7 +23,7 @@
 
 | 권한 | 허용하는 일 | 부를 수 있는 기능 |
 | --- | --- | --- |
-| `read` | 글, 타래, 알림, 프로필, 구분 읽기 | `apiBootstrap` `apiTimeline` `apiPoll` `apiThread` `apiNotifications` `apiUserPosts` `apiUnanswered` `apiBookmarks` `apiSavedThreads` `apiGetBot` `apiScheduled` `apiSearch` `apiGetNotify` `apiMediaInfo` `apiImportCount` `apiPlugins` |
+| `read` | 글, 타래, 알림, 프로필, 구분 읽기 | `apiBootstrap` `apiTimeline` `apiPoll` `apiThread` `apiNotifications` `apiUserPosts` `apiUnanswered` `apiBookmarks` `apiSavedThreads` `apiSavedIndex` `apiSavedCopy` `apiGetBot` `apiScheduled` `apiSearch` `apiGetNotify` `apiMediaInfo` `apiImportCount` `apiPlugins` |
 | `write:posts` | 글 쓰기·고치기·지우기, 마음, 북마크, 타래 보관 | `apiCreatePost` `apiEditPost` `apiDeletePost` `apiLike` `apiBookmark` `apiSaveThread` `apiSaveThreadNote` `apiPinPost` `apiHideNotification` `apiClearNotifications` `apiMentionDone` `apiMentionDoneAll` `apiSchedulePost` `apiEditScheduled` `apiCancelScheduled` `apiPublishScheduled` `apiMediaTickets` `apiMediaRegister` `apiHelperTicket` `apiSetThreadAu` `apiSetPostEvent` `apiPluginCall` |
 | `write:profile` | 프로필, 구분별 프로필, 내 꾸미기 고치기 | `apiUpdateProfile` `apiSaveAuProfile` `apiSaveMyTheme` |
 | `push` | 이 기기로 알림 받기 | `apiSavePush` `apiDeletePush` `apiSavePushPrefs` `apiTestNotify` |

@@ -39,6 +39,8 @@ const K = {
   snap: 'rp.snap',
   pos: 'rp.pos',
   fastStart: 'rp.fastStart',
+  offline: 'rp.offline',
+  offlinePics: 'rp.offline.pics',
   mine: 'rp.myTheme',
   notifRead: uid => 'rp.notifRead.' + uid,
   notifHide: uid => 'rp.notifHide.' + uid,
@@ -552,6 +554,7 @@ function thumbSrc(m) {
 document.addEventListener('error', e => {
   const img = e.target;
   if (img && img.tagName === 'IMG' && img.dataset.full && img.getAttribute('src') !== img.dataset.full) img.src = img.dataset.full;
+  else if (img && img.tagName === 'IMG' && CF) offImage(img);
 }, true);
 /** 내보내기·링크용: 언제나 https 주소 */
 function mediaUrl(m) {
@@ -2854,15 +2857,22 @@ function renderThread(el, params) {
   } else {
     el.innerHTML = '<div class="loading">타래를 불러오는 중…</div>';
   }
-  call('apiThread', S.token, params.id).then(r => {
+  const offMark = r => { // 저장해 둔 타래로 연 것이면 위에 한 줄로 알림
+    myView.off = r.off || 0;
+    const box = $('#thread-loading');
+    if (r.off && box) { box.insertAdjacentHTML('beforebegin', offNote(r.off)); box.hidden = true; }
+  };
+  callKept('apiThread', params.id).then(r => {
     if (S.view !== myView) return;
     ingest(r.posts);
     if (!shown || !S.thread || S.thread.rootId !== r.rootId || !$('#thread-list')) {
       mount(r.rootId, r.focusId, r.posts.map(p => p.id), r.au);
       S.thread.note = r.note || null;
       if (r.note) renderThreadAu();
+      offMark(r);
       return;
     }
+    offMark(r);
     S.thread.note = r.note || null;
     if (r.note) renderThreadAu();
     // 먼저 보여 준 화면에 빠진 글만 채웁니다(입력하던 글·스크롤은 그대로)
@@ -2888,8 +2898,8 @@ function renderThread(el, params) {
     }
   }).catch(e => {
     if (S.view !== myView) return;
-    if (shown) { const l = $('#thread-loading'); if (l) l.hidden = true; handleErr(e, true); return; }
-    el.innerHTML = emptyHTML(errMsg(e));
+    if (shown) { const l = $('#thread-loading'); if (l) { l.hidden = !isNetErr(e); l.textContent = '오프라인이라 받아 둔 글만 보입니다.'; } if (isNetErr(e)) myView.off = 1; handleErr(e, true); return; }
+    if (isNetErr(e) && CF) { myView.off = 1; el.innerHTML = emptyHTML('오프라인이라 이 타래를 열 수 없습니다.', offOn() ? '보관한 타래는 오프라인에서도 볼 수 있습니다. 연결되면 저절로 다시 엽니다.' : '연결되면 저절로 다시 엽니다.'); } else el.innerHTML = emptyHTML(errMsg(e));
     handleErr(e, true);
   });
 }
@@ -2933,6 +2943,7 @@ async function setThreadSaved(rootId, on) {
     const r = await call('apiSaveThread', S.token, rootId, on);
     if (r.rootId !== rootId) { S.saved.delete(rootId); if (r.on) S.saved.add(r.rootId); }
     forgetArchive();
+    offTouch([rootId, r.rootId]);
     toast(on ? '타래를 보관함에 보관했습니다.' : '타래를 보관함에서 뺐습니다.');
     return true;
   } catch (e) {
@@ -2975,6 +2986,7 @@ function openThreadNote(rootId) {
         if (!S.saved) S.saved = new Set();
         S.saved.add(r.rootId);
         const note = { title: r.title, memo: r.memo };
+        offTouch([r.rootId]);
         if (S.thread && (S.thread.rootId === rootId || S.thread.rootId === r.rootId)) { S.thread.note = note; renderThreadAu(); }
         if (S.sv) { const t = S.sv.threads.find(x => x.rootId === rootId || x.rootId === r.rootId); if (t) { Object.assign(t, note); renderSavedList(); } }
         closeModal();
@@ -3203,7 +3215,7 @@ function quoteNameColor(color, c) {
 
 async function openReader(rootId) {
   let r;
-  try { r = await call('apiThread', S.token, rootId); } catch (e) { handleErr(e); return; }
+  try { r = await callKept('apiThread', rootId); } catch (e) { handleErr(e); return; }
   ingest(r.posts);
   const posts = r.posts.filter(p => !p.deleted && !isTemp(p.id)).sort((a, b) => (a.createdAt - b.createdAt) || (a.id - b.id));
   if (!posts.length) { toast('읽을 글이 없습니다.'); return; }
@@ -4697,7 +4709,7 @@ function profileFormUser(form) {
 const SETTINGS_SECS = [
   { id: 'profile', title: '프로필', icon: 'i-user', sub: () => '이름, 소개, 프로필 항목, 캐릭터 색, 이미지' },
   { id: 'notify', title: '알림', icon: 'i-bell', sub: () => (STATIC ? '앱 알림, 이메일, 알림 조건' : '이메일, 알림 조건') },
-  { id: 'device', title: '이 기기', icon: 'i-device', sub: () => 'CW 펼치기, 빠른 시작, 홈 화면에 추가' },
+  { id: 'device', title: '이 기기', icon: 'i-device', sub: () => offCan() ? 'CW 펼치기, 빠른 시작, 오프라인 저장, 홈 화면에 추가' : 'CW 펼치기, 빠른 시작, 홈 화면에 추가' },
   { id: 'site', title: '사이트', icon: 'i-link', sub: () => ['사이트 주소', CF ? '구글 도우미' : '', mediaOn() ? '이미지 저장 위치' : ''].filter(Boolean).join(', ') },
   { id: 'siteadmin', title: '사이트 관리', icon: 'i-sliders', nav: 'siteadmin', sub: () => '사이트 이름·로고, 글꼴 추가, 기본 꾸미기' },
   { id: 'bot', title: '자동봇', icon: 'i-dice', show: () => !!CFG.bot, sub: () => '봇 아이디와 이름, 문구 목록' },
@@ -4800,6 +4812,10 @@ function settingsBodyHTML(id) {
   if (id === 'device') return `    <h3>읽기</h3>
     <label class="check"><input type="checkbox" id="cw-open-all"${S.cwOpenAll ? ' checked' : ''}><span>CW(내용 경고) 글 항상 펼치기 <small>이 기기에만 적용됩니다</small></span></label>
     <label class="check"><input type="checkbox" id="fast-start"${fastStartOn() ? ' checked' : ''}><span>빠른 시작 <small>마지막으로 본 타임라인을 이 기기에 저장해 둡니다. 로그아웃하거나 기능을 끄면 삭제됩니다.</small></span></label>
+    ${offCan() ? `<h3>오프라인 저장</h3>
+    <label class="check"><input type="checkbox" id="offline-on"${offOn() ? ' checked' : ''}><span>보관한 타래를 이 기기에 저장 <small>인터넷이 끊겨도 보관함과 타래 읽기를 볼 수 있습니다. 로그아웃하거나 끄면 이 기기에서 삭제되고, 보관함에는 그대로 남습니다.</small></span></label>
+    <label class="check"><input type="checkbox" id="offline-pics"${offPicsOn() ? ' checked' : ''}${offOn() ? '' : ' disabled'}><span>이미지도 함께 저장 <small>데이터와 저장 공간을 더 씁니다</small></span></label>
+    <p class="hint-line" id="off-state" role="status"></p>` : ''}
     <h3>앱처럼 쓰기</h3>
     <p class="lead">휴대폰 홈 화면에 추가하면 아이콘을 눌러 주소창 없이 바로 열 수 있습니다.</p>
     <button type="button" class="btn" data-act="${S.installEvt ? 'install-now' : 'install-help'}">${S.installEvt ? '앱 설치' : '홈 화면에 추가하는 방법'}</button>`;
@@ -4876,6 +4892,15 @@ function renderSettings(el, params) {
     if (fast.checked) { store.del(K.fastStart); saveSnap(); toast('다음에 열 때 저장된 화면부터 바로 표시합니다.'); }
     else { store.set(K.fastStart, '0'); clearSnap(); toast('빠른 시작을 끄고 이 기기에 저장된 화면을 삭제했습니다.'); }
   });
+  const offBox = $('#offline-on', el);
+  if (offBox) {
+    offPaint();
+    offBox.addEventListener('change', () => { offSet(offBox.checked); offPaint(); if (!offBox.checked) toast('오프라인 저장을 끄고 이 기기에 저장한 타래를 삭제했습니다.'); });
+    $('#offline-pics', el).addEventListener('change', e => {
+      if (e.target.checked) { store.set(K.offlinePics, '1'); offSync(true); toast('저장한 타래의 이미지를 받습니다.'); }
+      else { store.del(K.offlinePics); offTx(['pics'], 'readwrite', o => o('pics').clear()).then(offPaint, () => {}); }
+    });
+  }
   const cwAll = $('#cw-open-all', el);
   if (cwAll) cwAll.addEventListener('change', () => {
     S.cwOpenAll = cwAll.checked;
@@ -6817,12 +6842,15 @@ function renderSaved(el) {
       ${S.aus.size ? `<select id="saved-au" class="sel-sm" aria-label="구분">${auOptions(S.sv.au, true)}</select>` : ''}
       <button type="button" class="btn" data-act="bulk-save">한꺼번에 보관</button>
     </div>
+    <p class="off-line" id="off-line" role="status" hidden></p>
     <div class="feed" id="alist"></div>
     <div class="feed-more" id="amore"></div>`;
   const auSel = $('#saved-au', el);
   if (auSel) auSel.addEventListener('change', () => { S.sv.au = auSel.value; loadSaved(true); });
   renderSavedList();
   loadSaved(true);
+  offPaint();
+  if (offOn() && !OFF.checked) offSoon(500);
 }
 async function loadSaved(reset, btn) {
   const st = S.sv;
@@ -6831,14 +6859,25 @@ async function loadSaved(reset, btn) {
   if (btn) { btn.disabled = true; btn.textContent = '불러오는 중…'; }
   const myView = S.view;
   try {
-    const r = await call('apiSavedThreads', S.token, reset ? 0 : st.nextOffset, st.order, st.au === 'all' ? null : Number(st.au));
+    const r = await callKept('apiSavedThreads', reset ? 0 : st.nextOffset, st.order, st.au === 'all' ? null : Number(st.au));
     if (S.view !== myView) return;
+    myView.off = r.off || 0;
+    offPaint();
     r.threads.forEach(t => ingest([t.post]));
     st.threads = reset ? r.threads : st.threads.concat(r.threads);
     Object.assign(st, { nextOffset: r.nextOffset, total: r.total, saved: r.saved, loaded: true });
     renderSavedList();
     if (reset) window.scrollTo(0, 0);
   } catch (e) {
+    if (isNetErr(e) && !st.loaded && S.view === myView) {
+      myView.off = 1;
+      const list = $('#alist'), sum = $('#arch-sum');
+      if (sum) sum.textContent = '';
+      if (list) list.innerHTML = emptyHTML('오프라인입니다.', offOn() ? '아직 이 기기에 저장한 타래가 없습니다. 연결되면 저절로 다시 불러옵니다.' : '연결되면 저절로 다시 불러옵니다.');
+      const l = $('#off-line');
+      if (l) l.hidden = true;
+      return;
+    }
     handleErr(e);
   } finally {
     st.loading = false;
@@ -6944,6 +6983,7 @@ function openBulkSave() {
         const r = await call('apiSaveThreadsBulk', S.token, optsOf(), true);
         if (!S.saved) S.saved = new Set();
         r.roots.forEach(id => S.saved.add(id));
+        offTouch(r.roots);
         afterSavedChange();
         if (f.isConnected) bulkSaveDone(card, r);
         else toast(`타래 ${nf(r.add)}개를 보관함에 넣었습니다.`);
@@ -6976,6 +7016,7 @@ function bulkSaveDone(card, r) {
     try {
       const u = await call('apiUndoSaveThreadsBulk', S.token, r.at);
       if (S.saved) u.roots.forEach(id => S.saved.delete(id));
+      offTouch(u.roots);
       afterSavedChange();
       if (!box.isConnected) return;
       box.innerHTML = `<p role="status">보관을 되돌렸습니다. 타래 ${nf(u.removed)}개를 보관함에서 뺐습니다.${u.removed < r.add ? ` 제목·메모를 넣은 ${nf(r.add - u.removed)}개는 그대로 두었습니다.` : ''}</p>
@@ -10206,6 +10247,7 @@ function liveStart() {
     if (m.t === 'ok') {
       LIVE.on = true;
       outKick();
+      if (S.view && S.view.off) offBack();
       LIVE.tries = 0;
       clearInterval(LIVE.ping);
       LIVE.ping = setInterval(() => { if (LIVE.on && !document.hidden) { try { ws.send('ping'); } catch (x) { /* noop */ } } }, 30000);
@@ -10329,6 +10371,7 @@ function applyChanges(fresh, upd) {
     if (p.id < ARCH_BASE() && p.mentions.indexOf(S.me.id) >= 0 && p.id > S.notifRead) S.unread++;
   });
   updateBadges();
+  if (S.saved && S.saved.size && offOn()) offTouch([...new Set(fresh.concat(upd).filter(p => !p.pending).map(p => p.rootId || p.id))].filter(r => S.saved.has(r)), 15000);
   patchView(fresh, upd, incoming);
 }
 
@@ -10581,6 +10624,7 @@ async function boot(isNew, refresh) {
     openBootHash(hash);
     takePendingOpen();
     outboxStart();
+    offStart();
     takeShare();
   }
   schedulePoll(500);
@@ -10588,6 +10632,276 @@ async function boot(isNew, refresh) {
   pluginStart();
   if (STATIC) { setTimeout(syncPush, 2500); setTimeout(ensureBrandIcons, 4000); }
   saveSnap();
+}
+
+// ───────────── 오프라인 저장(GitHub판): 보관한 타래를 이 기기에 받아 두고, 연결이 없으면 그것으로 엽니다 ─────────────
+// 처음에는 보관한 타래를 조금씩 모두 받고, 그 뒤로는 바뀐 타래만 다시 받습니다. 로그아웃하거나 끄면 지웁니다.
+// 설치한 앱에서는 기본으로 켜고, 브라우저에서는 보관함이나 [설정 → 이 기기]에서 켭니다
+const OFF = { db: null, gen: 0, busy: false, timer: 0, dirty: new Set(), checked: 0, have: null, done: 0, total: 0, at: 0, back: 0, full: false, urls: new Map() };
+const OFF_EVERY = 30 * 60e3; // 전체 확인 간격(그 사이 바뀐 타래는 받는 대로 고침)
+function offCan() { return CF && !!CFG.savedCopy && 'indexedDB' in window; }
+function offOn() { const v = store.get(K.offline); return offCan() && (v === '1' || (v !== '0' && isStandalone())); }
+function offPicsOn() { return offOn() && store.get(K.offlinePics) === '1'; }
+function offOpen() {
+  if (!OFF.db) {
+    OFF.db = new Promise((resolve, reject) => {
+      const r = indexedDB.open('lychee-offline', 1);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        d.createObjectStore('list', { keyPath: 'rootId' });              // 보관함 목록 한 줄(첫 글, 글 수, 제목·메모, 표)
+        d.createObjectStore('posts', { keyPath: 'rootId' }).createIndex('ids', 'ids', { multiEntry: true }); // 타래의 글 전부
+        d.createObjectStore('pics', { keyPath: 'u' });
+        d.createObjectStore('meta', { keyPath: 'k' });
+      };
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    OFF.db.catch(() => { OFF.db = null; });
+  }
+  return OFF.db;
+}
+/** fn(칸 이름 → 저장소) 안에서 요청을 하고, 다 적힌 뒤 마지막으로 돌려준 요청의 값을 줍니다 */
+async function offTx(names, mode, fn) {
+  const d = await offOpen();
+  return new Promise((resolve, reject) => {
+    const tx = d.transaction(names, mode);
+    const r = fn(n => tx.objectStore(n));
+    tx.oncomplete = () => resolve(r && r.result);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('저장하지 못했습니다.'));
+  });
+}
+const offAll = n => offTx([n], 'readonly', o => o(n).getAll());
+const offKeys = n => offTx([n], 'readonly', o => o(n).getAllKeys());
+const offGet = (n, k) => offTx([n], 'readonly', o => o(n).get(k));
+function offWipe() {
+  OFF.gen++;
+  clearTimeout(OFF.timer);
+  OFF.have = null; OFF.done = OFF.total = OFF.at = OFF.checked = 0; OFF.full = false;
+  OFF.dirty.clear();
+  OFF.urls.forEach(u => u && URL.revokeObjectURL(u));
+  OFF.urls.clear();
+  if (!('indexedDB' in window)) return Promise.resolve();
+  return offTx(['list', 'posts', 'pics', 'meta'], 'readwrite', o => { ['list', 'posts', 'pics', 'meta'].forEach(n => o(n).clear()); }).catch(() => {});
+}
+function offSet(on) {
+  store.set(K.offline, on ? '1' : '0');
+  if (!on) { store.del(K.offlinePics); offWipe().then(offPaint); return; }
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* noop */ }
+  offSync(true);
+}
+/** 처음 켰을 때·앱을 열었을 때: 서버의 표와 견주어 바뀐 타래만 받습니다 */
+async function offSync(force) {
+  if (!offOn() || !S.me || !S.token || navigator.onLine === false) return;
+  if (S.refreshing || OFF.busy) return offSoon(4000); // 앞의 일이 끝난 뒤에
+  if (!force && Date.now() - OFF.checked < OFF_EVERY) return offSome();
+  const gen = OFF.gen, uid = S.me.id;
+  OFF.busy = true;
+  OFF.full = false;
+  try {
+    const meta = await offGet('meta', 'state');
+    if (meta && meta.uid !== uid) { await offTx(['list', 'posts', 'pics', 'meta'], 'readwrite', o => { ['list', 'posts', 'pics', 'meta'].forEach(n => o(n).clear()); }); }
+    OFF.have = new Map((await offAll('list')).map(t => [t.rootId, t.fp]));
+    const idx = (await call('apiSavedIndex', S.token)).threads;
+    if (gen !== OFF.gen) return;
+    const now1 = new Set(idx.map(t => t[0]));
+    await offDrop([...OFF.have.keys()].filter(r => !now1.has(r)));
+    const need = idx.filter(t => OFF.have.get(t[0]) !== t[1]).sort((a, b) => b[3] - a[3]).map(t => t[0]); // 최근에 보관한 것부터
+    OFF.total = idx.length;
+    OFF.done = idx.length - need.length;
+    OFF.checked = Date.now();
+    offPaint();
+    await offFetch(need, gen);
+    if (gen !== OFF.gen) return;
+    OFF.at = Date.now();
+    await offTx(['meta'], 'readwrite', o => o('meta').put({ k: 'state', uid, at: OFF.at, total: OFF.total }));
+    if (offPicsOn()) await offPics(gen);
+  } catch (e) {
+    if (e && e.name === 'QuotaExceededError') OFF.full = true;
+    else if (!isNetErr(e)) console.warn('offline', e);
+    OFF.checked = 0; // 다음 기회에 이어서
+  } finally { OFF.busy = false; offPaint(); }
+  if (OFF.dirty.size) offSoon(3000);
+}
+async function offDrop(roots) {
+  if (!roots.length) return;
+  roots.forEach(r => OFF.have && OFF.have.delete(r));
+  await offTx(['list', 'posts'], 'readwrite', o => { roots.forEach(r => { o('list').delete(r); o('posts').delete(r); }); });
+}
+async function offFetch(roots, gen) {
+  while (roots.length && gen === OFF.gen) {
+    const r = await call('apiSavedCopy', S.token, roots.slice(0, 200));
+    if (gen !== OFF.gen) return;
+    await offDrop(r.gone);
+    await offTx(['list', 'posts'], 'readwrite', o => {
+      r.threads.forEach(t => {
+        const posts = t.posts;
+        const line = Object.assign({}, t, { post: posts.find(p => !p.deleted) || posts[0] });
+        delete line.posts;
+        o('list').put(line);
+        o('posts').put({ rootId: t.rootId, ids: posts.map(p => p.id), posts, at: Date.now() });
+      });
+    });
+    r.threads.forEach(t => { if (!OFF.have.has(t.rootId) || OFF.done < OFF.total) OFF.done = Math.min(OFF.total, OFF.done + 1); OFF.have.set(t.rootId, t.fp); });
+    roots = r.rest.concat(roots.slice(200));
+    if (!r.threads.length && !r.gone.length) return; // 더 줄 것이 없음
+    offPaint();
+    if (roots.length) await new Promise(z => setTimeout(z, 150)); // 화면이 버벅이지 않게 쉬엄쉬엄
+  }
+}
+/** 보고 있는 사이 바뀐 타래(새 글·수정·보관·제목)만 */
+async function offSome() {
+  if (!OFF.dirty.size || OFF.busy || !offOn() || !S.me || navigator.onLine === false) return;
+  const roots = [...OFF.dirty];
+  OFF.dirty.clear();
+  const gen = OFF.gen;
+  OFF.busy = true;
+  try {
+    if (!OFF.have) OFF.have = new Map((await offAll('list')).map(t => [t.rootId, t.fp]));
+    const keep = roots.filter(r => S.saved && S.saved.has(r));
+    await offDrop(roots.filter(r => keep.indexOf(r) < 0));
+    OFF.total = Math.max(OFF.have.size, S.saved ? S.saved.size : 0);
+    OFF.done = OFF.have.size;
+    await offFetch(keep, gen);
+    if (offPicsOn()) await offPics(gen);
+  } catch (e) {
+    if (e && e.name === 'QuotaExceededError') OFF.full = true;
+    roots.forEach(r => OFF.dirty.add(r));
+  } finally { OFF.busy = false; offPaint(); }
+}
+function offSoon(ms) { clearTimeout(OFF.timer); OFF.timer = setTimeout(() => offSync(), ms); }
+/** 이 타래가 바뀜(보관·해제·제목·새 글) */
+function offTouch(roots, ms) {
+  if (!offOn() || !roots.length) return;
+  roots.forEach(r => OFF.dirty.add(r));
+  offSoon(ms || 1500);
+}
+/** 이미지(고른 사람만): 저장한 타래에 붙은 것 가운데 없는 것만 받고, 더는 쓰지 않는 것은 지움 */
+async function offPics(gen) {
+  const use = new Set();
+  (await offAll('posts')).forEach(t => t.posts.forEach(p => (p.media || []).forEach(m => { if (m.u) use.add(m.u); })));
+  const have = new Set(await offKeys('pics'));
+  const old = [...have].filter(u => !use.has(u));
+  if (old.length) await offTx(['pics'], 'readwrite', o => { old.forEach(u => o('pics').delete(u)); });
+  for (const u of use) {
+    if (have.has(u)) continue;
+    if (gen !== OFF.gen || !offPicsOn()) return;
+    let r;
+    try { r = await fetchMediaBytes({ u }); } catch (e) { if (navigator.onLine === false) return; continue; } // 지워진 이미지 등은 건너뜀
+    if (gen !== OFF.gen) return;
+    await offTx(['pics'], 'readwrite', o => o('pics').put({ u, blob: new Blob([r.data], { type: 'image/' + (r.ext === 'jpg' ? 'jpeg' : r.ext) }) }));
+  }
+}
+/** 화면에서 받지 못한 이미지를 저장해 둔 것으로. 없으면 끊겼을 때만 안내를 보여 줌 */
+async function offImage(img) {
+  const src = img.dataset.full || img.getAttribute('src') || '';
+  if (!src || /^(blob|data):/.test(img.getAttribute('src') || '') || !img.matches('.pm-item img, .rd-img, .lightbox img')) return;
+  const local = CF && src.indexOf(API_BASE + '/media/') === 0 ? 'r2:' + src.slice(API_BASE.length + 7) : src;
+  let url = OFF.urls.get(local);
+  if (!url && offOn()) {
+    const r = await offGet('pics', local).catch(() => null);
+    if (r && r.blob) { url = URL.createObjectURL(r.blob); OFF.urls.set(local, url); }
+  }
+  if (url) { img.dataset.full = url; img.src = url; }
+  else if (navigator.onLine === false) { const box = img.closest('.pm-item') || img; box.classList.add('is-offline'); }
+}
+const OFF_WAIT = 8000; // 이만큼 답이 없으면(신호가 약함) 저장해 둔 것을 먼저 보여 줌
+/** 읽기 요청. 서버에 닿지 않으면 이 기기에 저장해 둔 타래로 답합니다(돌려준 값의 off: 저장한 시각) */
+async function callKept(fn, ...args) {
+  if (!offOn()) return call(fn, S.token, ...args);
+  if (navigator.onLine === false) { const r = await offAnswer(fn, args).catch(() => null); if (r) return r; }
+  const req = call(fn, S.token, ...args);
+  req.catch(() => {});
+  let slow = 0;
+  try {
+    return await Promise.race([req, new Promise((_, no) => { slow = setTimeout(() => no(new Error('NetworkError: slow')), OFF_WAIT); })]);
+  } catch (e) {
+    if (!isNetErr(e)) throw e;
+    const r = await offAnswer(fn, args).catch(() => null);
+    if (r) {
+      req.then(() => { if (Date.now() - OFF.back > 60e3) offBack(); }, () => {}); // 늦게라도 닿으면 새 내용으로(되풀이하지 않게 1분에 한 번)
+      return r;
+    }
+    return req; // 저장해 둔 것이 없으면 끝까지 기다리거나 원래 오류로
+  } finally { clearTimeout(slow); }
+}
+async function offAnswer(fn, args) {
+  const fresh = p => S.posts.get(p.id) || p; // 이미 받아 둔 글이 더 새것
+  if (fn === 'apiThread') {
+    const id = Number(args[0]);
+    const t = await offTx(['posts'], 'readonly', o => o('posts').index('ids').get(id));
+    if (!t) return null;
+    const l = (await offGet('list', t.rootId)) || {};
+    return { rootId: t.rootId, focusId: id, posts: t.posts.map(fresh), au: l.au || 0, note: { title: l.title || '', memo: l.memo || '' }, off: t.at };
+  }
+  if (fn === 'apiSavedThreads') {
+    const [offset, order, au] = args;
+    const every = await offAll('list');
+    const st = await offGet('meta', 'state');
+    if (!every.length && !st) return null;
+    const list = every.filter(t => au == null || (t.au || 0) === au);
+    list.sort(order === 'asc' ? (a, b) => a.firstAt - b.firstAt || a.rootId - b.rootId : order === 'desc' ? (a, b) => b.lastAt - a.lastAt || b.rootId - a.rootId : (a, b) => b.savedAt - a.savedAt || b.rootId - a.rootId);
+    const n = offset + 30;
+    return { threads: list.slice(offset, n).map(t => Object.assign({}, t, { post: fresh(t.post) })), total: list.length, saved: every.length, nextOffset: n < list.length ? n : 0, off: (st && st.at) || 1 };
+  }
+  return null;
+}
+/** 연결되면 저장해 둔 것으로 보던 화면을 새 내용으로(글을 쓰는 중이면 그대로 둠) */
+function offBack() {
+  offSoon(4000);
+  const v = S.view;
+  if (!v || !v.off || (document.activeElement && document.activeElement.matches('textarea, input')) || $('.reader')) return;
+  v.off = 0;
+  OFF.back = Date.now();
+  go(v.name, v.params, { replace: true, restore: true, noHistory: true });
+}
+window.addEventListener('online', () => setTimeout(offBack, 500));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && offOn()) offSoon(5000); });
+/** 보관함 위의 한 줄: 지금 상태와, 꺼져 있으면 켜는 단추 */
+function offLineHTML() {
+  if (!offCan()) return '';
+  const v = S.view;
+  if (v && v.off) return `<span>${offWord()} 이 기기에 저장해 둔 타래를 보여 줍니다.</span>`;
+  if (!offOn()) return `<span>인터넷이 끊겨도 보관한 타래를 읽을 수 있습니다.</span><button type="button" class="link-btn" data-act="offline-on">오프라인 저장 켜기</button>`;
+  return `<span>${esc(offState())}</span>`;
+}
+function offState() {
+  if (OFF.full) return `기기의 저장 공간이 부족해 타래 ${nf(OFF.done)}개만 저장했습니다.`;
+  if (OFF.total && OFF.done < OFF.total) return OFF.busy ? `오프라인에서 볼 수 있게 저장하는 중 (${nf(OFF.done)}/${nf(OFF.total)})` : `타래 ${nf(OFF.total)}개 중 ${nf(OFF.done)}개를 저장했습니다. 연결되면 이어서 저장합니다.`;
+  if (OFF.done) return `오프라인에서도 볼 수 있습니다. 타래 ${nf(OFF.done)}개를 저장했습니다.`;
+  return S.saved && S.saved.size ? '오프라인에서 볼 수 있게 저장할 준비를 하고 있습니다.' : '타래를 보관하면 오프라인에서도 볼 수 있게 저장합니다.';
+}
+function offPaint() {
+  const a = $('#off-line');
+  if (a) { a.innerHTML = offLineHTML(); a.hidden = !a.innerHTML; }
+  const b = $('#off-state');
+  if (b) {
+    b.textContent = offOn() ? offState() : '';
+    if (offOn() && navigator.storage && navigator.storage.estimate && !OFF.busy) offSize().then(t => { if (b.isConnected && t && offOn()) b.textContent = offState() + ' ' + t; }).catch(() => {});
+  }
+  const pics = $('#offline-pics');
+  if (pics) { pics.disabled = !offOn(); pics.checked = offPicsOn(); }
+}
+async function offSize() {
+  const e = await navigator.storage.estimate();
+  const mb = (e.usageDetails && e.usageDetails.indexedDB != null ? e.usageDetails.indexedDB : 0) / 1048576;
+  return mb ? `(${mb < 1 ? '1MB 미만' : Math.round(mb) + 'MB'} 사용)` : '';
+}
+/** 앱을 연 뒤: 저장해 둔 것이 있으면 상태부터 읽고, 한가해지면 확인 */
+async function offStart() {
+  if (!offOn() || !S.me) return;
+  if (!OFF.have) {
+    try {
+      const [keys, st] = [await offKeys('list'), await offGet('meta', 'state')];
+      if (!OFF.total) { OFF.done = keys.length; OFF.total = st ? Math.max(st.total || 0, keys.length) : keys.length; OFF.at = st ? st.at : 0; }
+      offPaint();
+    } catch (e) { return; }
+  }
+  offSoon(6000);
+}
+function offWord() { return navigator.onLine === false ? '오프라인입니다.' : '연결이 원활하지 않습니다.'; }
+function offNote(ts) {
+  const t = Date.now() - ts < 60e3 ? '방금' : relTime(ts) + '에';
+  return `<p class="off-note" role="status">${offWord()} ${esc(t)} 저장해 둔 내용입니다.</p>`;
 }
 
 // ───────────── 빠른 시작: 마지막으로 본 화면을 이 기기에 저장해 두고, 열자마자 보여 줍니다 ─────────────
@@ -10636,6 +10950,7 @@ function writeSnap() {
     media: S.media || null, // 끊긴 채 열어도 사진을 붙여 쓸 수 있게
     rev: S.rev, lastId: S.lastId, now: now(), hasMore: S.home.hasMore || S.home.ids.length > ids.length,
     posts: ids.map(id => S.posts.get(id)).filter(Boolean),
+    savedThreads: Array.from(S.saved || []),
     pins: Array.from(S.pins || []), // 프로필에 고정한 글(몇 개뿐)
     cuts: (S.home.cuts || []).filter(b => ids.indexOf(b) >= 0),
     notif: { ids: nids, posts: nids.filter(id => ids.indexOf(id) < 0).map(id => S.posts.get(id)).filter(Boolean) },
@@ -10679,6 +10994,7 @@ function showFromSnap(s) {
   openBootHash(hash);
   takePendingOpen();
   outboxStart();
+    offStart();
   takeShare();
 }
 /** 처음 열 때: 홈을 깔고, 알림·주소로 바로 들어온 글이면 그 위에 엽니다(뒤로 가기 → 홈).
@@ -10705,6 +11021,7 @@ function logoutLocal() {
   clearTimeout(OUT.timer);
   OUT.q = []; // 기기에 보관한 글은 남아, 다시 로그인하면 이어서 보냅니다
   OUT.uid = 0;
+  offWipe();
   swToken = '';
   setSwMeta('auth', null);
   setAppCount(0);
@@ -10901,6 +11218,7 @@ function onAct(act, el) {
     case 'notif-hide': return hideNotif(id);
     case 'like': return toggleLike(id);
     case 'unsend': return unsend(id);
+    case 'offline-on': offSet(true); offPaint(); return toast('보관한 타래를 이 기기에 저장합니다. 설정의 ‘이 기기’에서 끌 수 있습니다.');
     case 'post-menu': return openPostMenu(el, id);
     case 'copy-post': { const p = S.posts.get(id); return p && copyText(plainText(splitCw(p).body).trim(), null, '글을 복사했습니다.'); }
     case 'npc-new': return openNpcEditor(0);

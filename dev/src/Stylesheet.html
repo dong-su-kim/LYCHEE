@@ -397,7 +397,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .bm-btn svg { display: none; }
 @media (max-width: 720px) {
   /* 휴대폰: 자주 쓰는 것만 두고 나머지는 ⋯ 안으로. 단추마다 손가락에 맞는 크기(높이 44px) */
-  .post-actions { flex-wrap: nowrap; gap: 0; margin: 0 -8px -6px -8px; }
+  .post-actions { gap: 0; margin: 0 -8px -6px -8px; } /* 한 줄에 안 들어가면 줄을 바꿈: 안 그러면 화면이 옆으로 넓어지고 맨 아래 탭 줄까지 따라 길어짐 */
   .post-actions .link-btn { min-height: 44px; padding: 0 8px; }
   .post-actions .pa-end { gap: 0; }
   .post-actions .pa-end .link-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; }
@@ -641,6 +641,12 @@ mark.hit { padding: 0 1px; border-radius: calc(3px * var(--round)); background: 
 .seg-sm.seg-3 { grid-template-columns: auto auto auto; }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(30, 20, 60, .08); }
 .arch-tools .btn { height: 34px; }
+.off-line, .off-note { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin: 0; padding: 10px 20px; border-bottom: 1px solid var(--rule); background: var(--sunk); color: var(--muted); font-size: 0.8667rem; }
+.off-line[hidden] { display: none; }
+.off-line .link-btn { margin: 0 -4px; padding: 6px 4px; color: var(--accent); font-weight: 600; font-size: inherit; }
+.pm-item.is-offline img { visibility: hidden; }
+.pm-item.is-offline::after { content: '오프라인에서는 볼 수 없는 이미지'; position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; color: var(--muted); font: 0.8333rem/1.4 var(--font-ui); text-align: center; }
+.rd-img.is-offline { display: none; }
 .empty-cta { text-align: center; padding: 0 20px 48px; }
 .arch-clear { margin-top: 24px; }
 

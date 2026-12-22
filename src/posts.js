@@ -197,9 +197,15 @@ export async function apiTimeline(c, token, beforeId, au) {
 
 // 글 안의 주소(화면에서 링크가 되는 것과 같은 기준)
 const LINK_RE = /https?:\/\/[^\s<>"']/i;
+// 프로필 탭의 조건. 원글을 가져오지 않은 답글(source_reply만 있는 글)도 답글로 칩니다
+const KIND_SQL = {
+  first: " AND reply_to = 0 AND IFNULL(source_reply, '') = ''",
+  reply: " AND (reply_to != 0 OR IFNULL(source_reply, '') != '')",
+  media: " AND media != ''",
+};
 const LINK_SCAN = 120; // 링크 탭: 한 번에 풀어 보는 글 수(요청 하나가 가볍게)
 
-/** 프로필의 글. kind: ''(전체) · 'media'(이미지를 첨부한 글) · 'links'(본문에 링크가 있는 글) */
+/** 프로필의 글. kind: ''(전체) · 'first'(타래를 시작한 글) · 'reply'(답글) · 'media'(이미지를 첨부한 글) · 'links'(본문에 링크가 있는 글) */
 export async function apiUserPosts(c, token, userId, beforeId, au, kind) {
   userId = Number(userId) || 0;
   const cur = afterCursor(beforeId);
@@ -207,11 +213,11 @@ export async function apiUserPosts(c, token, userId, beforeId, au, kind) {
   const auSql = isAuArg(au) ? ' AND au = ?' : '';
   const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
   if (kind === 'links') return userLinkPosts(c, token, userId, cur, auSql, auArgs);
-  const mediaSql = kind === 'media' ? " AND media != ''" : '';
+  const kindSql = KIND_SQL[kind] || '';
   // 글 탭 첫 쪽이면 고정한 글도 같이(고정한 순서: 최근에 고정한 것부터). 구분을 골랐으면 그 구분의 것만
-  const pinned = !kind && !Number(beforeId);
+  const pinned = (!kind || kind === 'first') && !Number(beforeId);
   await auth(c, token, th => [
-    q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${mediaSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, th, th, ...cur.args, lim),
+    q(c.env, `SELECT * FROM posts WHERE user_id = ?${auSql}${kindSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, userId, ...auArgs, th, th, ...cur.args, lim),
     pinned ? q(c.env, `SELECT * FROM posts WHERE id IN (SELECT post_id FROM pins WHERE user_id = ?) AND user_id = ?${auSql} AND deleted = 0 AND npc = 0 AND ${FEED_SQL}
       ORDER BY (SELECT created_at FROM pins WHERE post_id = posts.id) DESC LIMIT ${PIN_MAX}`, userId, userId, ...auArgs, th, th) : null,
   ].filter(Boolean));

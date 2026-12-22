@@ -1,4 +1,4 @@
-// 리치 lite: 프로필 탭(링크 글 찾기, 이미지 탭은 빈 목록)
+// 리치 lite: 프로필 탭(글·답글 나누기, 링크 글 찾기, 이미지 탭은 빈 목록)
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
@@ -37,6 +37,14 @@ check('링크 탭 한 번에는 최근 글 일부만 보고 이어서 부를 곳
 let cursor = first.cursor, got = ids(first), calls = 1, r;
 do { r = ctx.apiUserPosts(A, uid, cursor, undefined, 'links'); got = got.concat(ids(r)); cursor = r.cursor; calls++; } while (r.hasMore && calls < 10);
 check('이어서 부르면 오래된 링크 글까지(지운 글·상대 글·http 없는 주소는 빼고)', same(got, [L2, L1]) && !r.hasMore, { got, calls });
+const T = ctx.apiCreatePost(B, '상대가 연 타래', 0, 0, '').id;
+const R1 = ctx.apiCreatePost(A, '상대 타래에 답글', T, 0, '').id;
+const R2 = ctx.apiCreatePost(A, '이어 쓰기', R1, 0, '').id;
+const pages = kind => { let c = 0, out = [], x; do { x = ctx.apiUserPosts(A, uid, c, undefined, kind); out = out.concat(ids(x)); c = x.cursor; } while (x.hasMore); return out; };
+const fst = ctx.apiUserPosts(A, uid, 0, undefined, 'first');
+check('글 탭은 타래를 시작한 글만, 고정한 글 목록도 함께', fst.posts.every(p => !p.replyToId) && fst.posts[0].id === N1 && Array.isArray(fst.pinned), ids(fst));
+check('답글 탭은 답글만', same(pages('reply'), [R2, R1]), pages('reply'));
+check('글과 답글을 합치면 전체', same([R2, R1].concat(pages('first')), pages('')));
 check('이미지 탭(lite에는 첨부가 없음)은 빈 목록', same(ctx.apiUserPosts(A, uid, 0, undefined, 'media'), { posts: [], hasMore: false, cursor: 0 }));
 
 const ok = results.filter(Boolean).length;

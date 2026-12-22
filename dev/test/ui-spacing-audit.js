@@ -146,7 +146,7 @@ const measureCard = sel => {
       await card('event-modal', async () => { await openC(); await P.click(where + ' [data-ev-toggle]'); }, vp.m ? '#modal .modal-card' : '.home-composer', closeC);
       await page('thread', '#/post/' + root.id, '.thread-note');
       await card('note-form', async () => { await P.click('.thread-note [data-act="thread-note"]'); }, '#modal .modal-card');
-      await card('share', async () => { await P.click(`#thread-list [data-act="share"][data-id="${root.id}"]`); }, '#modal .modal-card');
+      await card('share', async () => { await P.$eval(`#thread-list [data-act="share"][data-id="${root.id}"]`, e => e.click()); }, '#modal .modal-card');
       if (!ONLY || ONLY.includes('reader')) {
         await P.click('.thread-au [data-act="read-book"]').catch(() => {});
         await P.waitForSelector('.reader').catch(() => {});

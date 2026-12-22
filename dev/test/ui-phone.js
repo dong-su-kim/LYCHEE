@@ -149,6 +149,19 @@ const timeline = async t => (await api('apiTimeline', t, null, null)).posts;
   await sleep(3500);
   check('공유받은 내용으로 새 글 창', await page.evaluate(() => { const t = document.querySelector('#modal textarea'); return !!t && t.value === '기사\nhttps://example.com/a' && !/share/.test(location.href); }));
 
+  // 단추가 많은 글도 화면보다 넓어지지 않음(넓어지면 맨 아래 탭 줄까지 따라 길어짐)
+  await api('apiSaveThread', A, root.id, true);
+  await api('apiSaveThreadNote', A, root.id, '긴 제목 ' + '가나다라'.repeat(12), '메모');
+  await page.goto(BASE + '/#/archive');
+  await page.reload();
+  await page.waitForSelector('#alist .post');
+  for (const w of [320, 360, 390]) {
+    await page.setViewportSize({ width: w, height: 844 });
+    await sleep(300);
+    const r = await page.evaluate(() => [document.documentElement.scrollWidth, Math.round(document.querySelector('.tabbar').getBoundingClientRect().width), Math.max(...Array.from(document.querySelectorAll('#alist .post-actions button'), b => Math.round(b.getBoundingClientRect().right)))]);
+    check(`보관함이 화면(${w})보다 넓지 않음`, r.every(x => x <= w), r);
+  }
+
   check('화면 오류 없음', !errors.length, errors);
   await browser.close();
   console.log(`${results.filter(Boolean).length}/${results.length}`);

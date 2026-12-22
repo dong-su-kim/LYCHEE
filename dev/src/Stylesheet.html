@@ -397,9 +397,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .bm-btn svg { display: none; }
 @media (max-width: 720px) {
   /* 휴대폰: 자주 쓰는 것만 두고 나머지는 ⋯ 안으로. 단추마다 손가락에 맞는 크기(높이 44px) */
-  .post-actions { flex-wrap: nowrap; gap: 0; margin: 0 -8px -6px -8px; }
+  .post-actions { gap: 0; margin: 0 -8px -6px -8px; } /* 한 줄에 안 들어가면 줄을 바꿈: 안 그러면 화면이 옆으로 넓어지고 맨 아래 탭 줄까지 따라 길어짐 */
   .post-actions .link-btn { min-height: 44px; padding: 0 8px; }
-  #alist .post-actions { flex-wrap: wrap; } /* 보관함은 단추가 많아 한 줄에 넣으면 화면보다 넓어짐 */
   .post-actions .pa-end { gap: 0; }
   .post-actions .pa-end .link-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; }
   .post-actions .pa-end svg { width: 19px; height: 19px; }

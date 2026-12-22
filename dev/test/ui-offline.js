@@ -41,6 +41,12 @@ async function signup(handle) {
   const after = await index(A);
   check('바뀐 타래만 표가 바뀜', [...after].filter(([r, fp]) => before.get(r) !== fp).map(x => x[0]).sort().join() === [roots[4], roots[5]].sort().join());
 
+  // 정렬: 최신순·오래된 순은 타래 첫 글의 날짜로(답글이 달려도 자리가 바뀌지 않음)
+  const order = async o => (await api('apiSavedThreads', A, 0, o, null)).threads.map(t => t.firstAt);
+  const desc = await order('desc'), asc = await order('asc');
+  check('최신순은 첫 글 날짜로', desc.every((x, i) => !i || desc[i - 1] >= x) && (await api('apiSavedThreads', A, 0, 'desc', null)).threads[0].rootId === roots[24]);
+  check('오래된 순도 첫 글 날짜로', asc.every((x, i) => !i || asc[i - 1] <= x));
+
   // 화면
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const cx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow' });

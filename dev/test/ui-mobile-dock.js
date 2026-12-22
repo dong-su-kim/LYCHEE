@@ -95,6 +95,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await M.screenshot({ path: SHOTS + '/dock-3-big.png' });
 
   // 5) 키보드가 열린 상황(보이는 영역이 줄어듦)을 흉내 내면 받침이 그 위로 올라감
+  await M.focus('#thread-dock textarea');
   await M.evaluate(() => window.__setKb(300));
   await M.waitForTimeout(150);
   g = await geo();
@@ -103,6 +104,11 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   check('키보드가 열리면 받침이 키보드 바로 위로', Math.abs(g.dockBottom - (g.vh - 300)) <= 1, g);
   check('키보드가 열려 있을 때 크게 보기 높이는 보이는 영역 기준', g.taH <= 480 * 0.55 + 2 && g.taH >= 160, g);
   await M.screenshot({ path: SHOTS + '/dock-4-keyboard.png' });
+  // 닫히는 도중의 값이 남아 있어도, 입력칸에서 나오면 바닥으로
+  await M.evaluate(() => { window.__setKb(78); document.activeElement.blur(); });
+  await M.waitForTimeout(600);
+  g = await geo();
+  check('입력 중이 아니면 보이는 높이가 달라도 받침은 화면 바닥에', Math.abs(g.dockBottom - g.vh) <= 1, g);
   await M.evaluate(() => window.__setKb(0));
 
   // 6) 보내면 다시 두 줄로, 새 글이 타래 끝에

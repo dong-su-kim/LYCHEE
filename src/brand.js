@@ -130,6 +130,8 @@ export async function appManifest(env, ctx) {
     background_color: t.icons ? t.icons.bg : '#f7f1f0', theme_color: '#f7f1f0',
     lang: 'ko',
     icons,
+    // 다른 앱의 '공유' 목록에 리치(안드로이드에 설치한 앱). 서비스 워커(sw.js)가 받습니다
+    share_target: { action: './share', method: 'POST', enctype: 'multipart/form-data', params: { title: 'title', text: 'text', url: 'url', files: [{ name: 'files', accept: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] }] } },
   };
   return new Response(JSON.stringify(m, null, 2) + '\n', {
     headers: { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' },

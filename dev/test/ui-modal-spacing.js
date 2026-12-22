@@ -36,7 +36,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
     await P.click(`[data-act="au-rename"][data-au="${au}"]`); await measure('구분 이름 변경');
     await P.click(`[data-act="au-persona"][data-au="${au}"]`); await measure('구분 프로필');
     await P.goto(BASE + '#/post/' + p.id); await P.reload(); await P.waitForSelector(`[data-act="share"][data-id="${p.id}"]`);
-    await P.click(`[data-act="share"][data-id="${p.id}"]`); await measure('링크 공유');
+    await P.$eval(`[data-act="share"][data-id="${p.id}"]`, e => e.click()); await measure('링크 공유');
     await P.evaluate(id => { openThreadAu ? 0 : 0; }, p.id).catch(() => {});
     await c.close();
   }

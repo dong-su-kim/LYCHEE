@@ -83,6 +83,7 @@ export function publicConfig(c, storedSite) {
     postEvent: true, // 타래 첫 글의 장소·날짜(연표)
     schedule: true, // 예약 글
     search: true, // 글 검색(search.js)
+    sendOnce: true, // 같은 표(nonce)로 다시 보낸 글은 한 번만 올림(apiCreatePost의 마지막 칸)
     backend: 'cf', live: true, pwIt: C.pwIterations,
   };
 }
@@ -731,11 +732,20 @@ function withNpcMentions(list, extra, selfId) {
   return [...set].sort((a, b) => a - b);
 }
 
-export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, mediaArg, npcArg, eventArg) {
-  return createPost(c, { token }, content, replyToId, auIdArg, cw, mediaArg, npcArg, eventArg);
+export async function apiCreatePost(c, token, content, replyToId, auIdArg, cw, mediaArg, npcArg, eventArg, nonce) {
+  nonce = /^[A-Za-z0-9_-]{16,64}$/.test(String(nonce || '')) ? String(nonce) : '';
+  const args = [content, replyToId, auIdArg, cw, mediaArg, npcArg, eventArg];
+  if (!nonce) return createPost(c, { token }, ...args);
+  try { return await createPost(c, { token, nonce }, ...args); } catch (e) {
+    // 앞의 요청이 아직 처리되는 사이 다시 온 것: 표가 겹쳐 통째로 되돌려졌으니, 한 번 더 부르면 먼저 올라간 글을 돌려줍니다
+    if (!/UNIQUE constraint failed: post_nonces/i.test(String((e && e.message) || e))) throw e;
+    return createPost(c, { token, nonce }, ...args);
+  }
 }
+/** 이 사람이 이 표(nonce)로 이미 올린 글 */
+const SENT_SQL = 'SELECT p.* FROM post_nonces n JOIN posts p ON p.id = n.post_id WHERE n.user_id = (SELECT user_id FROM sessions WHERE token_hash = ?) AND n.nonce = ?';
 /**
- * 글 올리기. who: { token } 또는 예약 글을 올릴 때 { uid, mediaFrom }(mediaFrom: 예약 글에 붙여 둔 사진의 번호 -예약번호)
+ * 글 올리기. who: { token(, nonce) } 또는 예약 글을 올릴 때 { uid, mediaFrom }(mediaFrom: 예약 글에 붙여 둔 사진의 번호 -예약번호)
  */
 export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaArg, npcArg, eventArg) {
   const env = c.env;
@@ -755,7 +765,11 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
     ...(maybeBot ? [q(env, BOT_META_SQL), q(env, PLUGINS_SQL)] : []),
     ...(needNpcs ? [q(env, NPCS_SQL), q(env, "SELECT v FROM meta WHERE k = 'bot_handle'")] : []),
   ];
-  const me = who.uid ? await authAs(c, who.uid, stmts0) : await auth(c, who.token, stmts0);
+  const me = who.uid ? await authAs(c, who.uid, stmts0) : await auth(c, who.token, who.nonce ? th => stmts0.concat(q(env, SENT_SQL, th, who.nonce)) : stmts0);
+  if (who.nonce) {
+    const sent = c.extra[stmts0.length][0];
+    if (sent) return forViewer(c, [await rowToPost(env, sent)])[0]; // 답을 못 받은 브라우저가 다시 보낸 것
+  }
   const mediaFrom = Number(who.mediaFrom) || 0;
   const npcRows = needNpcs ? c.extra[maybeBot ? 3 : 1] : [];
   const botHandle = needNpcs ? ((c.extra[maybeBot ? 4 : 2][0] || {}).v || 'bot') : '';
@@ -829,6 +843,7 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
       botPost = { id: bid, userId: BOT_ID, content: text, createdAt: now + 1, replyToId: id, rootId, mentions: botPub.concat(npcPick ? [me.id] : []).sort((a, b) => a - b), editedAt: 0, deleted: false, au, cw, pub: false, pubKey: '' };
     }
   }
+  if (who.nonce) stmts.push(q(env, 'INSERT INTO post_nonces (user_id, nonce, post_id, created_at) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)', me.id, who.nonce, id, now, id));
   const res = await batch(env, stmts);
   if (!res[1].length) throw new Error('답글을 달 글이 없거나 삭제되었습니다.');
   if (botAfter) await botAfter();

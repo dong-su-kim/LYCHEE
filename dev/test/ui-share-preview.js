@@ -170,9 +170,9 @@ const getPage = async ref => {
   await V.waitForSelector('#public:not([hidden]) .public-post');
   check('예전 #/p/ 링크도 그대로 열림', /고친 글입니다/.test(await V.textContent('.public-post')));
 
-  // 상대: 방식만 보임
-  await B.goto(BASE + '#/post/' + p4.id); await B.waitForSelector(`[data-act="share"][data-id="${p4.id}"]`);
-  await B.click(`[data-act="share"][data-id="${p4.id}"]`);
+  // 상대: 방식만 보임(휴대폰 폭에서는 [공유]가 ⋯ 안에 있어 화면에 보이지 않으므로 바로 누름)
+  await B.goto(BASE + '#/post/' + p4.id); await B.waitForSelector(`[data-act="share"][data-id="${p4.id}"]`, { state: 'attached' });
+  await B.$eval(`[data-act="share"][data-id="${p4.id}"]`, e => e.click());
   await B.waitForSelector('.ogp');
   check('글쓴이가 아니면 방식만 보임', (await B.$$('[data-ogp-mode] option')).length === 0 && /방식: 발췌형/.test(await B.textContent('.ogp')));
   await B.screenshot({ path: SHOTS + '/share-dialog-mobile.png' });
@@ -205,8 +205,8 @@ const getPage = async ref => {
   check('남의 글에는 꾸민 모양도 못 올림', /글쓴이만/.test(await pfail(tB, 'saveCard', p7.id, PNG, { quote: 'a' })));
 
   // 화면: 상대(휴대폰) — 공개 링크와 상관없이 누구나
-  await B.goto(BASE + '#/post/' + p7.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p7.id}"]`);
-  await B.click(`[data-act="share"][data-id="${p7.id}"]`);
+  await B.goto(BASE + '#/post/' + p7.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p7.id}"]`, { state: 'attached' });
+  await B.$eval(`[data-act="share"][data-id="${p7.id}"]`, e => e.click());
   await B.waitForSelector('[data-plugin-share-sec="og-preview"] [data-ogp-xs]');
   const secTitle = await B.textContent('[data-plugin-share-sec="og-preview"] h4');
   check('공유 창에 「이미지로 공유」 칸(공개 링크 아래)', /^이미지로 공유/.test(secTitle) && await B.$eval('[data-plugin-share-sec]', e => !!e.previousElementSibling === false && e.parentElement.id === 'share-sections'), secTitle);
@@ -317,7 +317,7 @@ const getPage = async ref => {
   check('이미지 저장: 고른 비율의 PNG', dl.suggestedFilename().endsWith('.png') && /발췌/.test(dl.suggestedFilename()) && dlb.readUInt32BE(16) === 1080 && dlb.readUInt32BE(20) === 1920, [dl.suggestedFilename(), dlb.readUInt32BE(16), dlb.readUInt32BE(20)]);
   // 다시 열면 지난 설정(사진 배경은 기억하지 않음)
   await B.keyboard.press('Escape');
-  await B.click(`[data-act="share"][data-id="${p7.id}"]`);
+  await B.$eval(`[data-act="share"][data-id="${p7.id}"]`, e => e.click());
   await B.waitForSelector('[data-ogp-xs]'); await B.click('[data-ogp-xs]');
   await B.waitForSelector('.oxs-stage canvas');
   await B.waitForFunction(() => document.querySelector('.oxs-stage canvas').height === 1920);
@@ -330,8 +330,8 @@ const getPage = async ref => {
   // 아주 긴 글: 400자를 넘게 고르면 앞부분만 / 첫 문장이 너무 길면 처음부터 앞부분만
   const longS = '바람이 '.repeat(120) + '불었다.';
   const p11 = await api('apiCreatePost', tA, longS, 0, 0, '');
-  await B.goto(BASE + '#/post/' + p11.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p11.id}"]`);
-  await B.click(`[data-act="share"][data-id="${p11.id}"]`);
+  await B.goto(BASE + '#/post/' + p11.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p11.id}"]`, { state: 'attached' });
+  await B.$eval(`[data-act="share"][data-id="${p11.id}"]`, e => e.click());
   await B.waitForSelector('[data-ogp-xs]'); await B.click('[data-ogp-xs]');
   await B.waitForSelector('.oxs-stage canvas');
   const q11 = await label();
@@ -360,14 +360,14 @@ const getPage = async ref => {
   // 열람 주의 글: 문장 칸에 안내 / 사진만 있는 글: 칸 없음
   const p8 = await api('apiCreatePost', tA, '그날 밤 성벽 아래에서 일어난 일.', 0, 0, '부상 묘사');
   const p9 = await api('apiCreatePost', tA, '', 0, 0, '', [{ u: DRIVE.replace('0001', '0009'), w: 640, h: 480 }]);
-  await B.goto(BASE + '#/post/' + p8.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p8.id}"]`);
-  await B.click(`[data-act="share"][data-id="${p8.id}"]`);
+  await B.goto(BASE + '#/post/' + p8.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p8.id}"]`, { state: 'attached' });
+  await B.$eval(`[data-act="share"][data-id="${p8.id}"]`, e => e.click());
   await B.waitForSelector('[data-ogp-xs]'); await B.click('[data-ogp-xs]');
   await B.waitForSelector('.oxs-panel .oxs-warn');
   check('열람 주의 글은 경고가 빠진다는 안내', /열람 주의 글입니다/.test(await B.textContent('.oxs-warn')));
   await B.keyboard.press('Escape');
-  await B.goto(BASE + '#/post/' + p9.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p9.id}"]`);
-  await B.click(`[data-act="share"][data-id="${p9.id}"]`);
+  await B.goto(BASE + '#/post/' + p9.id); await B.reload(); await B.waitForSelector(`[data-act="share"][data-id="${p9.id}"]`, { state: 'attached' });
+  await B.$eval(`[data-act="share"][data-id="${p9.id}"]`, e => e.click());
   await B.waitForSelector('[data-plugin-share-sec="og-preview"]', { state: 'attached' });
   await B.waitForTimeout(300);
   check('글자가 없는 글은 「이미지로 공유」 칸이 없음', await B.$eval('[data-plugin-share-sec="og-preview"]', e => e.hidden));

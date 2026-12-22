@@ -1728,10 +1728,12 @@ function timelineAu_(beforeId, au) {
 }
 
 /** 사이트 글(Posts)의 세계관 칸 전체 */
-function auColumn_() {
+function auColumn_() { return postColumn_(PI.au); }
+/** 사이트 글(Posts)의 숫자 칸 하나 전체 */
+function postColumn_(i) {
   const sh = sh_(SH.POSTS);
   const n = sh.getLastRow() - 1;
-  return n > 0 ? sh.getRange(2, PI.au + 1, n, 1).getValues().map(function (r) { return Number(r[0]) || 0; }) : [];
+  return n > 0 ? sh.getRange(2, i + 1, n, 1).getValues().map(function (r) { return Number(r[0]) || 0; }) : [];
 }
 
 function pageFromRows_(rows, beforeId, filterFn) {
@@ -2428,13 +2430,13 @@ function bookmarkIds_(uid) {
 const LINK_RE = /https?:\/\/[^\s<>"']/i;
 const LINK_SCAN = 60; // 링크 탭: 한 번에 풀어 보는 글 수
 
-/** 프로필의 글. kind: ''(전체) · 'links'(본문에 링크가 있는 글). lite에는 이미지 첨부가 없어 'media'는 빈 목록 */
+/** 프로필의 글. kind: ''(전체) · 'first'(타래를 시작한 글) · 'reply'(답글) · 'links'(본문에 링크가 있는 글). lite에는 이미지 첨부가 없어 'media'는 빈 목록 */
 function apiUserPosts(token, userId, beforeId, au, kind) {
   const me = auth_(token);
   const r = userPosts_(userId, beforeId, au, kind);
   r.posts = view_(r.posts, me.id);
   // 글 탭 첫 쪽이면 고정한 글도 같이
-  if (!kind && !Number(beforeId)) r.pinned = view_(pinnedPosts_(Number(userId), au), me.id);
+  if ((!kind || kind === 'first') && !Number(beforeId)) r.pinned = view_(pinnedPosts_(Number(userId), au), me.id);
   return r;
 }
 
@@ -2478,6 +2480,10 @@ function userPosts_(userId, beforeId, au, kind) {
     const col = auColumn_();
     const want = Number(au) || 0;
     rows = rows.filter(function (r) { return col[r - 2] === want; });
+  }
+  if (kind === 'first' || kind === 'reply') {
+    const parents = postColumn_(PI.replyToId);
+    rows = rows.filter(function (r) { return !parents[r - 2] === (kind === 'first'); });
   }
   const mine = function (p) { return !p.deleted && p.userId === userId; };
   if (kind === 'media') return { posts: [], hasMore: false, cursor: 0 };

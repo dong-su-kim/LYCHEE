@@ -1,4 +1,4 @@
-// 리치 lite 화면: 프로필 탭(글·링크, 이미지 탭은 없음)
+// 리치 lite 화면: 프로필 탭(글·답글·링크, 이미지 탭은 없음)
 // MODE=static node server.js 를 띄운 뒤: MODE=static node test-prof-tabs-ui.js
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 const BASE = 'http://localhost:8787/';
@@ -20,7 +20,7 @@ const api = (fn, ...args) => fetch(BASE + 'run/' + fn, { method: 'POST', body: J
   await W.goto(BASE + '#/user/' + uid);
   await W.waitForSelector('#plist .post');
   const tabs = await W.$$eval('.p-tabs [data-act="profile-tab"]', els => els.map(el => el.textContent));
-  check('lite: 글·링크 탭(이미지 첨부가 없어 이미지 탭은 없음)', JSON.stringify(tabs) === JSON.stringify(['글', '링크']), tabs);
+  check('lite: 글·답글·링크 탭(이미지 첨부가 없어 이미지 탭은 없음)', JSON.stringify(tabs) === JSON.stringify(['글', '답글', '링크']), tabs);
   await W.click('.p-tabs [data-tab="links"]');
   await W.waitForFunction(() => document.querySelectorAll('#plist > .post').length === 2 && !document.querySelector('#plist .loading'), null, { timeout: 20000 });
   const got = await W.$$eval('#plist > .post', els => els.map(el => +el.dataset.id));

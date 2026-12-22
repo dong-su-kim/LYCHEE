@@ -64,7 +64,12 @@ const D = s => Date.parse(s);
   await P.waitForSelector('#plist .post');
   await P.waitForTimeout(400);
   t = await texts('#plist');
-  check('프로필에도 가져온 글(날짜 순, 다른 사람 DM 빼고)', t.length === 5 && ['사이트에서 쓴 첫 글', '엘레나에게 보낸 DM', '팔로워 전용 글', '조용한 공개 글', '공개 혼잣말'].every((w, i) => has(t, w) === i), t);
+  check('프로필 글 탭에도 가져온 글(타래를 시작한 글, 날짜 순)', t.length === 4 && ['사이트에서 쓴 첫 글', '팔로워 전용 글', '조용한 공개 글', '공개 혼잣말'].every((w, i) => has(t, w) === i), t);
+  await P.click('.p-tabs [data-tab="reply"]');
+  await P.waitForSelector('#plist .post');
+  await P.waitForTimeout(400);
+  t = await texts('#plist');
+  check('답글 탭에는 가져온 답글(다른 사람 DM 빼고)', t.length === 1 && has(t, '엘레나에게 보낸 DM') === 0, t);
 
   // 4) 타래 보관 → 보관함 → 보관 해제
   const tl = await api('apiTimeline', tA, 0);

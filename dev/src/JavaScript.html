@@ -5958,7 +5958,38 @@ function bindMediaForm(form) {
   });
 }
 
+/** 이미지 [삭제]: 저장 단추를 따로 누르지 않아도 바로 반영합니다. 아직 저장하지 않은 다른 칸은 그대로 두고, 실패하면 칸을 되돌립니다 */
+async function clearImage(form, btn, key, saved, save, prev) {
+  const input = form.elements[key];
+  const old = input.value;
+  input.value = '';
+  prev();
+  if (!saved) return; // 올리기만 하고 저장하지 않은 이미지: 칸만 비움
+  const sub = $('[type=submit]', form);
+  const err = $('.form-err', form);
+  err.textContent = '';
+  btn.disabled = sub.disabled = true;
+  try {
+    await save();
+    toast('이미지를 삭제했습니다.');
+  } catch (ex) {
+    if (isAuthErr(ex)) return expired();
+    if (!input.value) input.value = old;
+    prev();
+    handleErr(ex);
+  } finally {
+    btn.disabled = sub.disabled = false;
+  }
+}
+
 function bindProfileForm(form, onboarding) {
+  const applyMe = me => {
+    S.me = me;
+    S.users.set(me.id, me);
+    S.usersSig = '';
+    setStrands();
+    renderPresence();
+  };
   const prev = () => {
     const u = profileFormUser(form);
     form.style.setProperty('--c', u.color);
@@ -5988,7 +6019,12 @@ function bindProfileForm(form, onboarding) {
       prev();
     }
     const clr = e.target.closest('[data-clear]');
-    if (clr) { form.elements[clr.dataset.clear].value = ''; prev(); }
+    if (clr) {
+      const key = clr.dataset.clear, m = S.me;
+      clearImage(form, clr, key, m[key], async () => applyMe(await call('apiUpdateProfile', S.token, {
+        displayName: m.displayName, bio: m.bio, fields: m.fields || [], avatarUrl: m.avatarUrl, headerUrl: m.headerUrl, color: m.color, [key]: '',
+      })), prev);
+    }
   });
   form.addEventListener('change', async e => {
     const inp = e.target.closest('[data-upload]');
@@ -6024,11 +6060,7 @@ function bindProfileForm(form, onboarding) {
         headerUrl: form.elements.headerUrl.value,
         color: form.dataset.color,
       });
-      S.me = me;
-      S.users.set(me.id, me);
-      S.usersSig = '';
-      setStrands();
-      renderPresence();
+      applyMe(me);
       if (onboarding) { go('home', {}, { root: true }); toast('준비가 완료되었습니다. 첫 글을 올려 보세요.'); }
       else toast('프로필을 저장했습니다.');
     } catch (ex) {
@@ -6296,7 +6328,17 @@ function openPersona(auId) {
     form.addEventListener('click', e => {
       const sw = e.target.closest('button.swatch');
       if (sw) { form.dataset.color = sw.dataset.color; $$('.swatch', form).forEach(x => x.setAttribute('aria-pressed', String(x === sw))); prev(); }
-      if (e.target.closest('[data-ps-clear]')) { form.elements.avatarUrl.value = ''; prev(); }
+      const clr = e.target.closest('[data-ps-clear]');
+      if (clr) {
+        const fresh = S.aus.get(auId) || a;
+        const p = (fresh.profiles && fresh.profiles[base.id]) || {};
+        clearImage(form, clr, 'avatarUrl', p.avatarUrl, async () => {
+          const r = await call('apiSaveAuProfile', S.token, auId, { name: p.name || '', avatarUrl: '', color: p.color || '' });
+          S.aus.set(r.id, r);
+          S.ausSig = '';
+          afterAusChanged();
+        }, prev);
+      }
       if (e.target.closest('[data-ps-reset]')) {
         form.elements.name.value = ''; form.elements.avatarUrl.value = ''; form.dataset.color = '';
         submitForm(form);

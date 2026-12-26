@@ -4,7 +4,7 @@ const { chromium } = require('/opt/npm-tools/node_modules/playwright');
 const nodeCrypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { execSync, spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const BASE = 'http://127.0.0.1:8787/';
 const WORKER = '/home/claude/rp-cf/worker';
 const PDIR = path.join(WORKER, 'plugins');
@@ -24,7 +24,7 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
   for (const id of ['diary', 'places', 'timeline']) fs.cpSync(SRC + '/' + id, path.join(PDIR, id), { recursive: true });
   const bld = spawnSync('node', ['tools/build-plugins.mjs'], { cwd: WORKER, encoding: 'utf8' });
   if (bld.status !== 0) { console.log(bld.stderr); process.exit(1); }
-  execSync('bash ' + __dirname + '/reset.sh', { stdio: 'ignore' });
+  execFileSync('bash', [path.join(__dirname, 'reset.sh')], { stdio: 'ignore' });
   let code = 1;
   try {
     const tA = await signup('lothar', 'pw-lothar-1'), tB = await signup('elena', 'pw-elena-1');

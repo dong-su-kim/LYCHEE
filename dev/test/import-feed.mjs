@@ -117,6 +117,32 @@ await call('apiClearMyImport', tA);
 const after = (await call('apiTimeline', tB, 0)).posts.map(p => p.content);
 check('지우면 홈에서도 빠짐(상대가 가져온 글은 남음)', JSON.stringify(after) === JSON.stringify(['보관한 타래에 이어 쓴 답글', '로타르에게 보낸 DM']), after);
 
+// 8) 원글을 가져오지 않은 답글(미확인 게시물의 답글): 홈·구분 목록에서만 빠지고, 원글이 들어오면 나타남
+// (7에서 지우면 로타르의 마스토돈 계정 연결도 풀리므로 먼저 다시 이어 둡니다)
+await call('apiImportMastodon', tA, { actorUri: L }, [
+  { uri: L + '/statuses/18', createdAt: D('2023-01-30T10:00:00Z'), content: '다시 가져온 글', replyUri: '', mentions: [], visibility: 'public' },
+]);
+await call('apiImportFinish', tA);
+await call('apiImportMastodon', tB, { actorUri: E }, [
+  { uri: E + '/statuses/20', createdAt: D('2023-02-01T10:00:00Z'), content: '원글 없는 멘션', replyUri: L + '/statuses/19', mentions: [L], visibility: 'public' },
+  { uri: E + '/statuses/21', createdAt: D('2023-02-02T10:00:00Z'), content: '그 멘션에 이어 쓴 글', replyUri: E + '/statuses/20', mentions: [], visibility: 'public' },
+]);
+await call('apiImportFinish', tB);
+const names = r => r.posts.map(p => p.content);
+const home8 = names(await call('apiTimeline', tA, 0));
+check('원글이 없는 답글은 홈에 없음', home8.indexOf('원글 없는 멘션') < 0, home8);
+check('그 답글에 이어 쓴 글은 홈에 있음', home8.indexOf('그 멘션에 이어 쓴 글') >= 0, home8);
+check('첫 화면·구분 목록도 같은 기준', names(await call('apiBootstrap', tA, {})).indexOf('원글 없는 멘션') < 0 && names(await call('apiTimeline', tA, 0, 0)).indexOf('원글 없는 멘션') < 0);
+const rep8 = (await call('apiUserPosts', tA, b.me.id, 0, null, 'reply')).posts.find(p => p.content === '원글 없는 멘션');
+check('프로필 답글 탭에는 그대로', rep8 && rep8.orphan === true);
+check('알림창에도 그대로', names(await call('apiNotifications', tA, 0)).indexOf('원글 없는 멘션') >= 0);
+await call('apiImportMastodon', tA, { actorUri: L }, [
+  { uri: L + '/statuses/19', createdAt: D('2023-01-31T10:00:00Z'), content: '나중에 가져온 원글', replyUri: '', mentions: [], visibility: 'public' },
+]);
+await call('apiImportFinish', tA);
+const late8 = names(await call('apiTimeline', tA, 0));
+check('원글을 가져오면 홈에 나타남', late8.indexOf('원글 없는 멘션') >= 0 && late8.indexOf('나중에 가져온 원글') >= 0, late8);
+
 const ok = results.filter(Boolean).length;
 console.log(`${ok}/${results.length} 통과`);
 process.exit(ok === results.length ? 0 : 1);

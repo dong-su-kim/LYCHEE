@@ -347,6 +347,8 @@ function newerId(a, b) {
 function byNewest(a, b) { return newerId(a, b) ? -1 : newerId(b, a) ? 1 : 0; }
 /** 홈·구분·프로필 목록에 보이는 글: 사이트 글, 그리고(GitHub판) 가져온 글 중 서버가 inFeed로 표시한 글 */
 function feedable(p) { return !!p && (p.id < ARCH_BASE() || p.id >= TEMP_BASE || (!!CFG.importFeed && !!p.inFeed)); }
+/** 홈·구분 목록에는 원글을 가져오지 않은 답글(미확인 게시물의 답글)을 넣지 않습니다(서버의 apiTimeline과 같은 기준) */
+function homeable(p) { return feedable(p) && !p.orphan; }
 function addSorted(arr, id, asc) {
   if (arr.indexOf(id) >= 0) return false;
   const i = arr.findIndex(x => (asc ? newerId(x, id) : newerId(id, x)));
@@ -2708,7 +2710,7 @@ function renderHome(el) {
   if (!L.loaded) {
     // 받아 둔 글 중 이 세계관 글부터 보여 주고, 서버에서 받으면 바꿉니다
     const key = S.homeAu;
-    const prov = key === 'all' ? [] : cachedIds(p => feedable(p) && (p.au || 0) === Number(key));
+    const prov = key === 'all' ? [] : cachedIds(p => homeable(p) && (p.au || 0) === Number(key));
     if (prov.length) { renderIdList('#feed', prov); listLoading('#feed', true); }
     else $('#feed').innerHTML = '<div class="loading">불러오는 중…</div>';
     loadHomeFilter();
@@ -10461,7 +10463,7 @@ function fitImported(L, p, match) {
   if (!L || !L.ids || !CFG.importFeed || p.pending) return;
   // 사이트 글: 관리 계정이 숨겼다가 다시 보이게 한 글만(목록에 없고 지금은 보이는 글) 받아 둔 범위 안이면 다시 넣습니다
   if (p.id < ARCH_BASE() && (p.deleted || L.ids.indexOf(p.id) >= 0)) return;
-  if (p.deleted || !feedable(p) || !match(p)) { removeId(L.ids, p.id); return; }
+  if (p.deleted || !homeable(p) || !match(p)) { removeId(L.ids, p.id); return; }
   const last = L.ids[L.ids.length - 1];
   if (!L.hasMore || last == null || newerId(p.id, last)) addSorted(L.ids, p.id);
 }

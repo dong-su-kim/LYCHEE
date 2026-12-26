@@ -29,6 +29,8 @@ const MAX_SITE_ID = "SELECT IFNULL(MAX(id), 0) AS n FROM posts WHERE id < " + AR
 // 바깥 계정하고만 나눈 DM은 목록에 넣지 않음. ? 두 개는 보는 사람의 로그인 표시(token_hash)
 const VIEWER_SQL = '(SELECT user_id FROM sessions WHERE token_hash = ?)';
 const FEED_SQL = `(id < ${ARCHIVE_BASE} OR (imported = 1 AND (IFNULL(visibility, '') != 'direct' OR (mentions != '' AND (user_id = ${VIEWER_SQL} OR instr(mentions, ',' || ${VIEWER_SQL} || ',') > 0)))))`;
+// 홈·구분 목록에서만 빼는 글: 원글을 가져오지 않은 답글(화면의 '미확인 게시물의 답글', rowToPost의 orphan과 같은 기준). 프로필·타래·알림·검색에는 그대로
+const NOT_ORPHAN_SQL = " AND NOT (imported = 1 AND reply_to = 0 AND IFNULL(source_reply, '') != '')";
 /** 목록 순서는 쓴 시각(같으면 번호). 이어 받을 때는 마지막으로 받은 글 번호를 받아 그 글 다음부터 */
 export function afterCursor(beforeId) {
   const b = Number(beforeId) || 0;
@@ -136,7 +138,7 @@ function timelineStmt(c, th, beforeId, au) {
   const lim = pageSize(c) + 1;
   const auSql = isAuArg(au) ? 'au = ? AND ' : '';
   const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
-  return q(c.env, `SELECT * FROM posts WHERE ${auSql}deleted = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...auArgs, th, th, ...cur.args, lim);
+  return q(c.env, `SELECT * FROM posts WHERE ${auSql}deleted = 0 AND ${FEED_SQL}${NOT_ORPHAN_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...auArgs, th, th, ...cur.args, lim);
 }
 function isAuArg(au) { return !(au === undefined || au === null || au === '' || au === 'all'); }
 

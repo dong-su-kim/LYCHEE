@@ -89,11 +89,11 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
     await A.waitForFunction(() => /일기장/.test(document.querySelector('#view').textContent));
     check('기타 기능에 ‘일기장’', true);
     await hash(A, '#/x/diary/list/' + AU);
-    await A.waitForSelector('.diary-card');
-    check('목록: 구분별 이름, 최신 순, 비밀번호·비공개 표시', (await A.$$eval('.diary-card .diary-title', e => e.map(x => x.textContent).join())) === '비공개 일기,잠긴 일기,공개 일기' && /구분 이름/.test(await A.textContent('.diary-card')) && (await A.$$('.diary-list .diary-tag')).length === 2);
-    await A.click('[data-order="story"]');
-    check('작중 날짜 순: 날짜가 있는 일기 먼저', (await A.textContent('.diary-card .diary-title')) === '공개 일기');
-    await A.click('[data-order="new"]');
+    await A.waitForSelector('.diary-row');
+    check('목록: 구분별 이름, 최신 순, 비밀번호·비공개 표시', (await A.$$eval('.diary-row .diary-title', e => e.map(x => x.textContent).join())) === '비공개 일기,잠긴 일기,공개 일기' && /구분 이름/.test(await A.textContent('.diary-row')) && /비밀번호/.test(await A.textContent('.diary-list')) && /비공개/.test(await A.textContent('.diary-row .diary-meta')));
+    await A.selectOption('.diary-head [name=order]', 'story');
+    check('작중 날짜 순: 날짜가 있는 일기 먼저', (await A.textContent('.diary-row .diary-title')) === '공개 일기' && /제국력 1023년/.test(await A.textContent('.diary-group')) && (await A.textContent('.diary-day')) === '4월 2일');
+    await A.selectOption('.diary-head [name=order]', 'new');
     await A.screenshot({ path: SHOTS + '/diary-1-list.png' });
     // 쓰기: 이름은 고른 구분을 따라감, 쓰던 내용은 남음
     await A.click('.diary-add');
@@ -129,7 +129,7 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
     await A.waitForSelector('.diary-paper .diary-body');
     check('저장하면 읽기 화면(굵게, 장소, 관련 글)', !!(await A.$('.diary-body strong, .diary-body b')) && /Paris/.test(await A.textContent('.diary-paper')) && /첫 글입니다/.test(await A.textContent('.diary-posts')) && /1023년 5월/.test(await A.textContent('.diary-top')));
     await A.screenshot({ path: SHOTS + '/diary-3-read.png' });
-    await A.click('.diary-back');
+    await A.click('.diary-foot [data-x="list"]');
     await A.waitForSelector('.diary-add');
     await A.click('.diary-add');
     check('저장한 뒤에는 새 창이 비어 있음', (await A.inputValue('.diary-form [name=title]')) === '' && !/불러왔습니다/.test(await A.textContent('.diary-form')));
@@ -137,9 +137,9 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
 
     // 상대 화면: 잠금 → 열기 → 글 아래 표시 → 지도
     await hash(B, '#/x/diary/list/' + AU);
-    await B.waitForFunction(() => document.querySelectorAll('.diary-card').length === 3, null, { timeout: 8000 }).catch(() => {});
-    check('상대 목록: 잠긴 일기는 안내만', (await B.$$('.diary-card')).length === 3 && /비밀번호를 입력하면/.test(await B.textContent('.diary-card')) && !/비공개/.test(await B.textContent('.diary-list')));
-    await B.click('.diary-card');
+    await B.waitForFunction(() => document.querySelectorAll('.diary-row').length === 3, null, { timeout: 8000 }).catch(() => {});
+    check('상대 목록: 잠긴 일기는 안내만', (await B.$$('.diary-row')).length === 3 && /비밀번호로 잠김/.test(await B.textContent('.diary-row')) && !/비공개/.test(await B.textContent('.diary-list')));
+    await B.click('.diary-row');
     await B.waitForSelector('.diary-lock');
     check('잠금 화면: 힌트', /힌트: 알파벳 세 글자/.test(await B.textContent('.diary-lock')));
     await B.screenshot({ path: SHOTS + '/diary-4-lock.png' });
@@ -154,10 +154,10 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
     await B.waitForSelector('.diary-body');
     check('틀리면 안내, 맞으면 열림(수정 단추는 없음)', /둘째 줄/.test(await B.textContent('.diary-body')) && !(await B.$('[data-x="edit"]')));
     await B.click('.diary-posts [data-post]');
-    await B.waitForSelector(`#thread-list .post[data-id="${p1.id}"] .diary-chip`, { timeout: 8000 }).catch(() => {});
-    check('관련 글로 가면 글 아래에 연 일기의 표시', /구분 이름의 일기: 화면에서 쓴 일기/.test(await B.textContent(`#thread-list .post[data-id="${p1.id}"]`)) && !/비공개 일기|잠긴 일기/.test(await B.textContent('#thread-list')));
+    await B.waitForSelector(`#thread-list .post[data-id="${p1.id}"] .diary-ref`, { timeout: 8000 }).catch(() => {});
+    check('관련 글로 가면 글 아래에 연 일기의 표시', /일기 화면에서 쓴 일기 구분 이름, 비밀번호/.test(await B.textContent(`#thread-list .post[data-id="${p1.id}"]`)) && !/비공개 일기|잠긴 일기/.test(await B.textContent('#thread-list')));
     await B.screenshot({ path: SHOTS + '/diary-5-post.png' });
-    await B.click(`#thread-list .post[data-id="${p1.id}"] .diary-chip`);
+    await B.click(`#thread-list .post[data-id="${p1.id}"] .diary-ref`);
     await B.waitForSelector('.diary-body');
     check('표시를 누르면 그 일기로', /화면에서 쓴 일기/.test(await B.textContent('.diary-top')));
     await api('apiPluginCall', tA, 'places', 'pin', ['Paris', { lat: 48.8566, lon: 2.3522, label: 'Paris' }]);
@@ -189,7 +189,7 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
 
     // 휴대폰
     const M = await page(tB, { width: 360, height: 780 }, true);
-    for (const [name, h, sel] of [['list', '#/x/diary/list/' + AU, '.diary-card'], ['lock', `#/x/diary/read/${AU}/${pw.id}`, '.diary-lock']]) {
+    for (const [name, h, sel] of [['list', '#/x/diary/list/' + AU, '.diary-row'], ['lock', `#/x/diary/read/${AU}/${pw.id}`, '.diary-lock']]) {
       await hash(M, h);
       await M.waitForSelector(sel);
       check('휴대폰: 가로로 넘치지 않음(' + name + ')', !(await M.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)));

@@ -28,7 +28,7 @@ const zip = (name, buffer) => ({ name, mimeType: 'application/zip', buffer });
   const toks = [];
   for (const h of ['usera', 'userb', 'userc']) toks.push(await signup(h, 'pw-' + h + '-1'));
   const [tA, tB, tC] = toks;
-  const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
+  const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'], env: { ...process.env, LC_ALL: 'C.UTF-8' } });
   const errors = [];
   const open = async (tok, vp) => {
     const ctx = await b.newContext({ viewport: vp || { width: 1100, height: 900 }, deviceScaleFactor: 2 });
@@ -41,7 +41,7 @@ const zip = (name, buffer) => ({ name, mimeType: 'application/zip', buffer });
     return P;
   };
   const load = async (P, file) => { await P.setInputFiles('#dci-file', file); await P.waitForSelector('#dci-options form'); };
-  const pickChan = (P, w) => P.locator('.dci-chans .check', { hasText: w }).locator('input').check();
+  const pickChan = (P, w) => P.locator('.dci-chans .check', { hasText: w }).first().locator('input').check();
   const go = async P => {
     await P.click('.dci-go');
     await P.waitForFunction(() => /새로|그 전까지|이미/.test(document.querySelector('.dci-result').textContent), null, { timeout: 30000 });
@@ -54,7 +54,7 @@ const zip = (name, buffer) => ({ name, mimeType: 'application/zip', buffer });
   const PA = await open(tA);
   await load(PA, zip('package.zip', FX.zipA()));
   const labels = await PA.$$eval('.dci-chans .check', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim()));
-  check('대화 목록: 많은 순, DM은 상대 이름, 채널은 서버 › #채널', labels.length === 3 && labels[0] === '사용자 B DM, 3개' && labels.includes('서버 1 › #general 1개') && labels.includes('user_c DM, 1개'), labels);
+  check('대화 목록: 서버별로 묶고 DM은 상대 이름으로', JSON.stringify(labels) === JSON.stringify(['DM 대화 2개, 메시지 4개', '사용자 B 3개', 'user_c 1개', '서버 1 채널 1개, 메시지 1개', '#general 1개']), labels);
   check('처음에는 고르지 않음', await PA.isDisabled('.dci-go') && (await PA.textContent('.dci-go')) === '가져올 대화를 선택하세요');
   await pickChan(PA, '사용자 B');
   await pickChan(PA, '서버 1');
@@ -112,19 +112,61 @@ const zip = (name, buffer) => ({ name, mimeType: 'application/zip', buffer });
   const file = n => { const x = FX.filesA().find(y => y.name === n); return { name: n.split('/').pop(), mimeType: 'application/json', buffer: Buffer.from(x.data) }; };
   await PA.reload(); await PA.waitForSelector('#dci-file', { state: 'attached' });
   const dir = `Messages/c${FX.OTHER}/`;
-  await PA.setInputFiles('#dci-file', [file(dir + 'messages.json'), file(dir + 'channel.json')]);
+  await PA.setInputFiles('#dci-file', file(dir + 'messages.json'));
   await PA.waitForFunction(() => /이어서/.test(document.querySelector('#dci-status').textContent));
   const need = await PA.textContent('#dci-status');
-  check('빠진 파일 안내', /user\.json/.test(need) && !/channel\.json/.test(need), need);
+  check('messages.json만: 빠진 파일 안내', /channel\.json/.test(need) && !/user\.json/.test(need), need);
+  await load(PA, file(dir + 'channel.json'));
+  check('user.json 없이도 읽음', /모두 내 글로/.test(await PA.textContent('.imp-facts')));
   await load(PA, file('Account/user.json'));
+  await PA.waitForSelector('.imp-who .handle');
   check('대화가 하나면 골라 둠', (await PA.textContent('.dci-go')) === '1개 가져오기');
   await PA.uncheck('#dci-options form [name=dmonly]');
   out = await go(PA);
   check('푼 파일로 가져오기', /새로 1개/.test(out), out);
   check('‘당사자에게만’을 끄면 멤버 모두에게', (await feed(tC)).some(p => p.content === '다른 DM'));
 
-  // 6) 남의 계정 기록
+  // 5-1) user.json 없이: 상대 글과 이어짐
   const PC = await open(tC);
+  const T = i => ((BigInt(Date.parse('2025-06-01T00:00:00Z') + i * 60000) - 1420070400000n) << 22n) + 1n;
+  const chX = String(T(0)), chLate = String(T(99999));
+  const json = (name, text) => ({ name, mimeType: 'application/json', buffer: Buffer.from(text) });
+  const msgs = (...l) => '[' + l.map(([i, t]) => `{"ID": ${T(i)}, "Timestamp": "2025-06-01 00:00:00", "Contents": ${JSON.stringify(t)}, "Attachments": ""}`).join(',') + ']';
+  const idx = json('index.json', JSON.stringify({ [chX]: '채널, 가, 서버 2', [chLate]: '나중 채널, 서버 2' }));
+  const chJson = JSON.stringify({ id: chX, type: 'GUILD_TEXT', name: '채널, 가', guild: { id: '700000000000000008', name: '서버 2' } });
+  await load(PC, [json('messages.json', msgs([1, '셋1'], [3, '셋3'])), json('channel.json', chJson), idx]);
+  check('서버 채널로 봄(DM 선택 없음)', !(await PC.$('[name=dmonly]')) && /서버 2[\s\S]*#채널, 가/.test(await PC.textContent('.dci-chans')));
+  out = await go(PC);
+  check('user.json 없이 messages.json·channel.json·index.json으로 가져오기', /새로 2개/.test(out), out);
+  // B는 폴더째로. 이름은 channel.json이 없으면 index.json에서(한국어 패키지는 '채널, 서버')
+  const os = require('os');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-'));
+  const put = (n, t) => { fs.mkdirSync(path.dirname(path.join(tmp, n)), { recursive: true }); fs.writeFileSync(path.join(tmp, n), t); };
+  put('package/메시지/c' + chX + '/messages.json', msgs([2, '셋2'], [4, '셋4']));
+  put('package/메시지/c' + chX + '/channel.json', chJson);
+  put('package/메시지/c' + chLate + '/messages.json', msgs([99999 + 1, '나중']));
+  put('package/메시지/index.json', idx.buffer);
+  put('package/활동/other.json', '{}');
+  // 휴대폰 크기의 시험 브라우저에서는 폴더 넣기가 멈춰서 컴퓨터 크기로 엽니다
+  const PD = await open(tB);
+  await PD.setInputFiles('#dci-dir', path.join(tmp, 'package'));
+  await PD.waitForSelector('.dci-go');
+  const box = w => PD.locator('.dci-chans .check', { hasText: w }).first().locator('input');
+  const st = async () => [await PD.textContent('.dci-go'), await box('서버 2').isChecked(), await box('서버 2').evaluate(i => i.indeterminate)];
+  await box('서버 2').check();
+  const all = await st();
+  await box('#나중 채널').uncheck();
+  const part = await st();
+  check('서버 체크로 채널 모두, 하나를 빼면 일부 표시', JSON.stringify([all, part]) === JSON.stringify([['3개 가져오기', true, false], ['2개 가져오기', false, true]]), [all, part]);
+  if (SHOTS) await PD.screenshot({ path: path.join(SHOTS, 'discord-servers.png'), fullPage: true });
+  out = await go(PD);
+  check('폴더째 골라 고른 채널만 가져오기(user.json 없음)', /새로 2개/.test(out), out);
+  const x1 = (await feed(tC)).find(p => p.content === '셋1');
+  check('user.json 없이도 두 사람의 메시지가 한 타래로', JSON.stringify(await thread(tC, x1.id)) === JSON.stringify(['셋1', '셋2', '셋3', '셋4']), await thread(tC, x1.id));
+  fs.rmSync(tmp, { recursive: true, force: true });
+
+  // 6) 남의 계정 기록
+  await PC.reload(); await PC.waitForSelector('#dci-file', { state: 'attached' });
   await load(PC, zip('package.zip', FX.zipA()));
   await pickChan(PC, '서버 1');
   out = await go(PC);

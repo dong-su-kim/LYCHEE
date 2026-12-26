@@ -18,6 +18,15 @@ const VISIBILITY = { public: 1, unlisted: 1, private: 1, direct: 1 };
 const REMOVED = 'removed'; // 가져온 글을 하나씩 지운 표시(다시 가져와도 되살리지 않음)
 const ID_CHUNK = 90;       // D1 한 문장에 넣을 수 있는 값은 100개까지
 
+// 디스코드 기록에는 답글 관계가 없어서, 글마다 어느 대화(채널)인지를 source_mentions에 'ch:<색인>' 줄로 남기고
+// relinkArchive가 같은 대화의 글을 쓴 시각 순으로 잇습니다. 이 시간(시간 단위) 이상 끊기면 새 타래(0이면 나누지 않음)
+const LANE_RE = /(?:^|\n)ch:(\S+)/;
+const GAP_DEFAULT = 72;
+const srcName = meta => ({ x: '트위터', discord: '디스코드' })[meta && meta.src] || '마스토돈';
+async function laneGaps(env) {
+  try { return JSON.parse((await getMeta(env, 'discord_gaps')) || '{}'); } catch (e) { return {}; }
+}
+
 async function actorMap(env) {
   try { return JSON.parse((await getMeta(env, 'masto_actors')) || '{}'); } catch (e) { return {}; }
 }
@@ -36,7 +45,8 @@ async function writeInGroups(c, stmts, size) {
 
 /**
  * 가져온 글 묶음(최대 500개)을 넣습니다. 같은 글(원래 주소 기준)은 건너뜁니다.
- * meta: { actorUri, au, npc?: { id }, npcMove? }  chunk: [{ uri, createdAt, content, cw, replyUri, mentions: [actorUri], visibility }]
+ * meta: { actorUri, au, src, gap, npc?: { id }, npcMove? }  chunk: [{ uri, createdAt, content, cw, replyUri, mentions: [actorUri], visibility, channel }]
+ * channel·gap은 답글 관계가 없는 기록(디스코드 플러그인)용: 같은 대화의 글을 시각 순으로 잇고, gap시간 이상 끊기면 타래를 나눕니다
  * npc를 주면 함께 쓰는 NPC의 글로 넣습니다(이 계정의 글이 아니므로 원래 계정을 내 계정에 묶지 않음).
  * npcMove면 내가 이미 가져온 같은 글도 그 NPC의 글로 바꿉니다(구분이 정해진 NPC면 그 구분의 글만). 반환의 moved
  */
@@ -45,7 +55,7 @@ export async function apiImportMastodon(c, token, meta, chunk) {
   const env = c.env;
   const actorUri = String((meta && meta.actorUri) || '').trim();
   const importAu = await auId(env, meta && meta.au);
-  if (!/^https?:\/\/\S+$/.test(actorUri) || actorUri.length > 300) throw new Error((meta && meta.src === 'x' ? '트위터' : '마스토돈') + ' 계정 주소를 읽지 못했습니다.');
+  if (!/^https?:\/\/\S+$/.test(actorUri) || actorUri.length > 300) throw new Error(srcName(meta) + ' 계정 주소를 읽지 못했습니다.');
   let npcId = 0;
   let npcAu = 0;
   if (meta && meta.npc) {
@@ -67,6 +77,7 @@ export async function apiImportMastodon(c, token, meta, chunk) {
     const content = cleanText(String(x.content || '').slice(0, IMPORT_MAX_LENGTH), IMPORT_MAX_LENGTH, '글');
     const cw = cleanLine(String(x.cw || '').slice(0, CW_IMPORT_MAX), CW_IMPORT_MAX, 'CW 문구');
     const replyUri = String(x.replyUri || '').trim();
+    const channel = String(x.channel || '').trim();
     const mentions = (Array.isArray(x.mentions) ? x.mentions : [])
       .map(a => String(a || '').trim())
       .filter(a => /^https?:\/\/\S+$/.test(a) && a.length <= 300)
@@ -76,6 +87,7 @@ export async function apiImportMastodon(c, token, meta, chunk) {
     if (!content.trim() && !media.length) return;
     rows.push({
       uri, createdAt, content, cw, mentions, media,
+      channel: /^https?:\/\/\S+$/.test(channel) && channel.length <= 300 ? channel : '',
       replyUri: /^https?:\/\/\S+$/.test(replyUri) && replyUri.length <= 500 ? replyUri : '',
       visibility: VISIBILITY[x.visibility] ? x.visibility : '',
     });
@@ -100,16 +112,26 @@ export async function apiImportMastodon(c, token, meta, chunk) {
   const actorKey = await idx(env, actorUri);
   if (map[actorKey] && map[actorKey] !== me.id) {
     const other = c.users.find(u => u.id === map[actorKey]);
-    throw new Error('이 ' + (meta && meta.src === 'x' ? '트위터' : '마스토돈') + ' 계정은 이미 @' + (other ? other.handle : '다른 사람') + ' 계정으로 불러왔습니다. 각자 자신의 계정으로 로그인해 불러오세요.');
+    throw new Error('이 ' + srcName(meta) + ' 계정은 이미 @' + (other ? other.handle : '다른 사람') + ' 계정으로 불러왔습니다. 각자 자신의 계정으로 로그인해 불러오세요.');
   }
   if (!npcId && map[actorKey] !== me.id) {
     map[actorKey] = me.id;
     await setMetaStmt(env, 'masto_actors', JSON.stringify(map)).run();
   }
+  const lanes = new Map();
+  for (const ch of new Set(rows.map(r => r.channel).filter(Boolean))) lanes.set(ch, await idx(env, ch));
+  if (lanes.size) {
+    const gaps = await laneGaps(env);
+    const g = Number(meta && meta.gap);
+    const gap = Number.isFinite(g) && g >= 0 ? Math.min(Math.round(g), 8760) : GAP_DEFAULT;
+    const before = JSON.stringify(gaps);
+    lanes.forEach(k => { gaps[k] = gap; });
+    if (JSON.stringify(gaps) !== before) await setMetaStmt(env, 'discord_gaps', JSON.stringify(gaps)).run();
+  }
   for (const r of rows) {
     r.uriKey = await idx(env, r.uri);
     r.replyKey = await idx(env, r.replyUri);
-    r.mentionKeys = (await Promise.all(r.mentions.map(a => idx(env, a)))).join('\n');
+    r.mentionKeys = (await Promise.all(r.mentions.map(a => idx(env, a)))).concat(r.channel ? 'ch:' + lanes.get(r.channel) : []).join('\n');
   }
 
   // 이미 있는 글 찾기(원래 주소 색인)
@@ -243,6 +265,19 @@ export async function relinkArchive(c) {
     const parent = x.replyUri ? byUri[x.replyUri] : null;
     x.newReply = parent && parent.id !== x.id && parent.createdAt <= x.createdAt ? parent.id : 0;
   });
+  // 1-1) 디스코드: 같은 대화의 글을 쓴 시각 순으로 잇습니다
+  const lanes = {};
+  recs.forEach(x => { const m = LANE_RE.exec(x.actors); if (m) (lanes[m[1]] = lanes[m[1]] || []).push(x); });
+  if (Object.keys(lanes).length) {
+    const gaps = await laneGaps(env);
+    Object.keys(lanes).forEach(k => {
+      const gap = (k in gaps ? Number(gaps[k]) : GAP_DEFAULT) * 3600000;
+      lanes[k].sort((a, b) => a.createdAt - b.createdAt || a.id - b.id).forEach((x, i, list) => {
+        const prev = list[i - 1];
+        x.newReply = prev && (!gap || x.createdAt - prev.createdAt < gap) ? prev.id : 0;
+      });
+    });
+  }
   // 2) 타래 첫 글
   recs.forEach(x => {
     if (x.newRoot) return;

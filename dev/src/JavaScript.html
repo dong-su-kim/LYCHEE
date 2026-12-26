@@ -33,6 +33,7 @@ const K = {
   token: 'rp.token',
   pub: 'rp.pub',
   homeAu: 'rp.homeAu',
+  homeStart: 'rp.homeStart',
   lastAu: 'rp.lastAu',
   push: 'rp.push',
   cwOpenAll: 'rp.cwOpenAll',
@@ -297,6 +298,13 @@ function setAus(list) {
   S.aus = new Map((list || []).map(a => [a.id, a]));
   if (S.homeAu !== 'all' && S.homeAu !== '0' && !S.aus.has(+S.homeAu)) { S.homeAu = 'all'; store.set(K.homeAu, 'all'); }
   return true;
+}
+/** 사이트를 열 때 홈에 처음 보일 구분(이 기기): 'last'(마지막으로 본 구분) | 'all' | '0' | 구분 번호 */
+function homeStart() { const v = store.get(K.homeStart); return v && /^(all|\d+)$/.test(v) ? v : 'last'; }
+/** 열 때 고를 홈 탭. 그사이 지운 구분이면 setAus가 '전체'로 바꿉니다 */
+function startAu() {
+  const v = homeStart() === 'last' ? store.get(K.homeAu) : homeStart();
+  return v && /^(all|\d+)$/.test(v) ? v : 'all';
 }
 function auOptions(selected, withAll) {
   const sel = v => (String(v) === String(selected) ? ' selected' : '');
@@ -4751,7 +4759,7 @@ const SETTINGS_SECS = [
   { id: 'site', title: '사이트', icon: 'i-link', sub: () => ['사이트 주소', CF ? '구글 도우미' : '', mediaOn() ? '이미지 저장 위치' : ''].filter(Boolean).join(', ') },
   { id: 'siteadmin', title: '사이트 관리', icon: 'i-sliders', nav: 'siteadmin', sub: () => '사이트 이름·로고, 글꼴 추가, 기본 꾸미기' },
   { id: 'bot', title: '자동봇', icon: 'i-dice', show: () => !!CFG.bot, sub: () => '봇 아이디와 이름, 문구 목록' },
-  { id: 'aus', title: '구분', icon: 'i-globe', nav: 'aus', sub: () => '구분별 이름·이미지·색' },
+  { id: 'aus', title: '구분', icon: 'i-globe', nav: 'aus', sub: () => '구분별 이름·이미지·색, 홈에서 처음 보일 구분' },
   { id: 'plugins', title: '플러그인', icon: 'i-puzzle', nav: 'plugins', show: () => !!CFG.plugins, sub: () => '자동봇 명령, 꾸미기 테마 추가' },
   { id: 'account', title: '계정', icon: 'i-key', sub: () => '비밀번호 변경, 로그아웃' + (CFG.admin ? ', 관리 계정 안내' : '') },
 ];
@@ -6172,6 +6180,7 @@ function renderAus(el) {
         : '<label class="check au-new-chat"><input type="checkbox" name="chat"><span>채팅 형식으로 보기 <small>타래를 메신저처럼 말풍선으로 표시합니다. 나중에 변경할 수 있습니다.</small></span></label>'}
     </form>
     <p class="form-err" role="alert" id="au-err"></p>
+    ${list.length ? `<label class="au-view au-start">홈에서 처음 보일 구분 <select id="au-start">${homeStartOptions()}</select><small>사이트를 열 때 홈에 표시할 구분입니다. 이 기기에만 적용됩니다.</small></label>` : ''}
     <div class="au-list" id="au-list">${list.length ? list.map(auCardHTML).join('')
       : emptyHTML('아직 구분이 없습니다.', '구분을 만들면 홈에서 구분별로 타임라인을 나눠 볼 수 있습니다.')}</div>
     ${npcOn() ? `<section class="npc-sec" id="npc-sec" aria-labelledby="npc-sec-title"><h3 id="npc-sec-title">NPC</h3>
@@ -6197,6 +6206,13 @@ function renderAus(el) {
       if (isAuthErr(ex)) return expired();
       err.textContent = errMsg(ex);
     } finally { btn.disabled = false; }
+  });
+  const startSel = $('#au-start', el);
+  if (startSel) startSel.addEventListener('change', () => {
+    const v = startSel.value;
+    if (v === 'last') store.del(K.homeStart); else store.set(K.homeStart, v);
+    saveSnap(); // 저장해 둔 화면에 새로 만든 구분이 없으면 열 때 '전체'로 바뀌므로 함께 맞춥니다
+    toast(v === 'last' ? '다음에 열 때 홈에 마지막으로 본 구분을 표시합니다.' : `다음에 열 때 홈에 ‘${v === 'all' ? '전체' : v === '0' ? '기본' : auName(+v)}’${v === 'all' ? '를' : v === '0' ? '을' : ' 구분을'} 표시합니다.`);
   });
   $('#au-list', el).addEventListener('change', async e => {
     const sel = e.target.closest('select[data-au-view]');
@@ -6236,6 +6252,12 @@ function renderAus(el) {
   });
 }
 
+function homeStartOptions() {
+  const cur = homeStart();
+  const sel = cur === 'last' || cur === '0' || S.aus.has(+cur) ? cur : 'all'; // 지운 구분이면 '전체'
+  return [['last', '마지막으로 본 구분'], ['all', '전체'], ['0', '기본']].concat(auList().map(a => [String(a.id), a.name]))
+    .map(([v, name]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(name)}</option>`).join('');
+}
 function auCardHTML(a) {
   const people = Array.from(S.users.values()).sort((x, y) => (x.id === S.me.id ? -1 : y.id === S.me.id ? 1 : x.id - y.id));
   return `<section class="au-card" data-au="${a.id}">
@@ -11161,6 +11183,7 @@ function bindAuth() {
       const r = await call(fn, payload);
       S.token = r.token;
       store.set(K.token, r.token);
+      S.homeAu = startAu();
       form.reset();
       await boot(isNew);
     } catch (e) {
@@ -11466,8 +11489,7 @@ async function start() {
   S.theme = injected.theme || clone(THEME_DEFAULT);
   S.themeV = Number(injected.v) || 0;
   S.mine = S.token ? storedMine() : null; // 내 꾸미기는 이 기기에 적어 둔 것부터(서버 답이 오면 맞춤)
-  const savedAu = store.get(K.homeAu);
-  S.homeAu = savedAu && /^(all|\d+)$/.test(savedAu) ? savedAu : 'all';
+  S.homeAu = startAu();
   loadBaseFonts();
   applyTheme(shownTheme());
   if (STATIC && 'scrollRestoration' in history) history.scrollRestoration = 'manual'; // 보던 자리는 직접 되찾습니다

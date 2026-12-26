@@ -30,6 +30,10 @@ const MAX_SITE_ID = "SELECT IFNULL(MAX(id), 0) AS n FROM posts WHERE id < " + AR
 // 바깥 계정하고만 나눈 DM은 목록에 넣지 않음. ? 두 개는 보는 사람의 로그인 표시(token_hash)
 const VIEWER_SQL = '(SELECT user_id FROM sessions WHERE token_hash = ?)';
 const FEED_SQL = `(id < ${ARCHIVE_BASE} OR (imported = 1 AND (IFNULL(visibility, '') != 'direct' OR (mentions != '' AND (user_id = ${VIEWER_SQL} OR instr(mentions, ',' || ${VIEWER_SQL} || ',') > 0)))))`;
+// 홈·구분 목록에서만 빼는 글(프로필·타래·알림·검색에는 그대로): 원글을 가져오지 않은 답글(화면의 '미확인 게시물의 답글', rowToPost의 orphan)과,
+// 거기에 같은 사람이 이어 쓴 가져온 글. 다른 멤버가 답한 뒤의 글과 사이트에서 쓴 글은 보입니다
+const OFF_HOME_SQL = `(imported = 1 AND EXISTS (SELECT 1 FROM posts o WHERE o.id = posts.root_id AND o.imported = 1 AND o.reply_to = 0 AND IFNULL(o.source_reply, '') != '')
+  AND NOT EXISTS (SELECT 1 FROM posts e WHERE e.root_id = posts.root_id AND e.deleted = 0 AND e.user_id != posts.user_id AND (e.created_at, e.id) < (posts.created_at, posts.id)))`;
 /** 목록 순서는 쓴 시각(같으면 번호). 이어 받을 때는 마지막으로 받은 글 번호를 받아 그 글 다음부터 */
 export function afterCursor(beforeId) {
   const b = Number(beforeId) || 0;
@@ -61,6 +65,7 @@ export async function rowToPost(env, r) {
     p.sourceUri = (await dec(env, r.source_enc, 'post:' + id + ':uri')) || (/^https?:\/\//.test(legacy) ? legacy : '');
     if (!p.replyToId && r.source_reply) p.orphan = true;
     p.inFeed = String(r.visibility || '') !== 'direct' || p.mentions.length > 0; // 홈·프로필에 보이는 글(FEED_SQL과 같은 기준)
+    if (Number(r.off_home)) p.offHome = true; // 동기화로 받을 때만: 홈에 넣지 않는 글(OFF_HOME_SQL)
     if (String(r.visibility || '') === 'direct') p.direct = true; // 마스토돈 DM(프로필에 고정할 수 없음)
   }
   return p;
@@ -137,7 +142,7 @@ function timelineStmt(c, th, beforeId, au) {
   const lim = pageSize(c) + 1;
   const auSql = isAuArg(au) ? 'au = ? AND ' : '';
   const auArgs = isAuArg(au) ? [Number(au) || 0] : [];
-  return q(c.env, `SELECT * FROM posts WHERE ${auSql}deleted = 0 AND ${FEED_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...auArgs, th, th, ...cur.args, lim);
+  return q(c.env, `SELECT * FROM posts WHERE ${auSql}deleted = 0 AND ${FEED_SQL} AND NOT ${OFF_HOME_SQL}${cur.sql} ORDER BY created_at DESC, id DESC LIMIT ?`, ...auArgs, th, th, ...cur.args, lim);
 }
 function isAuArg(au) { return !(au === undefined || au === null || au === '' || au === 'all'); }
 
@@ -730,7 +735,7 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
   const valid = Number.isFinite(sinceRev) && sinceRev >= 0;
   await auth(c, token, [
     q(env, "SELECT k, n FROM counters WHERE k IN ('rev', 'theme_v', 'site_lock') OR k LIKE 'pl:%'"),
-    q(env, 'SELECT * FROM posts WHERE rev > ? ORDER BY rev, id LIMIT ?', valid ? sinceRev : Number.MAX_SAFE_INTEGER, POLL_MAX_ROWS + 1),
+    q(env, `SELECT *, ${OFF_HOME_SQL} AS off_home FROM posts WHERE rev > ? ORDER BY rev, id LIMIT ?`, valid ? sinceRev : Number.MAX_SAFE_INTEGER, POLL_MAX_ROWS + 1),
     q(env, BOT_META_SQL),
     q(env, PLUGINS_SQL),
   ]);

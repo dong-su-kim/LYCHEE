@@ -4,3 +4,7 @@ node_modules
 
 # 개발용 원본으로 만든 리치 lite 화면
 dev/site/
+
+# 시험(dev/test)이 만드는 파일
+.wrangler-test.toml
+dev/test/shots/

@@ -1056,7 +1056,7 @@ function postHTML(p, ctx) {
     <div class="post-main">
       ${ctx.pinned ? '<p class="pin-line"><svg aria-hidden="true"><use href="#i-tack"/></svg>고정한 글</p>' : ''}
       <header class="post-head">
-        <button type="button" class="name" data-act="profile" data-uid="${u.id}"${auAttr}><strong>${esc(u.displayName)}</strong><span class="handle">@${esc(u.handle)}</span></button>
+        <button type="button" class="name" data-act="profile" data-uid="${u.id}"${auAttr}><strong>${esc(u.displayName)}</strong>${u.handle ? `<span class="handle">@${esc(u.handle)}</span>` : ''}</button>
         ${botTag(u)}${npcTagHTML(u)}${auTag}<time data-ts="${p.createdAt}" title="${fullTime(p.createdAt)}">${relTime(p.createdAt)}</time>
       </header>
       ${replyLine}
@@ -5895,7 +5895,8 @@ function npcMgrHTML() {
     '<div class="row"><button type="button" class="btn" data-act="npc-new">NPC 만들기</button></div>';
 }
 function renderNpcMgr() { $$('.npc-mgr').forEach(el => { el.innerHTML = npcMgrHTML(); }); }
-function openNpcEditor(id) {
+/** onSaved: 저장한 NPC를 받아 이어서 할 일(가져오기 화면에서 만들 때) */
+function openNpcEditor(id, onSaved) {
   const n = id ? S.npcs.get(id) : null;
   if (id && (!n || n.deleted)) { toast('없거나 삭제된 NPC입니다.'); return; }
   const cur = n || { name: '', handle: '', au: 0, avatarUrl: '', color: NPC_COLOR, bio: '' };
@@ -5968,7 +5969,8 @@ function openNpcEditor(id) {
         closeModal();
         renderNpcMgr();
         repaintUsers();
-        toast(n ? 'NPC를 저장했습니다.' : `‘${r.npc.name}’ NPC를 만들었습니다. 작성창의 [NPC]에서 고를 수 있습니다.`);
+        if (onSaved) onSaved(r.npc);
+        toast(n ? 'NPC를 저장했습니다.' : `‘${r.npc.name}’ NPC를 만들었습니다.${onSaved ? '' : ' 작성창의 [NPC]에서 고를 수 있습니다.'}`);
       } catch (ex) {
         if (isAuthErr(ex)) return expired();
         err.textContent = errMsg(ex);
@@ -7888,6 +7890,8 @@ function importOptions() {
     profile: !!(f.profile && f.profile.checked),
     images: !!(f.images && f.images.checked && !f.images.disabled),
     au: f.au ? Number(f.au.value) || 0 : 0,
+    npc: f.npc ? Number(f.npc.value) || 0 : 0,
+    npcMove: !!(f.npc && f.npc.value !== '0' && f.npcMove.checked),
   };
 }
 
@@ -7901,6 +7905,35 @@ function selectImport(m, opt) {
     uri: p.uri, createdAt: p.createdAt, content: composeImported(p, opt), cw: String(p.cw || '').replace(/\s+/g, ' ').trim().slice(0, 500),
     replyUri: p.replyUri, mentions: p.mentions.map(x => x.href), visibility: p.vis, src: p,
   })).filter(x => x.content.trim());
+}
+
+/** 가져온 글을 올릴 이름(GitHub판): 내 이름 또는 함께 쓰는 NPC */
+function importNpcOptions(sel) {
+  return `<option value="0">내 이름 (@${esc(S.me.handle)})</option>` +
+    Array.from(S.npcs.values()).filter(n => !n.deleted).map(n => `<option value="${n.id}"${n.id === sel ? ' selected' : ''}>${esc(n.name)} (NPC${n.au ? ', ' + esc(auLabel(n.au)) + ' 전용' : ''})</option>`).join('');
+}
+function importNpcHTML() {
+  if (!npcOn()) return '';
+  return `<fieldset class="fs"><legend>올릴 이름</legend>
+        <select name="npc" aria-label="올릴 이름">${importNpcOptions(0)}</select>
+        <button type="button" class="link-btn" data-imp-npc-new>NPC 만들기</button>
+        <div class="imp-npc" hidden>
+          <p class="hint-line">선택한 NPC의 글로 올라갑니다. 다른 멤버에게는 가져온 사람이 보이지 않으며, 수정과 삭제는 가져온 사람만 할 수 있습니다. 좋아요 기록과 프로필은 가져오지 않습니다.</p>
+          <label class="check"><input type="checkbox" name="npcMove"><span>이미 가져온 내 글도 이 NPC로 변경 <small>선택한 기간과 공개 범위의 글만 변경합니다. 특정 구분 전용 NPC면 그 구분의 글만 변경합니다</small></span></label>
+        </div>
+      </fieldset>`;
+}
+/** NPC와 구분 맞추기: 구분 전용 NPC를 고르면 구분도 그것으로, 구분을 바꿔 쓸 수 없게 되면 내 이름으로 */
+function syncImportNpc(form, changed) {
+  const f = form.elements;
+  if (!f.npc) return;
+  const n = S.npcs.get(Number(f.npc.value));
+  if (n && n.au && f.au && Number(f.au.value) !== n.au) {
+    if (changed === 'au') { f.npc.value = '0'; toast('고른 NPC는 이 구분에서 쓸 수 없어 내 이름으로 바꿨습니다.'); } else f.au.value = String(n.au);
+  }
+  const on = f.npc.value !== '0';
+  $('.imp-npc', form).hidden = !on;
+  if (f.profile) { f.profile.disabled = on; if (on) f.profile.checked = false; }
 }
 
 function renderImportOptions() {
@@ -7934,6 +7967,7 @@ function renderImportOptions() {
       </fieldset>
       ${S.aus.size ? `<label>가져온 타래의 구분 <small>나중에 타래별로 변경할 수도 있습니다. 상대 기록과 이어진 타래는 첫 글의 구분을 따릅니다</small>
         <select name="au">${auOptions(0)}</select></label>` : ''}
+      ${importNpcHTML()}
       <label class="check"><input type="checkbox" name="strip" checked><span>답글 맨 앞에 자동으로 붙은 @멘션 삭제</span></label>
       ${m.prof ? `<label class="check"><input type="checkbox" name="profile"><span>${isX ? '트위터 프로필(이름, 소개, 이미지)' : '마스토돈 프로필(이름, 소개, 프로필 항목, 이미지)'}로 내 프로필 변경</span></label>` : ''}
       ${importImagesHTML(m)}
@@ -7944,7 +7978,16 @@ function renderImportOptions() {
     </form>`;
   const form = $('#imp-form');
   form.addEventListener('input', updateImportPreview);
-  form.addEventListener('change', updateImportPreview);
+  form.addEventListener('change', e => { syncImportNpc(form, e.target.name); updateImportPreview(); });
+  form.addEventListener('click', e => {
+    if (!e.target.closest('[data-imp-npc-new]')) return;
+    openNpcEditor(0, n => {
+      if (!document.body.contains(form)) return;
+      form.elements.npc.innerHTML = importNpcOptions(n.id);
+      syncImportNpc(form, 'npc');
+      updateImportPreview();
+    });
+  });
   updateImportPreview();
 }
 
@@ -7958,7 +8001,7 @@ function updateImportPreview() {
   const sample = list.slice(-3).reverse();
   $('#imp-preview').innerHTML = `<p class="imp-count">가져올 글 <b>${nf(list.length)}</b>개${sample.length ? ', 가장 최근 글 미리보기' : ''}</p>` +
     (sample.length ? `<div class="imp-sample compact">${sample.map(x => postHTML({
-      id: 0, userId: S.me.id, content: x.content, cw: x.cw, createdAt: x.createdAt, replyToId: 0, rootId: 0, mentions: [], editedAt: 0,
+      id: 0, userId: opt.npc ? NPC_BASE - opt.npc : S.me.id, content: x.content, cw: x.cw, createdAt: x.createdAt, replyToId: 0, rootId: 0, mentions: [], editedAt: 0,
     }, { inThread: true })).join('')}</div>` : '');
   const btn = $('#imp-go');
   btn.disabled = !list.length;
@@ -8065,8 +8108,10 @@ async function runImport(btn) {
   prog.max = list.length;
   prog.value = 0;
   out.textContent = '';
-  let added = 0, skipped = 0, media = new Map(), missed = 0;
-  const send = chunk => call('apiImportMastodon', S.token, { actorUri: m.actorUri, au: opt.au || 0, src: m.kind === 'x' ? 'x' : 'masto' }, chunk).then(x => { forgetArchive(); return x; });
+  let added = 0, skipped = 0, moved = 0, media = new Map(), missed = 0;
+  const meta = { actorUri: m.actorUri, au: opt.au || 0, src: m.kind === 'x' ? 'x' : 'masto' };
+  if (opt.npc) { meta.npc = { id: opt.npc }; meta.npcMove = opt.npcMove; }
+  const send = chunk => call('apiImportMastodon', S.token, meta, chunk).then(x => { forgetArchive(); return x; });
   // 서버로는 글에 필요한 값만(가져온 이미지는 주소 목록으로, 못 가져온 이미지는 [이미지] 표시로)
   const pack = x => {
     const done = new Set((x.src.pics || []).filter(pc => media.has(pc.key)).map(pc => pc.key));
@@ -8102,10 +8147,11 @@ async function runImport(btn) {
       try { r = await send(chunk); } catch (e) { if (isAuthErr(e)) throw e; r = await send(chunk); }
       added += r.added;
       skipped += r.skipped;
+      moved += r.moved || 0;
       prog.value = Math.min(list.length, i + chunk.length);
       out.textContent = `보내는 중… ${nf(prog.value)} / ${nf(list.length)}`;
     }
-    if (m.likes && m.likes.length) {
+    if (!opt.npc && m.likes && m.likes.length) {
       for (let i = 0; i < m.likes.length; i += 1000) {
         out.textContent = `좋아요 기록을 보내는 중… ${nf(Math.min(m.likes.length, i + 1000))} / ${nf(m.likes.length)}`;
         await call('apiImportLikes', S.token, m.likes.slice(i, i + 1000));
@@ -8114,7 +8160,8 @@ async function runImport(btn) {
     out.textContent = '타래 연결 중…';
     const fin = await call('apiImportFinish', S.token);
     out.innerHTML = `새로 ${nf(added)}개를 가져왔습니다${skipped ? `. 이미 있던 ${nf(skipped)}개는 건너뛰었습니다` : ''}.` +
-      (CFG.importFeed ? ' 홈과 프로필에 원래 쓴 날짜 자리로 들어갔습니다.' : ` 보관함에는 이제 타래 ${nf(fin.threads)}개가 있습니다.`) +
+      (moved ? ` 이미 가져온 글 ${nf(moved)}개를 NPC로 변경했습니다.` : '') +
+      (CFG.importFeed ? (opt.npc ? ' NPC 글로 홈에 원래 쓴 날짜 자리로 들어갔습니다.' : ' 홈과 프로필에 원래 쓴 날짜 자리로 들어갔습니다.') : ` 보관함에는 이제 타래 ${nf(fin.threads)}개가 있습니다.`) +
       (media.size ? ` 이미지 ${nf(media.size)}장을 함께 가져왔습니다.` : '') + (missed ? ` 이미지 ${nf(missed)}장은 가져오지 못해 [이미지] 표시로 남겼습니다.` : '') +
       (CFG.importFeed ? '<br><button type="button" class="btn" data-nav="home">홈에서 보기</button>' + (CFG.threadSaves ? ' <button type="button" class="btn" data-act="bulk-save">가져온 타래 보관함에 넣기</button>' : '') : '<br><button type="button" class="btn" data-nav="archive">보관함에서 보기</button>');
     if (CFG.importFeed) { resetFeedLists(); loadImportCount(); }

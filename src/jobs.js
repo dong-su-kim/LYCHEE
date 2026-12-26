@@ -8,7 +8,7 @@ import { enc, idx, b64enc } from './crypto.js';
 import { auth, publicUsers } from './accounts.js';
 import { auId, publicAus } from './aus.js';
 import { rowsToPosts, syncArchiveMentions, applyImportLikes } from './posts.js';
-import { forViewer, hiddenFor, VISIBLE_SQL } from './npcs.js';
+import { forViewer, hiddenFor, VISIBLE_SQL, NPC_BASE, NPCS_SQL, npcUseProblem } from './npcs.js';
 import { helperReady, helperCall, helperConf } from './helper.js';
 import { cleanMedia, r2Keys, driveKeys, knownKeys, encMedia, attachStmt, dropPostMedia, MEDIA_MAX } from './media.js';
 
@@ -36,7 +36,9 @@ async function writeInGroups(c, stmts, size) {
 
 /**
  * 가져온 글 묶음(최대 500개)을 넣습니다. 같은 글(원래 주소 기준)은 건너뜁니다.
- * meta: { actorUri, au }  chunk: [{ uri, createdAt, content, cw, replyUri, mentions: [actorUri], visibility }]
+ * meta: { actorUri, au, npc?: { id }, npcMove? }  chunk: [{ uri, createdAt, content, cw, replyUri, mentions: [actorUri], visibility }]
+ * npc를 주면 함께 쓰는 NPC의 글로 넣습니다(이 계정의 글이 아니므로 원래 계정을 내 계정에 묶지 않음).
+ * npcMove면 내가 이미 가져온 같은 글도 그 NPC의 글로 바꿉니다(구분이 정해진 NPC면 그 구분의 글만). 반환의 moved
  */
 export async function apiImportMastodon(c, token, meta, chunk) {
   const me = await auth(c, token);
@@ -44,6 +46,16 @@ export async function apiImportMastodon(c, token, meta, chunk) {
   const actorUri = String((meta && meta.actorUri) || '').trim();
   const importAu = await auId(env, meta && meta.au);
   if (!/^https?:\/\/\S+$/.test(actorUri) || actorUri.length > 300) throw new Error((meta && meta.src === 'x' ? '트위터' : '마스토돈') + ' 계정 주소를 읽지 못했습니다.');
+  let npcId = 0;
+  let npcAu = 0;
+  if (meta && meta.npc) {
+    npcId = Number(meta.npc.id) || 0;
+    if (!(npcId > 0)) throw new Error('글을 올릴 NPC를 골라 주세요.');
+    const npcRows = await all(env, NPCS_SQL);
+    if (npcUseProblem({ id: npcId }, npcRows, importAu)) throw new Error('고른 NPC는 이 구분에서 쓸 수 없습니다. 구분이나 NPC를 바꿔 주세요.');
+    npcAu = Number(npcRows.find(x => Number(x.id) === npcId).au) || 0;
+  }
+  const npcMove = !!(npcId && meta.npcMove);
   if (!Array.isArray(chunk) || chunk.length > 500) throw new Error('한 번에 500개까지 보낼 수 있습니다.');
 
   const rows = [];
@@ -90,7 +102,7 @@ export async function apiImportMastodon(c, token, meta, chunk) {
     const other = c.users.find(u => u.id === map[actorKey]);
     throw new Error('이 ' + (meta && meta.src === 'x' ? '트위터' : '마스토돈') + ' 계정은 이미 @' + (other ? other.handle : '다른 사람') + ' 계정으로 불러왔습니다. 각자 자신의 계정으로 로그인해 불러오세요.');
   }
-  if (map[actorKey] !== me.id) {
+  if (!npcId && map[actorKey] !== me.id) {
     map[actorKey] = me.id;
     await setMetaStmt(env, 'masto_actors', JSON.stringify(map)).run();
   }
@@ -103,7 +115,7 @@ export async function apiImportMastodon(c, token, meta, chunk) {
   // 이미 있는 글 찾기(원래 주소 색인)
   const known = new Map();
   for (const g of chunks(Array.from(new Set(rows.map(r => r.uriKey))), ID_CHUNK)) {
-    (await all(env, `SELECT id, user_id, deleted, content, visibility, au, source_uri FROM posts WHERE source_uri IN (${g.map(() => '?').join(',')})`, ...g))
+    (await all(env, `SELECT id, user_id, deleted, content, visibility, au, npc, source_uri FROM posts WHERE source_uri IN (${g.map(() => '?').join(',')})`, ...g))
       .forEach(f => known.set(f.source_uri, f));
   }
 
@@ -111,17 +123,24 @@ export async function apiImportMastodon(c, token, meta, chunk) {
   const stmts = [];
   let skipped = 0;
   let revived = 0;
+  let moved = 0;
   for (const r of rows) {
     const old = known.get(r.uriKey);
     if (old && old !== -1) {
       // '내가 가져온 글 지우기'로 비운 글이면 같은 번호로 되살립니다(사이트에서 이어 쓴 답글이 다시 붙도록)
       const cleared = Number(old.user_id) === me.id && Number(old.deleted) && old.content === '' && old.visibility !== REMOVED;
+      if (!cleared && npcMove && Number(old.user_id) === me.id && !Number(old.deleted) && Number(old.npc) !== npcId && (!npcAu || Number(old.au) === npcAu)) {
+        stmts.push(q(env, `UPDATE posts SET npc = ?, npc_enc = NULL, rev = ${REV_NOW} WHERE id = ?`, npcId, Number(old.id)));
+        known.set(r.uriKey, -1);
+        moved++;
+        continue;
+      }
       if (!cleared) { skipped++; continue; }
       const oid = Number(old.id);
       const [ec, eu, ecw, em] = await Promise.all([enc(env, r.content, 'post:' + oid), enc(env, r.uri, 'post:' + oid + ':uri'), enc(env, r.cw, 'post:' + oid + ':cw'), encMedia(env, r.media, oid)]);
       stmts.push(q(env, `UPDATE posts SET content = ?, created_at = ?, deleted = 0, edited_at = 0, source_uri = ?, source_reply = ?, source_mentions = ?,
-          visibility = ?, source_enc = ?, cw = ?, media = ?, au = CASE WHEN ? > 0 AND au = 0 THEN ? ELSE au END, rev = ${REV_NOW} WHERE id = ?`,
-      ec, r.createdAt, r.uriKey, r.replyKey, r.mentionKeys, r.visibility, eu, ecw, em, importAu, importAu, oid));
+          visibility = ?, source_enc = ?, cw = ?, media = ?, au = CASE WHEN ? > 0 AND au = 0 THEN ? ELSE au END, npc = ?, npc_enc = NULL, rev = ${REV_NOW} WHERE id = ?`,
+      ec, r.createdAt, r.uriKey, r.replyKey, r.mentionKeys, r.visibility, eu, ecw, em, importAu, importAu, npcId, oid));
       const rk = r.keys;
       if (rk.length) stmts.push(attachStmt(env, rk, me.id, oid));
       known.set(r.uriKey, -1);
@@ -138,16 +157,16 @@ export async function apiImportMastodon(c, token, meta, chunk) {
     for (const r of fresh) {
       const [ec, eu, ecw, em] = await Promise.all([enc(env, r.content, 'post:' + id), enc(env, r.uri, 'post:' + id + ':uri'), enc(env, r.cw, 'post:' + id + ':cw'), encMedia(env, r.media, id)]);
       stmts.push(q(env, `INSERT INTO posts (id, user_id, content, created_at, reply_to, root_id, mentions, edited_at, deleted, au, cw, pub, rev, crev,
-          imported, source_uri, source_reply, source_mentions, visibility, source_enc, media)
-        VALUES (?, ?, ?, ?, 0, ?, '', 0, 0, ?, ?, 0, ${REV_NOW}, ${REV_NOW}, 1, ?, ?, ?, ?, ?, ?)`,
-      id, me.id, ec, r.createdAt, id, importAu, ecw, r.uriKey, r.replyKey, r.mentionKeys, r.visibility, eu, em));
+          imported, source_uri, source_reply, source_mentions, visibility, source_enc, media, npc)
+        VALUES (?, ?, ?, ?, 0, ?, '', 0, 0, ?, ?, 0, ${REV_NOW}, ${REV_NOW}, 1, ?, ?, ?, ?, ?, ?, ?)`,
+      id, me.id, ec, r.createdAt, id, importAu, ecw, r.uriKey, r.replyKey, r.mentionKeys, r.visibility, eu, em, npcId));
       const rk = r.keys;
       if (rk.length) stmts.push(attachStmt(env, rk, me.id, id));
       id++;
     }
   }
   if (stmts.length) await writeInGroups(c, stmts, 120);
-  return { added: fresh.length + revived, skipped: skipped + (chunk.length - rows.length) };
+  return { added: fresh.length + revived, skipped: skipped + (chunk.length - rows.length), moved };
 }
 
 /**
@@ -201,7 +220,7 @@ export async function apiImportFinish(c, token) {
 export async function relinkArchive(c) {
   const env = c.env;
   const [arch, site] = await batch(env, [
-    q(env, 'SELECT id, user_id, created_at, reply_to, root_id, mentions, source_uri, source_reply, source_mentions, au FROM posts WHERE id > ? ORDER BY id', ARCHIVE_BASE),
+    q(env, 'SELECT id, user_id, created_at, reply_to, root_id, mentions, source_uri, source_reply, source_mentions, au, npc, npc_to FROM posts WHERE id > ? ORDER BY id', ARCHIVE_BASE),
     q(env, 'SELECT id, reply_to, root_id, au FROM posts WHERE id < ? ORDER BY id', ARCHIVE_BASE),
   ]);
   if (!arch.length) return { posts: 0, threads: 0, linked: 0 };
@@ -213,6 +232,7 @@ export async function relinkArchive(c) {
       id: Number(r.id), userId: Number(r.user_id), createdAt: Number(r.created_at) || 0,
       reply: Number(r.reply_to) || 0, root: Number(r.root_id) || 0, mentions: r.mentions || '',
       uri: r.source_uri || '', replyUri: r.source_reply || '', actors: r.source_mentions || '', au: Number(r.au) || 0, newRoot: 0,
+      npc: Number(r.npc) || 0, npcTo: r.npc_to || '',
     };
     if (x.uri) byUri[x.uri] = x;
     byId[x.id] = x;
@@ -242,8 +262,12 @@ export async function relinkArchive(c) {
   recs.forEach(x => {
     const set = {};
     x.actors.split('\n').forEach(a => { if (actors[a]) set[actors[a]] = true; });
-    if (x.newReply) set[byId[x.newReply].userId] = true;
+    // NPC로 가져온 글에 단 답글: 그 글을 쓴 멤버는 npc_to로(멘션 목록에 드러나지 않게)
+    const parent = x.newReply ? byId[x.newReply] : null;
+    let hid = 0;
+    if (parent && parent.npc) { hid = parent.userId; delete set[hid]; } else if (parent) set[parent.userId] = true;
     delete set[x.userId];
+    x.newNpcTo = hid > 0 && hid !== x.userId ? mentionStr([hid]) : '';
     x.newMentions = mentionStr(Object.keys(set).map(Number).sort((a, b) => a - b));
   });
   // 3-1) 세계관: 타래 첫 글의 세계관을 따릅니다(첫 글에 없으면 가장 먼저 쓴 글 중 세계관이 있는 글)
@@ -255,8 +279,8 @@ export async function relinkArchive(c) {
   const stmts = [];
   recs.forEach(x => {
     const want = rootAu[x.newRoot] || 0;
-    if (x.newReply !== x.reply || x.newRoot !== x.root || x.newMentions !== x.mentions || want !== x.au) {
-      stmts.push(q(env, `UPDATE posts SET reply_to = ?, root_id = ?, mentions = ?, au = ?, rev = ${REV_NOW} WHERE id = ?`, x.newReply, x.newRoot, x.newMentions, want, x.id));
+    if (x.newReply !== x.reply || x.newRoot !== x.root || x.newMentions !== x.mentions || x.newNpcTo !== x.npcTo || want !== x.au) {
+      stmts.push(q(env, `UPDATE posts SET reply_to = ?, root_id = ?, mentions = ?, npc_to = ?, au = ?, rev = ${REV_NOW} WHERE id = ?`, x.newReply, x.newRoot, x.newMentions, x.newNpcTo, want, x.id));
     }
   });
   // 4) 보관함 타래에 사이트에서 이어 쓴 글도 같은 타래로 맞춥니다
@@ -293,8 +317,8 @@ export async function apiArchive(c, token, offset, order, filter, au) {
   // 묶을 때는 본문 없이 번호·시각만 읽고, 화면에 보낼 첫 글만 풉니다
   const [arch, site] = await batch(env, [
     // 바깥 계정하고만 나눈 남의 DM은 빼고
-    q(env, `SELECT id, user_id, created_at, root_id, au FROM posts WHERE id > ? AND deleted = 0 AND ${VISIBLE_SQL('')}`, ARCHIVE_BASE, me.id, me.id),
-    q(env, 'SELECT id, user_id, created_at, root_id, au FROM posts WHERE id < ? AND root_id > ? AND deleted = 0', ARCHIVE_BASE, ARCHIVE_BASE),
+    q(env, `SELECT id, user_id, created_at, root_id, au, npc FROM posts WHERE id > ? AND deleted = 0 AND ${VISIBLE_SQL('')}`, ARCHIVE_BASE, me.id, me.id),
+    q(env, 'SELECT id, user_id, created_at, root_id, au, npc FROM posts WHERE id < ? AND root_id > ? AND deleted = 0', ARCHIVE_BASE, ARCHIVE_BASE),
   ]);
   if (!arch.length) return res;
   const groups = {};
@@ -302,12 +326,12 @@ export async function apiArchive(c, token, offset, order, filter, au) {
     let g = groups[p.rootId];
     if (!g) g = groups[p.rootId] = { rootId: p.rootId, count: 0, firstAt: Infinity, lastAt: 0, users: {}, root: null, first: null };
     g.count++;
-    g.users[p.userId] = true;
+    g.users[p.npc ? NPC_BASE - p.npc : p.userId] = true; // NPC 글은 NPC로(쓴 멤버를 드러내지 않음)
     if (p.createdAt < g.firstAt) { g.firstAt = p.createdAt; g.first = p; }
     if (p.createdAt > g.lastAt) g.lastAt = p.createdAt;
     if (p.id === p.rootId) g.root = p;
   };
-  const meta = r => ({ id: Number(r.id), userId: Number(r.user_id), createdAt: Number(r.created_at) || 0, rootId: Number(r.root_id) || Number(r.id), au: Number(r.au) || 0 });
+  const meta = r => ({ id: Number(r.id), userId: Number(r.user_id), createdAt: Number(r.created_at) || 0, rootId: Number(r.root_id) || Number(r.id), au: Number(r.au) || 0, npc: Number(r.npc) || 0 });
   const importers = {};
   arch.map(meta).forEach(p => {
     res.posts++;

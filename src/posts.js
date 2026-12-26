@@ -65,7 +65,7 @@ export async function rowToPost(env, r) {
     p.sourceUri = (await dec(env, r.source_enc, 'post:' + id + ':uri')) || (/^https?:\/\//.test(legacy) ? legacy : '');
     if (!p.replyToId && r.source_reply) p.orphan = true;
     p.inFeed = String(r.visibility || '') !== 'direct' || p.mentions.length > 0; // 홈·프로필에 보이는 글(FEED_SQL과 같은 기준)
-    if (Number(r.off_home)) p.offHome = true; // 동기화로 받을 때만: 홈에 넣지 않는 글(OFF_HOME_SQL)
+    if (Number(r.off_home)) p.offHome = true; // 동기화와 타래로 받을 때만: 홈에 넣지 않는 글(OFF_HOME_SQL)
     if (String(r.visibility || '') === 'direct') p.direct = true; // 마스토돈 DM(프로필에 고정할 수 없음)
   }
   return p;
@@ -146,6 +146,24 @@ function timelineStmt(c, th, beforeId, au) {
 }
 function isAuArg(au) { return !(au === undefined || au === null || au === '' || au === 'all'); }
 
+/**
+ * 홈에서 타래를 늘 첫 글부터 보여 주기: 목록에 첫 글이 없는 타래마다 { post: 홈에 보이는 첫 글, n: 홈에 보이는 글 수 }.
+ * all이면(동기화) 첫 글이 posts에 있는 타래도 답니다(나머지 글을 받아 두었는지 모르므로)
+ */
+async function threadHeads(c, posts, all) {
+  const live = posts.filter(p => !p.deleted);
+  const have = new Set(live.map(p => p.id));
+  const roots = [...new Set(live.filter(p => p.rootId && p.rootId !== p.id && (all || !have.has(p.rootId))).map(p => p.rootId))].slice(0, 90); // D1은 한 번에 값 100개까지
+  if (!roots.length) return [];
+  const th = c.me.tokenHash;
+  // MIN이 하나뿐인 묶음에서 id는 가장 먼저 쓴 글의 것(SQLite)
+  const res = await q(c.env, `SELECT p.*, x.n AS head_n FROM (SELECT id, COUNT(*) AS n, MIN(created_at) FROM posts
+      WHERE root_id IN (${roots.map(() => '?').join(',')}) AND deleted = 0 AND ${FEED_SQL} AND NOT ${OFF_HOME_SQL} GROUP BY root_id) x JOIN posts p ON p.id = x.id`, ...roots, th, th).all();
+  const rows = res.results || [];
+  const heads = await decoratePosts(c, await rowsToPosts(c.env, rows));
+  return heads.map((post, i) => ({ post, n: Number(rows[i].head_n) || 0 }));
+}
+
 async function page(c, rows) {
   const size = pageSize(c);
   const hasMore = rows.length > size;
@@ -176,11 +194,11 @@ export async function apiBootstrap(c, token, client) {
   if (remember) { await remember.run(); M.site_url = (await first(env, "SELECT v FROM meta WHERE k = 'site_url'") || {}).v; }
   const [me, users, ausOut, pg, bot, media, npcs] = await Promise.all([publicUser(env, c.me), publicUsers(env, c.users), publicAus(env, aus), page(c, rows), botFromRows(env, botRows), mediaInfo(env, M.media_store),
     publicNpcs(env, npcRows)]);
-  const sched = await schedCounts(env, c.me.id).catch(() => ({ wait: 0, fail: 0 }));
+  const [sched, heads] = await Promise.all([schedCounts(env, c.me.id).catch(() => ({ wait: 0, fail: 0 })), threadHeads(c, pg.posts)]);
   const theme = parseTheme(M.theme);
   return {
     me, users, aus: ausOut, npcs, sched, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
-    posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
+    posts: pg.posts, heads, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
     now: Date.now(), cfg: Object.assign(publicConfig(c, M.site_url), { admin: adminOn(env), forgot: await helperReady(env) }), theme, themeV: C.theme_v || 0,
     myTheme: parseLook(myRows[0] && myRows[0].v, theme.fonts),
     locked: C.site_lock || 0, // 관리 계정이 사이트를 잠근 때(0이면 열림)
@@ -196,7 +214,7 @@ export async function apiTimeline(c, token, beforeId, au) {
   await auth(c, token, th => [timelineStmt(c, th, beforeId, au), q(c.env, MAX_SITE_ID)]);
   const [rows, last] = c.extra;
   const pg = await page(c, rows);
-  const out = { posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore };
+  const out = { posts: pg.posts, heads: await threadHeads(c, pg.posts), lastId: Number(last[0].n) || 0, hasMore: pg.hasMore };
   if (isAuArg(au)) out.au = Number(au) || 0;
   return out;
 }
@@ -714,7 +732,7 @@ export async function apiSavedCopy(c, token, roots) {
 
 export async function apiThread(c, token, postId) {
   postId = Number(postId) || 0;
-  await auth(c, token, [q(c.env, 'SELECT * FROM posts WHERE root_id = (SELECT root_id FROM posts WHERE id = ?) ORDER BY created_at, id', postId)]);
+  await auth(c, token, [q(c.env, `SELECT *, ${OFF_HOME_SQL} AS off_home FROM posts WHERE root_id = (SELECT root_id FROM posts WHERE id = ?) ORDER BY created_at, id`, postId)]);
   const rows = c.extra[0].filter(r => !hiddenFor(r, c.me.id)); // 바깥 계정하고만 나눈 남의 DM은 빼고
   const focus = rows.find(r => Number(r.id) === postId);
   if (!focus) throw new Error('글을 찾을 수 없습니다.');
@@ -766,6 +784,7 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
   await decoratePosts(c, posts.concat(updated));
   out.posts = posts;
   out.updated = updated;
+  out.heads = await threadHeads(c, posts.concat(updated), true);
   out.lastId = posts.reduce((m, p) => Math.max(m, p.id), sinceId);
   out.users = users;
   out.aus = aus;

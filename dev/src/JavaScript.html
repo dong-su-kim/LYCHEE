@@ -188,6 +188,8 @@ const S = {
   usersSig: '',
   posts: new Map(),
   kids: new Map(),
+  heads: new Map(), // 홈 타래의 첫 글: 타래 번호 → { id, n(홈에 보이는 글 수) }
+  thFull: new Map(), // 홈에서 펼치면서 받은 타래의 글 번호 모두
   feedOpen: new Set(), // 홈에서 접힌 가운데를 펼친 타래(첫 글 번호)
   home: { ids: [], hasMore: false, loading: false, loaded: true },
   lists: {},
@@ -1130,13 +1132,12 @@ function jumpTo(id) {
 
 /** 서로 답글 관계인 글이 붙어 있으면 두 가닥 선으로 잇습니다 */
 /** 홈 타임라인 순서: 같은 타래의 글은 한데 모아 오래된 글부터 보여 주고,
- *  타래끼리는 그 타래의 가장 최근 글 순서로 놓습니다. [이전 글 더 보기]로 받은 묶음은 따로 모읍니다(cuts: 묶음 경계 번호) */
-function feedOrder(ids, cuts) {
+ *  타래끼리는 그 타래의 가장 최근 글 순서로 놓습니다 */
+function feedOrder(ids) {
   const groups = new Map();
   ids.slice().sort(byNewest).forEach(id => {
     const p = S.posts.get(id);
-    const page = (cuts || []).filter(b => newerId(b, id)).length;
-    const key = page + ':' + (p ? (p.rootId || p.id) : id);
+    const key = p ? (p.rootId || p.id) : id;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(id);
   });
@@ -1144,12 +1145,45 @@ function feedOrder(ids, cuts) {
   groups.forEach(g => { for (let i = g.length - 1; i >= 0; i--) out.push(g[i]); });
   return out;
 }
+// ── 타래의 첫 글 ──
+// 목록은 최근 글부터 나눠 받으므로 옛 타래에 이어 쓴 글은 첫 글 없이 올 수 있습니다. 서버가 그 타래의 첫 글과 글 수를 따로 주면(GitHub판)
+// 맨 앞에 첫 글을 두고, 아직 받지 않은 가운데는 접힌 줄의 글 수에 넣습니다
+function addHeads(list) {
+  (list || []).forEach(h => {
+    ingest([h.post]);
+    S.heads.set(h.post.rootId || h.post.id, { id: h.post.id, n: h.n });
+  });
+}
+/** 홈에 그릴 글 번호: 받은 글(L.ids)과 그 타래들의 첫 글(가운데를 펼친 타래는 모든 글) */
+function feedIds(L) {
+  const out = L.ids.slice();
+  const have = new Set(out);
+  const seen = new Set();
+  L.ids.forEach(id => {
+    const p = S.posts.get(id);
+    const root = p && (p.rootId || p.id);
+    if (!root || seen.has(root)) return;
+    seen.add(root);
+    const h = S.heads.get(root);
+    (S.thFull.get(root) || (h ? [h.id] : [])).forEach(x => {
+      const e = S.posts.get(x);
+      if (e && !e.deleted && !have.has(x)) { have.add(x); out.push(x); }
+    });
+  });
+  return out;
+}
+/** 홈에 놓인 이 타래의 글 칸들(els) 가운데에 아직 받지 않은 글 수 */
+function threadGap(root, els) {
+  const h = S.heads.get(root);
+  if (!h || els.length < 2 || !homeList().hasMore) return 0;
+  return Math.max(0, h.n - els.filter(el => !isTemp(+el.dataset.id)).length);
+}
 /** 홈 목록의 글 칸을 feedOrder 순서로 옮깁니다(다시 그리지 않고 자리만 바꿈) */
 function arrangeFeed(list) {
   const els = $$(':scope > .post', list);
   if (els.length < 2) return;
   const byId = new Map(els.map(el => [+el.dataset.id, el]));
-  const order = feedOrder(Array.from(byId.keys()), homeList().cuts);
+  const order = feedOrder(Array.from(byId.keys()));
   if (order.every((id, i) => +els[i].dataset.id === id)) return;
   const frag = document.createDocumentFragment();
   order.forEach(id => frag.appendChild(byId.get(id)));
@@ -1192,24 +1226,49 @@ function foldFeed(els) {
     const root = rootOfEl(els[i]);
     let j = i + 1;
     while (root && j < els.length && rootOfEl(els[j]) === root) j++;
-    if (root && j - i >= FOLD_MIN && !S.feedOpen.has(root)) {
-      const hide = els.slice(i + 1, j - 2);
+    const run = els.slice(i, j);
+    const gap = root ? threadGap(root, run) : 0;
+    const open = S.feedOpen.has(root);
+    if (root && (gap || (!open && run.length >= FOLD_MIN))) {
+      const from = open ? 1 : Math.max(1, run.length - 2);
+      const hide = run.slice(1, from);
       hide.forEach(el => el.classList.add('fold-hid'));
-      const a = els[i], b = els[j - 2];
+      const a = run[0], b = run[from];
       const sk = / skin-(?!card(?:\s|$))([a-z0-9-]+)/.exec(' ' + a.className);
-      b.insertAdjacentHTML('beforebegin', `<button type="button" class="feed-fold" data-act="feed-unfold" data-root="${root}"${sk ? ` data-skin="${sk[1]}"` : ''}><span>이어진 글 ${hide.length}개 더 보기</span></button>`);
+      b.insertAdjacentHTML('beforebegin', `<button type="button" class="feed-fold" data-act="feed-unfold" data-root="${root}"${sk ? ` data-skin="${sk[1]}"` : ''}><span>이어진 글 ${hide.length + gap}개 더 보기</span></button>`);
       out.push([a, b]);
     }
     i = j;
   }
   return out;
 }
-/** 접힌 가운데를 펼칩니다. 단추가 사라지므로 처음 드러난 글로 초점을 옮깁니다 */
-function unfoldFeed(btn) {
+/** 접힌 가운데를 펼칩니다(아직 받지 않은 글이 있으면 타래를 받아서). 단추가 사라지므로 처음 드러난 글로 초점을 옮깁니다 */
+async function unfoldFeed(btn) {
   const list = btn.closest('.feed');
-  const first = btn.parentNode && $$(':scope > .post.fold-hid', list).find(el => rootOfEl(el) === +btn.dataset.root);
-  S.feedOpen.add(+btn.dataset.root);
-  linkLines(list);
+  const root = +btn.dataset.root;
+  const run = $$(':scope > .post', list).filter(el => rootOfEl(el) === root);
+  const shown = new Set(run.filter(el => !el.classList.contains('fold-hid')).map(el => +el.dataset.id));
+  if (threadGap(root, run)) {
+    const span = btn.querySelector('span'), label = span.textContent;
+    btn.disabled = true;
+    span.textContent = '불러오는 중…';
+    try {
+      const r = await callKept('apiThread', run[0].dataset.id);
+      ingest(r.posts);
+      const ids = r.posts.filter(p => !p.deleted && !isTemp(p.id) && homeable(p)).map(p => p.id);
+      S.thFull.set(root, ids);
+      S.heads.set(root, { id: ids[0], n: ids.length });
+    } catch (e) {
+      handleErr(e);
+      btn.disabled = false;
+      span.textContent = label;
+      return;
+    }
+  }
+  S.feedOpen.add(root);
+  if (!list.isConnected) return;
+  appendPosts('#feed', feedIds(homeList()));
+  const first = $$(':scope > .post', list).find(el => rootOfEl(el) === root && !shown.has(+el.dataset.id));
   const f = first && first.querySelector('button, a[href]');
   if (f) f.focus({ preventScroll: true });
 }
@@ -2740,7 +2799,7 @@ function renderHome(el) {
 function renderHomeFeed() {
   const L = homeList();
   const name = S.homeAu === 'all' ? '' : (S.homeAu === '0' ? '기본' : auName(+S.homeAu));
-  renderIdList('#feed', L.ids, name ? `‘${name}’의 글이 없습니다.` : '아직 작성된 글이 없습니다.',
+  renderIdList('#feed', feedIds(L), name ? `‘${name}’의 글이 없습니다.` : '아직 작성된 글이 없습니다.',
     name ? '글쓰기 칸에서 구분을 선택하여 글을 작성하세요.' : '글 작성 시 상대의 화면에도 바로 나타납니다.');
   renderFeedMore();
 }
@@ -2752,8 +2811,8 @@ async function loadHomeFilter() {
   try {
     const r = await call('apiTimeline', S.token, 0, Number(key));
     ingest(r.posts);
+    addHeads(r.heads);
     L.ids = r.posts.map(p => p.id);
-    L.cuts = [];
     L.hasMore = r.hasMore;
     L.loaded = true;
     if (S.view && S.view.name === 'home' && S.homeAu === key) { keepPos(() => { listLoading('#feed', false); renderHomeFeed(); }); }
@@ -2821,12 +2880,17 @@ async function loadMoreHome(btn) {
   try {
     const r = await call('apiTimeline', S.token, oldest, key === 'all' ? null : Number(key));
     ingest(r.posts);
-    if (r.posts.length) (L.cuts || (L.cuts = [])).push(oldest);
+    addHeads(r.heads);
     r.posts.forEach(p => addSorted(L.ids, p.id));
     L.hasMore = r.hasMore;
     const feed = $('#feed');
     if (feed && S.view.name === 'home' && S.homeAu === key) {
-      appendPosts('#feed', r.posts.map(p => p.id));
+      // 위에 있는 타래의 가운데에 글이 들어가도 보던 글은 제자리에
+      const at = window.scrollY > NEAR_TOP ? $$(':scope > .post', feed).find(el => el.offsetHeight && el.getBoundingClientRect().bottom > 0) : null;
+      const y = at ? at.getBoundingClientRect().top : 0;
+      appendPosts('#feed', feedIds(L));
+      const d = at && at.offsetHeight ? at.getBoundingClientRect().top - y : 0;
+      if (Math.abs(d) > 1) window.scrollBy(0, d);
     }
   } catch (e) {
     moreOff = Date.now() + 15000;
@@ -7196,7 +7260,10 @@ async function resetFeedLists() {
   try {
     const r = await call('apiTimeline', S.token, 0);
     ingest(r.posts);
-    S.home = { ids: r.posts.map(p => p.id), hasMore: r.hasMore, loading: false, loaded: true, cuts: [] };
+    S.heads.clear();
+    S.thFull.clear();
+    addHeads(r.heads);
+    S.home = { ids: r.posts.map(p => p.id), hasMore: r.hasMore, loading: false, loaded: true };
   } catch (e) { /* 다음 동기화 때 맞춰짐 */ }
 }
 
@@ -10500,16 +10567,22 @@ async function applyPoll(r) {
   if (r.locked != null) setLocked(r.locked);
   if (r.lastId != null) S.lastId = Math.max(S.lastId, r.lastId);
   if (r.rev != null) S.rev = r.rev;
-  if ((r.posts && r.posts.length) || (r.updated && r.updated.length)) applyChanges(r.posts || [], r.updated || []);
+  if ((r.posts && r.posts.length) || (r.updated && r.updated.length)) applyChanges(r.posts || [], r.updated || [], r.heads);
   if (usersChanged) { repaintUsers(); renderPresence(); }
   if ((r.posts && r.posts.length) || (r.updated && r.updated.length) || usersChanged) saveSnap();
   return !!r.more;
 }
 
-function applyChanges(fresh, upd) {
+function applyChanges(fresh, upd, heads) {
   const brandNew = fresh.filter(p => !S.posts.has(p.id));
+  // 첫 글을 따로 받아 둔 타래의 글 수 맞추기(서버가 heads를 주면 그 값으로)
+  const count = (p, d) => { const h = !isTemp(p.id) && S.heads.get(p.rootId); if (h) h.n += d; };
+  brandNew.forEach(p => { if (!p.deleted) count(p, 1); });
+  upd.forEach(p => { const old = S.posts.get(p.id); if (p.deleted && !(old && old.deleted)) count(p, -1); });
   ingest(fresh);
   ingest(upd);
+  addHeads(heads);
+  const isNew = new Set(fresh.map(p => p.id));
   fresh.forEach(p => { if (!p.deleted) addSorted(S.home.ids, p.id); });
   upd.forEach(p => { if (p.deleted) { removeId(S.home.ids, p.id); if (S.pins) S.pins.delete(p.id); } });
   upd.forEach(p => fitImported(S.home, p, () => true));
@@ -10519,8 +10592,10 @@ function applyChanges(fresh, upd) {
     if (!L.loaded) return;
     fresh.concat(upd).forEach(p => {
       if (p.id > ARCH_BASE() && !p.pending) { fitImported(L, p, q => (q.au || 0) === Number(k)); return; }
-      if (!p.deleted && (p.au || 0) === Number(k)) addSorted(L.ids, p.id);
-      else removeId(L.ids, p.id);
+      if (p.deleted || (p.au || 0) !== Number(k)) { removeId(L.ids, p.id); return; }
+      // 고치거나 마음을 찍은 옛 글은 받아 둔 범위 안일 때만(범위 밖의 글이 끼면 순서와 이어 받는 자리가 어긋남)
+      const last = L.ids[L.ids.length - 1];
+      if (isNew.has(p.id) || !L.hasMore || last == null || newerId(p.id, last)) addSorted(L.ids, p.id);
     });
   });
   if (fresh.concat(upd).some(p => p.id > ARCH_BASE() || p.rootId > ARCH_BASE())) forgetArchive();
@@ -10562,11 +10637,14 @@ function patchView(fresh, upd, incoming) {
     const anchorTop = anchor ? anchor.getBoundingClientRect().top : 0;
     const L = homeList();
     if (!L.loaded) return;
-    const inList = new Set(L.ids);
+    const inList = new Set(feedIds(L));
     all.forEach(p => {
       if (p.deleted || !inList.has(p.id)) { const el = feed.querySelector(`:scope > .post[data-id="${p.id}"]`); if (el) el.remove(); }
       else placePost(feed, p, 'desc', true);
     });
+    // 새로 붙은 첫 글은 넣고, 남은 글이 없어진 타래의 첫 글은 뺍니다
+    $$(':scope > .post', feed).forEach(el => { if (!inList.has(+el.dataset.id)) el.remove(); });
+    if (inList.size) appendPosts('#feed', [...inList]);
     incoming = incoming.filter(p => inList.has(p.id));
     renderAuTabs();
     // 답글이 달리면 부모 글의 '타래 보기' 숫자도 바뀝니다
@@ -10693,8 +10771,9 @@ function loadBootstrap(r, merge) {
   S.rev = r.rev;
   S.lastId = r.lastId;
   S.skew = r.now - Date.now();
-  if (!merge) { S.posts.clear(); S.kids.clear(); }
+  if (!merge) { S.posts.clear(); S.kids.clear(); S.heads.clear(); S.thFull.clear(); }
   ingest(r.posts);
+  addHeads(r.heads);
   S.home = { ids: r.posts.map(p => p.id), hasMore: r.hasMore, loading: false, loaded: true };
   outboxKeep();
   const saved = store.get(K.notifRead(S.me.id));
@@ -10716,7 +10795,6 @@ async function fillHome(old) {
   const pos = S.want && S.want.view === S.view ? S.want.pos : S.view && S.view.pk === 'home:all' ? posNow() : S.scroll['home:all'];
   const id = pos && pos.id;
   if (!id || old.ids.indexOf(id) < 0) return;
-  L.cuts = L.cuts || [];
   for (let i = 0; i < 3 && L.hasMore && L.ids.length; i++) {
     const oldest = L.ids[L.ids.length - 1];
     if (!newerId(oldest, id)) break;
@@ -10724,7 +10802,7 @@ async function fillHome(old) {
     try { r = await call('apiTimeline', S.token, oldest, null); } catch (e) { return; }
     if (S.home !== L) return;
     ingest(r.posts);
-    if (r.posts.length) L.cuts.push(oldest);
+    addHeads(r.heads);
     r.posts.forEach(p => addSorted(L.ids, p.id));
     L.hasMore = r.hasMore;
   }
@@ -11112,7 +11190,7 @@ function writeSnap() {
     posts: ids.map(id => S.posts.get(id)).filter(Boolean),
     savedThreads: Array.from(S.saved || []),
     pins: Array.from(S.pins || []), // 프로필에 고정한 글(몇 개뿐)
-    cuts: (S.home.cuts || []).filter(b => ids.indexOf(b) >= 0),
+    heads: [...new Set(ids.map(id => (S.posts.get(id) || {}).rootId))].map(r => S.heads.get(r)).filter(h => h && S.posts.has(h.id)).map(h => ({ post: S.posts.get(h.id), n: h.n })),
     notif: { ids: nids, posts: nids.filter(id => ids.indexOf(id) < 0).map(id => S.posts.get(id)).filter(Boolean) },
   };
   const json = JSON.stringify({ v: 1, tag: tokenTag(S.token), at: Date.now(), r });
@@ -11139,7 +11217,6 @@ function showFromSnap(s) {
   const hash = STATIC ? location.hash : (CFG.openPost ? '#/post/' + CFG.openPost : '');
   CFG.openPost = 0;
   loadBootstrap(s.r);
-  S.home.cuts = s.r.cuts || [];
   if (s.r.notif && s.r.notif.ids) { ingest(s.r.notif.posts); S.notifKeep = { ids: s.r.notif.ids, hasMore: false, cursor: 0 }; }
   loadPos();
   receiveTheme(s.r.theme, s.r.themeV); // 내 꾸미기는 저장해 둔 화면보다 따로 적어 둔 것(K.mine)이 최신

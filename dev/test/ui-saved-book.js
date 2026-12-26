@@ -148,6 +148,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   check('문단 너비 −: 양옆 여백이 넓어짐', (await P.$eval('.reader', e => parseFloat(e.style.getPropertyValue('--rd-gutter')))) > gut0);
   await P.click('[data-pick="align"][data-v="justify"]');
   check('양쪽 정렬', (await P.$eval('.rd-p', e => getComputedStyle(e).textAlign)) === 'justify');
+  check('양쪽 정렬에서도 어절 단위로 줄바꿈', (await P.$eval('.rd-p', e => getComputedStyle(e).wordBreak)) === 'keep-all');
   await P.click('[data-pick="font"][data-v="sans"]');
   check('글꼴: 고딕', /IBM Plex Sans KR/.test(await P.$eval('.rd-flow', f => getComputedStyle(f).fontFamily)));
   await P.click('[data-pick="theme"][data-v="night"]');

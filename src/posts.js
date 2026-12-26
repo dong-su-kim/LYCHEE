@@ -13,7 +13,7 @@ import { BOT_ID, BOT_META_SQL, botFromRows, publicBot, callsBot, runCommands } f
 import { PLUGINS_SQL, pluginsFromRows, botExtras, botPrepare, botCommit, publicPlugins, publicCode, decoratePosts } from './plugins.js';
 import { parseTheme, parseLook, MY_THEME_SQL } from './theme.js';
 import { cleanMedia, trackedKeys, encMedia, decMedia, checkOwned, attachStmt, dropMedia, dropPostMedia, mediaInfo } from './media.js';
-import { NPCS_SQL, publicNpcs, npcPost, cleanNpcPick, encOneOff, npcMentionUids, npcUseProblem, hiddenRecipients, forViewer, hiddenFor, VISIBLE_SQL } from './npcs.js';
+import { NPCS_SQL, publicNpcs, npcPost, cleanNpcPick, encOneOff, npcMentionUids, npcUseProblem, hiddenRecipients, hiddenSource, forViewer, hiddenFor, VISIBLE_SQL } from './npcs.js';
 import { unindexStmt } from './skey.js';
 import { schedCounts } from './sched.js';
 import { cleanEvent, encEvent, decEvent, setEventStmt } from './events.js';
@@ -27,9 +27,9 @@ const MAX_SITE_ID = "SELECT IFNULL(MAX(id), 0) AS n FROM posts WHERE id < " + AR
  * '멘션한 사람만'(DM)이 아닌 글과 상대와 주고받은 멘션(mentions에 사이트 계정이 있음. 공개 범위와 상관없이)
  */
 // 홈·프로필에 보이는 글: 사이트 글과 가져온 글. 가져온 DM은 당사자(가져온 사람, 멘션된 멤버)에게만,
-// 바깥 계정하고만 나눈 DM은 목록에 넣지 않음. ? 두 개는 보는 사람의 로그인 표시(token_hash)
+// 바깥 계정하고만 나눈 DM은 목록에 넣지 않음(NPC로 가져온 DM은 가져온 사람의 목록에). ? 두 개는 보는 사람의 로그인 표시(token_hash)
 const VIEWER_SQL = '(SELECT user_id FROM sessions WHERE token_hash = ?)';
-const FEED_SQL = `(id < ${ARCHIVE_BASE} OR (imported = 1 AND (IFNULL(visibility, '') != 'direct' OR (mentions != '' AND (user_id = ${VIEWER_SQL} OR instr(mentions, ',' || ${VIEWER_SQL} || ',') > 0)))))`;
+const FEED_SQL = `(id < ${ARCHIVE_BASE} OR (imported = 1 AND (IFNULL(visibility, '') != 'direct' OR ((npc != 0 OR mentions || npc_to != '') AND (user_id = ${VIEWER_SQL} OR instr(mentions || npc_to, ',' || ${VIEWER_SQL} || ',') > 0)))))`;
 // 홈·구분 목록에서만 빼는 글(프로필·타래·알림·검색에는 그대로): 원글을 가져오지 않은 답글(화면의 '미확인 게시물의 답글', rowToPost의 orphan)과,
 // 거기에 같은 사람이 이어 쓴 가져온 글. 다른 멤버가 답한 뒤의 글과 사이트에서 쓴 글은 보입니다
 const OFF_HOME_SQL = `(imported = 1 AND EXISTS (SELECT 1 FROM posts o WHERE o.id = posts.root_id AND o.imported = 1 AND o.reply_to = 0 AND IFNULL(o.source_reply, '') != '')
@@ -62,9 +62,10 @@ export async function rowToPost(env, r) {
   if (Number(r.imported)) {
     p.imported = true;
     const legacy = String(r.source_uri || '');
-    p.sourceUri = (await dec(env, r.source_enc, 'post:' + id + ':uri')) || (/^https?:\/\//.test(legacy) ? legacy : '');
+    const src = (await dec(env, r.source_enc, 'post:' + id + ':uri')) || (/^https?:\/\//.test(legacy) ? legacy : '');
+    if (p.npc) hiddenSource(p, src); else p.sourceUri = src;
     if (!p.replyToId && r.source_reply) p.orphan = true;
-    p.inFeed = String(r.visibility || '') !== 'direct' || p.mentions.length > 0; // 홈·프로필에 보이는 글(FEED_SQL과 같은 기준)
+    p.inFeed = String(r.visibility || '') !== 'direct' || p.mentions.length > 0 || !!p.npc || !!r.npc_to; // 홈·프로필에 보이는 글(FEED_SQL과 같은 기준)
     if (Number(r.off_home)) p.offHome = true; // 동기화와 타래로 받을 때만: 홈에 넣지 않는 글(OFF_HOME_SQL)
     if (String(r.visibility || '') === 'direct') p.direct = true; // 마스토돈 DM(프로필에 고정할 수 없음)
   }
@@ -318,7 +319,7 @@ let ARCH_SYNCED = false;
 export async function syncArchiveMentions(c) {
   const env = c.env;
   const [rows, have] = await batch(env, [
-    q(env, "SELECT id, mentions FROM posts WHERE id > ? AND mentions != '' AND deleted = 0", ARCHIVE_BASE),
+    q(env, "SELECT id, mentions || npc_to AS mentions FROM posts WHERE id > ? AND mentions || npc_to != '' AND deleted = 0", ARCHIVE_BASE),
     q(env, 'SELECT user_id, post_id FROM mentions WHERE post_id > ?', ARCHIVE_BASE),
   ]);
   const want = new Set();
@@ -496,7 +497,7 @@ export async function apiSaveThread(c, token, postId, on) {
   postId = Number(postId) || 0;
   const env = c.env;
   const me = await auth(c, token, th => [
-    q(env, 'SELECT id, root_id, deleted, imported, visibility, mentions, user_id FROM posts WHERE id = ?', postId),
+    q(env, 'SELECT id, root_id, deleted, imported, visibility, mentions, npc_to, user_id FROM posts WHERE id = ?', postId),
     q(env, 'SELECT COUNT(*) AS n FROM sessions s JOIN thread_saves t ON t.user_id = s.user_id WHERE s.token_hash = ?', th),
   ]);
   const r = c.extra[0][0];
@@ -662,7 +663,7 @@ export async function apiSaveThreadNote(c, token, postId, title, memo) {
   title = cleanLine(title, NOTE_TITLE_MAX, '제목').trim();
   memo = cleanText(memo, NOTE_MEMO_MAX, '메모').trim();
   const me = await auth(c, token, th => [
-    q(env, 'SELECT id, root_id, deleted, imported, visibility, mentions, user_id FROM posts WHERE id = ?', postId),
+    q(env, 'SELECT id, root_id, deleted, imported, visibility, mentions, npc_to, user_id FROM posts WHERE id = ?', postId),
     q(env, 'SELECT COUNT(*) AS n FROM sessions s JOIN thread_saves t ON t.user_id = s.user_id WHERE s.token_hash = ?', th),
   ]);
   const r = c.extra[0][0];
@@ -838,7 +839,7 @@ export async function createPost(c, who, content, replyToId, auIdArg, cw, mediaA
   // 봇 명령이 있을 수 있는 글: [명령], 또는 줄 앞·띄어쓰기 뒤의 :이름±값(TRPG 시트의 스테이터스 바꾸기)
   const maybeBot = content.indexOf('[') >= 0 || /(^|\s)[:：][^\s:：]/.test(content);
   const stmts0 = [
-    q(env, 'SELECT id, user_id, root_id, au, deleted, npc, imported, visibility, mentions, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid, (SELECT npc FROM posts WHERE id = p.reply_to) AS parent_npc FROM posts p WHERE id = ?', replyToId),
+    q(env, 'SELECT id, user_id, root_id, au, deleted, npc, imported, visibility, mentions, npc_to, (SELECT user_id FROM posts WHERE id = p.reply_to) AS parent_uid, (SELECT npc FROM posts WHERE id = p.reply_to) AS parent_npc FROM posts p WHERE id = ?', replyToId),
     ...(maybeBot ? [q(env, BOT_META_SQL), q(env, PLUGINS_SQL)] : []),
     ...(needNpcs ? [q(env, NPCS_SQL), q(env, "SELECT v FROM meta WHERE k = 'bot_handle'")] : []),
   ];

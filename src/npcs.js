@@ -21,13 +21,18 @@ const BIO_MAX = 300;
  */
 function hide(p, k, v) { Object.defineProperty(p, k, { value: v, enumerable: false, configurable: true, writable: true }); }
 export function hiddenRecipients(p, list) { hide(p, '_npcTo', list); }
+/** NPC로 가져온 글의 원래 주소: 계정이 드러나므로 가져온 멤버에게만 보냅니다 */
+export function hiddenSource(p, uri) { hide(p, '_src', uri); }
 /** 받는 사람(c.me)에 맞추기: 내가 쓴 NPC 글이면 npc.mine, 내가 NPC 알림을 받는 글이면 mentions에 나를 */
 export function forViewer(c, posts) {
   const me = c && c.me ? Number(c.me.id) : 0;
   if (!me || !posts) return posts;
   for (const p of posts) {
     if (!p) continue;
-    if (p.npc && p._by === me) p.npc.mine = true;
+    if (p.npc && p._by === me) {
+      p.npc.mine = true;
+      if (p._src) p.sourceUri = p._src;
+    }
     if (p._npcTo && p._npcTo.indexOf(me) >= 0 && p.mentions && p.mentions.indexOf(me) < 0) p.mentions = p.mentions.concat(me).sort((a, b) => a - b);
   }
   return posts;
@@ -169,14 +174,14 @@ export async function apiDeleteNpc(c, token, npcId) {
 }
 
 /**
- * 가져온 DM('멘션한 사람만' 공개)은 당사자에게만 보냅니다: 가져온 사람과 그 글에서 멘션된 멤버.
+ * 가져온 DM('멘션한 사람만' 공개)은 당사자에게만 보냅니다: 가져온 사람과 그 글에서 멘션된 멤버(npc_to: NPC 글에 단 답글이면 그 NPC 글을 쓴 멤버).
  * 바깥 계정하고만 나눈 DM은 가져온 사람만 봅니다
  */
 export function hiddenFor(r, uid) {
   if (Number(r.imported) !== 1 || String(r.visibility || '') !== 'direct') return false;
   uid = Number(uid);
-  return Number(r.user_id) !== uid && String(r.mentions || '').indexOf(',' + uid + ',') < 0;
+  return Number(r.user_id) !== uid && (String(r.mentions || '') + String(r.npc_to || '')).indexOf(',' + uid + ',') < 0;
 }
 /** SQL 조건(a: 'p.' 같은 앞붙임). ? 두 개 모두 보는 멤버 번호 */
 // (번호는 정수로 바꿔 붙임: 자바스크립트 숫자가 실수로 넘어가면 ',2.0,'이 되어 찾지 못함)
-export const VISIBLE_SQL = a => `NOT (${a}imported = 1 AND IFNULL(${a}visibility, '') = 'direct' AND ${a}user_id != ? AND instr(${a}mentions, ',' || CAST(? AS INTEGER) || ',') = 0)`;
+export const VISIBLE_SQL = a => `NOT (${a}imported = 1 AND IFNULL(${a}visibility, '') = 'direct' AND ${a}user_id != ? AND instr(${a}mentions || ${a}npc_to, ',' || CAST(? AS INTEGER) || ',') = 0)`;

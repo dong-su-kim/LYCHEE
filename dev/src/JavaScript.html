@@ -3072,15 +3072,15 @@ function pickQuote(flow, range) {
   return out.length ? out : null;
 }
 function pickedText(q) { return q.map(p => p.paras.map(r => r.map(x => x.t).join('')).join('\n').trim()).join('\n\n'); }
-/** 글자를 줄로: 양쪽 정렬이면 낱말 가운데서도 바꾸고, 아니면 띄어쓰기에서만(낱말이 너무 길면 가운데서) */
-function quoteLines(g, runs, width, font, justify) {
+/** 글자를 줄로: 띄어쓰기에서만 바꿈(한 줄보다 긴 낱말은 가운데서) */
+function quoteLines(g, runs, width, font) {
   const units = [];
   runs.forEach(r => {
     const f = font(r);
-    (r.t.match(justify ? /\s+|[A-Za-z0-9'’_-]+|[\s\S]/gu : /\s+|[^\s]+/gu) || []).forEach(t => {
+    (r.t.match(/\s+|[^\s]+/gu) || []).forEach(t => {
       const last = units[units.length - 1];
-      // 닫는 부호는 앞 글자에, 여는 부호 뒤의 글자는 그 부호에 붙여 줄 첫머리·끝에 홀로 남지 않게
-      const glue = last && !last.sp && t.trim() && (justify ? /^[,.!?:;…·’”」』》〉)\]}~%、。]/u.test(t) || /[‘“「『《〈([{]$/u.test(last.p[last.p.length - 1].t) : true);
+      // 굵게·기울임으로 나뉘어도 띄어쓰기가 없으면 한 낱말
+      const glue = last && !last.sp && t.trim();
       if (glue) last.p.push({ t, f }); else units.push({ sp: !t.trim(), p: [{ t, f }] });
     });
   });
@@ -3150,7 +3150,7 @@ async function drawQuote(o) {
     p.paras.forEach((r, ri) => {
       if (!r.length) { gap += size * 0.6; return; }
       if (ri) gap += size * o.para;
-      quoteLines(probe, r, inner, font, o.justify).forEach(l => { rows.push({ l, h: lh, gap }); gap = 0; });
+      quoteLines(probe, r, inner, font).forEach(l => { rows.push({ l, h: lh, gap }); gap = 0; });
     });
   });
   // 2) 장으로 나눔(이름만 홀로 아래에 남지 않게)
@@ -3187,10 +3187,10 @@ async function drawQuote(o) {
         g.fillText(quoteFit(g, r.name, inner), QUOTE.pad, y + size * 0.55);
       } else {
         g.fillStyle = c.ink;
-        const gaps = r.l.u.length - 1;
-        const add = o.justify && !r.l.last && gaps > 0 ? Math.min(size * 0.5, (inner - r.l.w) / gaps) : 0;
+        const gaps = r.l.u.filter(u => u.sp).length;
+        const add = o.justify && !r.l.last && gaps > 0 ? (inner - r.l.w) / gaps : 0;
         let x = QUOTE.pad;
-        r.l.u.forEach(u => { u.p.forEach(q => { g.font = q.f; g.fillText(q.t, x, y + r.h / 2); x += g.measureText(q.t).width; }); x += add; });
+        r.l.u.forEach(u => { u.p.forEach(q => { g.font = q.f; g.fillText(q.t, x, y + r.h / 2); x += g.measureText(q.t).width; }); if (u.sp) x += add; });
       }
       y += r.h;
     });

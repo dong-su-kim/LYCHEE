@@ -2,6 +2,7 @@
 //
 // 동기화 방식: 글이 바뀔 때마다 counters.rev를 1 올리고 그 글의 rev 칸에 적습니다(만든 때는 crev에도).
 // 브라우저는 마지막으로 받은 rev만 보내고, 서버는 그보다 큰 rev의 글만 돌려줍니다(색인으로 바로 찾음).
+import { helperReady } from './helper.js';
 import { ARCHIVE_BASE, IMPORT_MAX_LENGTH, CW_MAX, CW_IMPORT_MAX, DEFAULT_COLORS, cleanText, cleanLine, mentionIds, mentionStr, parseMentions, normSite, looksLikeSite } from './util.js';
 import { q, first, all, batch, BUMP_REV, REV_NOW, nextSeq, setMetaStmt, takeRate } from './db.js';
 import { adminOn } from './admin.js';
@@ -125,7 +126,7 @@ export async function apiPublic(c) {
     q(c.env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url')"),
   ]);
   const M = metaMap(meta);
-  return { cfg: publicConfig(c, M.site_url), theme: parseTheme(M.theme), themeV: counterMap(cnt).theme_v || 0 };
+  return { cfg: Object.assign(publicConfig(c, M.site_url), { forgot: await helperReady(c.env) }), theme: parseTheme(M.theme), themeV: counterMap(cnt).theme_v || 0 };
 }
 
 // ───── 목록 ─────
@@ -175,10 +176,10 @@ export async function apiBootstrap(c, token, client) {
   return {
     me, users, aus: ausOut, npcs, sched, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
     posts: pg.posts, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
-    now: Date.now(), cfg: Object.assign(publicConfig(c, M.site_url), { admin: adminOn(env) }), theme, themeV: C.theme_v || 0,
+    now: Date.now(), cfg: Object.assign(publicConfig(c, M.site_url), { admin: adminOn(env), forgot: await helperReady(env) }), theme, themeV: C.theme_v || 0,
     myTheme: parseLook(myRows[0] && myRows[0].v, theme.fonts),
     locked: C.site_lock || 0, // 관리 계정이 사이트를 잠근 때(0이면 열림)
-    pwTemp: M['pw_temp:' + c.me.id] !== undefined, // 관리 계정이 만든 임시 비밀번호로 들어옴
+    pwTemp: M['pw_temp:' + c.me.id] !== undefined, // 임시 비밀번호(관리 계정이 만들었거나 메일로 받은 것)로 들어옴
     plugRev: plugRevs(cnt),
     bookmarks: bmRows.map(r => Number(r.post_id)),
     savedThreads: savedRows.map(r => Number(r.r)),

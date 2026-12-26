@@ -31,13 +31,18 @@ export function devicePrefs(d, n) {
   return { events: c[0] === 'a' ? 'all' : 'mentions', onlyAway: c[1] === '1', preview: c[2] === '1' };
 }
 
-async function cleanNotify(env, f) {
-  f = f || {};
-  const out = notifyDefault();
-  const email = String(f.email || '').trim();
+export function cleanEmail(v) {
+  const email = String(v || '').trim();
   if (email && (email.length > 120 || !/^[^\s@<>()"',;:\\]+@[^\s@<>()"',;:\\]+\.[A-Za-z]{2,}$/.test(email))) {
     throw new Error('이메일 주소 형식이 맞지 않습니다.');
   }
+  return email;
+}
+
+async function cleanNotify(env, f) {
+  f = f || {};
+  const out = notifyDefault();
+  const email = cleanEmail(f.email);
   if (email && !(await helperReady(env))) throw new Error('이메일 알림은 구글 도우미를 연결해야 사용할 수 있습니다(설정 → 구글 도우미).');
   out.email = email;
   out.events = f.events === 'all' ? 'all' : 'mentions';
@@ -92,7 +97,7 @@ export async function apiSaveNotify(c, token, form) {
   return notifyForClient(c.env, n, s.push);
 }
 
-async function siteInfo(c) {
+export async function siteInfo(c) {
   const m = {};
   (await all(c.env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url')")).forEach(r => { m[r.k] = r.v; });
   const site = c.conf.siteUrl || normSite(m.site_url);

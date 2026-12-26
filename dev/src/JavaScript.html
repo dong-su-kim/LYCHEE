@@ -113,11 +113,19 @@ async function pwCurrent(handle, pw) {
   if (s.upgrade) out.next = await pwNew(pw, s.nextIt || CFG.pwIt || s.it);
   return out;
 }
+/** 메일로 받은 임시 비밀번호(서버 recover.js)의 모양. 이 모양이면 로그인할 때 확인할 값을 함께 보냅니다 */
+const MAIL_PW_RE = /^[a-z2-9]{4}(?:-[a-z2-9]{4}){3}$/;
+async function pwMailTemp(handle, pw) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('lychee-temp|' + handle.toLowerCase() + '|' + pw));
+  return { proof: b64u8(new Uint8Array(h)), next: await pwNew(pw, CFG.pwIt || 600000) };
+}
 const PW_PREP = {
   async apiLogin(form) {
     const handle = String(form.handle || '').trim().replace(/^@/, '');
     if (!handle || !form.password) throw new Error('아이디와 비밀번호를 입력해 주세요.');
     const cur = await pwCurrent(handle, String(form.password));
+    const typed = String(form.password).trim(); // 메일에서 복사하면 앞뒤에 빈칸이 붙기 쉬움
+    if (MAIL_PW_RE.test(typed)) cur.temp = await pwMailTemp(handle, typed);
     return [Object.assign({ handle }, cur)];
   },
   async apiSignup(form) {
@@ -127,6 +135,9 @@ const PW_PREP = {
     const next = await pwNew(String(newPw || ''), CFG.pwIt || 600000);
     const cur = await pwCurrent(S.me.handle, String(oldPw || ''));
     return [token, cur.proof, next];
+  },
+  async apiSaveRecover(token, pw, email) {
+    return [token, (await pwCurrent(S.me.handle, String(pw || ''))).proof, email];
   },
   async apiShowKey(token, pw) {
     return [token, (await pwCurrent(S.me.handle, String(pw || ''))).proof];
@@ -4753,7 +4764,7 @@ const SETTINGS_SECS = [
   { id: 'bot', title: '자동봇', icon: 'i-dice', show: () => !!CFG.bot, sub: () => '봇 아이디와 이름, 문구 목록' },
   { id: 'aus', title: '구분', icon: 'i-globe', nav: 'aus', sub: () => '구분별 이름·이미지·색' },
   { id: 'plugins', title: '플러그인', icon: 'i-puzzle', nav: 'plugins', show: () => !!CFG.plugins, sub: () => '자동봇 명령, 꾸미기 테마 추가' },
-  { id: 'account', title: '계정', icon: 'i-key', sub: () => '비밀번호 변경, 로그아웃' + (CFG.admin ? ', 관리 계정 안내' : '') },
+  { id: 'account', title: '계정', icon: 'i-key', sub: () => '비밀번호 변경, ' + (CF ? '비밀번호 찾기 이메일, ' : '') + '로그아웃' + (CFG.admin ? ', 관리 계정 안내' : '') },
 ];
 function settingsSec(id) {
   const sec = SETTINGS_SECS.find(x => x.id === id && !x.nav);
@@ -4883,7 +4894,7 @@ function settingsBodyHTML(id) {
       <p class="form-err" role="alert"></p>
       <div><button class="btn btn-primary" type="submit">자동봇 저장</button></div>
     </form>`;
-  if (id === 'account') return `    ${S.pwTemp ? '<p class="notice-inline" id="pw-temp-note">관리 계정이 만든 임시 비밀번호로 로그인했습니다. 현재 비밀번호에 임시 비밀번호를 입력하고 새 비밀번호로 바꿔 주세요.</p>' : ''}
+  if (id === 'account') return `    ${S.pwTemp ? '<p class="notice-inline" id="pw-temp-note">임시 비밀번호로 로그인했습니다. 현재 비밀번호에 임시 비밀번호를 입력하고 새 비밀번호로 바꿔 주세요.</p>' : ''}
     <h3>비밀번호 변경</h3>
     <form id="pw-form" class="stack" novalidate>
       <label>현재 비밀번호<input name="old" type="password" autocomplete="current-password"></label>
@@ -4892,6 +4903,15 @@ function settingsBodyHTML(id) {
       <p class="form-err" role="alert"></p>
       <div><button class="btn" type="submit">비밀번호 변경</button></div>
     </form>
+    ${CF ? `<h3>비밀번호 찾기 이메일</h3>
+    <p class="lead">등록해 두면 로그인 화면의 [비밀번호 찾기]로 임시 비밀번호를 받을 수 있습니다. 알림 이메일과는 별도입니다.</p>
+    <form id="recover-form" class="stack" novalidate>
+      <p class="hint-line" id="recover-state">등록 상태 확인 중…</p>
+      <label>이메일 <small>비워 두고 저장하면 삭제됩니다</small><input name="email" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com"></label>
+      <label>현재 비밀번호<input name="pw" type="password" autocomplete="current-password"></label>
+      <p class="form-err" role="alert"></p>
+      <div><button class="btn" type="submit">이메일 저장</button></div>
+    </form>` : ''}
     <h3>로그아웃</h3>
     <p class="lead">이 기기에서만 로그아웃합니다.</p>
     <button type="button" class="btn btn-danger" data-act="logout">로그아웃</button>
@@ -4915,6 +4935,8 @@ function renderSettings(el, params) {
   if (pf) bindProfileForm(pf, ob);
   const pw = $('#pw-form', el);
   if (pw) bindPasswordForm(pw);
+  const recoverForm = $('#recover-form', el);
+  if (recoverForm) bindRecoverForm(recoverForm);
   const notifyForm = $('#notify-form', el);
   if (notifyForm) bindNotifyForm(notifyForm);
   const siteForm = $('#site-form', el);
@@ -5904,6 +5926,7 @@ function botInfo() {
 function bindHelperForm(form) {
   const myView = S.view;
   const show = h => {
+    CFG.forgot = h.connected; // 로그인 화면의 [비밀번호 찾기]
     $('#helper-state', form).textContent = h.connected ? '연결됨: ' + h.url : '아직 연결되지 않았습니다.';
     form.elements.url.value = h.connected ? h.url : '';
     form.elements.secret.value = '';
@@ -5933,7 +5956,7 @@ function bindHelperForm(form) {
   });
   $('[data-act="helper-off"]', form).addEventListener('click', async e => {
     e.stopPropagation();
-    if (await confirmBox('구글 도우미 연결을 해제하시겠습니까? 이미지 업로드·메일 알림·드라이브 백업이 중지됩니다.', '해제')) save('', '', e.target);
+    if (await confirmBox('구글 도우미 연결을 해제하시겠습니까? 이미지 업로드·메일 알림·비밀번호 찾기·드라이브 백업이 중지됩니다.', '해제')) save('', '', e.target);
   });
 }
 
@@ -6112,6 +6135,38 @@ function bindPasswordForm(form) {
       if (S.pwTemp) { S.pwTemp = false; renderNotice(); const tn = $('#pw-temp-note'); if (tn) tn.remove(); }
       toast('비밀번호를 변경했습니다.');
     } catch (ex) {
+      if (isAuthErr(ex)) return expired();
+      err.textContent = errMsg(ex);
+    }
+  });
+}
+
+/** 설정 → 계정: 비밀번호 찾기 이메일(구글 도우미를 연결한 사이트에서만) */
+function bindRecoverForm(form) {
+  const myView = S.view;
+  const f = form.elements;
+  const show = r => {
+    f.email.value = r.email;
+    $('#recover-state', form).textContent = (r.email ? '등록됨: ' + r.email : '등록된 이메일이 없습니다.')
+      + (r.ready ? '' : ' 구글 도우미가 연결되지 않아 지금은 사용할 수 없습니다.');
+    f.email.disabled = f.pw.disabled = $('[type=submit]', form).disabled = !r.ready && !r.email;
+  };
+  call('apiGetRecover', S.token).then(r => { if (S.view === myView) show(r); }).catch(e => handleErr(e, true));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = $('.form-err', form);
+    const btn = $('[type=submit]', form);
+    err.textContent = '';
+    if (!f.pw.value) { err.textContent = '현재 비밀번호를 입력해 주세요.'; return; }
+    btn.disabled = true;
+    try {
+      const r = await call('apiSaveRecover', S.token, f.pw.value, f.email.value.trim());
+      f.pw.value = '';
+      btn.disabled = false;
+      show(r);
+      toast(r.email ? '비밀번호 찾기 이메일을 저장했습니다.' : '비밀번호 찾기 이메일을 삭제했습니다.');
+    } catch (ex) {
+      btn.disabled = false;
       if (isAuthErr(ex)) return expired();
       err.textContent = errMsg(ex);
     }
@@ -10178,6 +10233,7 @@ async function refreshPublic() {
     savePub(r);
     Object.assign(CFG, r.cfg || {});
     $('[data-invite]').hidden = !CFG.needInvite;
+    paintForgot();
     receiveTheme(r.theme, r.themeV);
   } catch (e) {
     const err = $('#login-form .form-err');
@@ -11088,7 +11144,13 @@ function openBootHash(hash) {
   S.notifOpen = { hash, at: Date.now() };
 }
 
+/** 비밀번호 찾기 단추: 구글 도우미를 연결한 사이트에서만 */
+function paintForgot() {
+  const b = $('[data-forgot="open"]');
+  if (b) b.hidden = !(CF && CFG.forgot);
+}
 function showAuth() {
+  paintForgot();
   $('#boot').hidden = true;
   $('#shell').hidden = true;
   $('#auth').hidden = false;
@@ -11149,6 +11211,7 @@ function bindAuth() {
     const tab = b.dataset.authTab;
     $$('[data-auth-tab]').forEach(x => x.setAttribute('aria-selected', String(x === b)));
     $('#login-form').hidden = tab !== 'login';
+    $('#forgot-form').hidden = true;
     $('#signup-form').hidden = tab !== 'signup';
     $(tab === 'login' ? '#login-form input' : '#signup-form input').focus();
   }));
@@ -11173,6 +11236,34 @@ function bindAuth() {
     e.preventDefault();
     const f = e.target.elements;
     run(e.target, 'apiLogin', { handle: f.handle.value, password: f.password.value }, false);
+  });
+  const forgot = $('#forgot-form');
+  $$('[data-forgot]').forEach(b => b.addEventListener('click', () => {
+    const open = b.dataset.forgot === 'open';
+    const from = $(open ? '#login-form' : '#forgot-form').elements.handle;
+    const to = $(open ? '#forgot-form' : '#login-form').elements.handle;
+    to.value = from.value;
+    $('#login-form').hidden = open;
+    forgot.hidden = !open;
+    $('#forgot-done').hidden = true;
+    $('.form-err', forgot).textContent = '';
+    to.focus();
+  }));
+  forgot.addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = $('.form-err', forgot);
+    const btn = $('[type=submit]', forgot);
+    err.textContent = '';
+    $('#forgot-done').hidden = true;
+    btn.disabled = true;
+    try {
+      await call('apiForgotPassword', { handle: forgot.elements.handle.value });
+      $('#forgot-done').hidden = false;
+    } catch (ex) {
+      err.textContent = errMsg(ex);
+    } finally {
+      btn.disabled = false;
+    }
   });
   $('#signup-form').addEventListener('submit', e => {
     e.preventDefault();

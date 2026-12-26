@@ -9,6 +9,7 @@ import { adminOn } from './admin.js';
 import { enc, dec, pubKey } from './crypto.js';
 import { auth, authAs, publicUser, publicUsers, rowToUser } from './accounts.js';
 import { liveAusStmt, publicAus, publicAu, rowToAu, auId } from './aus.js';
+import { GONE_SQL, goneFromRows, goneTextFor } from './gone.js';
 import { BOT_ID, BOT_META_SQL, botFromRows, publicBot, callsBot, runCommands } from './bot.js';
 import { PLUGINS_SQL, pluginsFromRows, botExtras, botPrepare, botCommit, publicPlugins, publicCode, decoratePosts } from './plugins.js';
 import { parseTheme, parseLook, MY_THEME_SQL } from './theme.js';
@@ -87,6 +88,7 @@ export function publicConfig(c, storedSite) {
     bot: true, plugins: true, edition: 'github', // 자동봇·플러그인(설정형+코드형)
     likes: true, unanswered: true, // 마음, 답하지 않은 멘션 대기열
     npc: true, // NPC로 글쓰기
+    gone: true, // 삭제된 계정 반영하기(gone.js)
     postEvent: true, // 타래 첫 글의 장소·날짜(연표)
     schedule: true, // 예약 글
     search: true, // 글 검색(search.js)
@@ -187,8 +189,9 @@ export async function apiBootstrap(c, token, client) {
     q(env, SAVED_ROOTS_SQL, th),
     q(env, NPCS_SQL),
     q(env, MY_PINS_SQL, th),
+    q(env, GONE_SQL),
   ]);
-  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows, savedRows, npcRows, pinRows] = c.extra;
+  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows, savedRows, npcRows, pinRows, goneRows] = c.extra;
   const C = counterMap(cnt);
   const M = metaMap(meta);
   const remember = rememberSiteStmt(c, client, M.site_url);
@@ -198,7 +201,7 @@ export async function apiBootstrap(c, token, client) {
   const [sched, heads] = await Promise.all([schedCounts(env, c.me.id).catch(() => ({ wait: 0, fail: 0 })), threadHeads(c, pg.posts)]);
   const theme = parseTheme(M.theme);
   return {
-    me, users, aus: ausOut, npcs, sched, bot: publicBot(bot), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
+    me, users, aus: ausOut, npcs, sched, bot: publicBot(bot), gone: await goneFromRows(env, goneRows), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
     posts: pg.posts, heads, lastId: Number(last[0].n) || 0, hasMore: pg.hasMore,
     now: Date.now(), cfg: Object.assign(publicConfig(c, M.site_url), { admin: adminOn(env), forgot: await helperReady(env) }), theme, themeV: C.theme_v || 0,
     myTheme: parseLook(myRows[0] && myRows[0].v, theme.fonts),
@@ -757,8 +760,9 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
     q(env, `SELECT *, ${OFF_HOME_SQL} AS off_home FROM posts WHERE rev > ? ORDER BY rev, id LIMIT ?`, valid ? sinceRev : Number.MAX_SAFE_INTEGER, POLL_MAX_ROWS + 1),
     q(env, BOT_META_SQL),
     q(env, PLUGINS_SQL),
+    q(env, GONE_SQL),
   ]);
-  const [cnt, rows, botRows, plugRows] = c.extra;
+  const [cnt, rows, botRows, plugRows, goneRows] = c.extra;
   const C = counterMap(cnt);
   const out = { rev: C.rev || 0, now: Date.now(), themeV: C.theme_v || 0, plugRev: plugRevs(cnt), locked: C.site_lock || 0 };
   if (Number(themeV) !== out.themeV) {
@@ -791,6 +795,7 @@ export async function apiPoll(c, token, sinceId, sinceRev, _typing, themeV, _vis
   out.aus = aus;
   out.npcs = npcs;
   out.bot = publicBot(bot);
+  out.gone = await goneFromRows(env, goneRows);
   out.plugins = publicPlugins(pluginsFromRows(plugRows));
   out.code = publicCode(pluginsFromRows(plugRows));
   return out;
@@ -1094,10 +1099,11 @@ export async function loadPublic(c, ref) {
   if (!m) return null;
   const env = c.env;
   const id = Number(m[1]);
-  const [rows, cnt, meta] = await batch(env, [
+  const [rows, cnt, meta, goneRows] = await batch(env, [
     q(env, 'SELECT * FROM posts WHERE id = ?', id),
     q(env, "SELECT k, n FROM counters WHERE k = 'theme_v'"),
     q(env, "SELECT k, v FROM meta WHERE k IN ('theme', 'site_url')"),
+    q(env, GONE_SQL),
   ]);
   const r = rows[0];
   const v = r ? Number(r.pub) || 0 : 0;
@@ -1107,6 +1113,9 @@ export async function loadPublic(c, ref) {
   for (let i = 0; i < Math.min(want.length, m[2].length); i++) diff |= want.charCodeAt(i) ^ m[2].charCodeAt(i);
   if (diff) return null;
   const p = await rowToPost(env, r);
+  const gone = await goneTextFor(env, goneRows);
+  p.content = gone(p.content);
+  p.cw = gone(p.cw);
   if (p.npc) return { p, author: await npcAuthor(env, p), auName: p.au ? await auNameOf(env, p.au) : '', M: metaMap(meta), themeV: counterMap(cnt).theme_v || 0 };
   const [urow, arow] = await batch(env, [
     q(env, 'SELECT * FROM users WHERE id = ?', p.userId),

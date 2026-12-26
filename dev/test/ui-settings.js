@@ -28,7 +28,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   await P.click('.rail [data-nav="settings"]');
   await P.waitForSelector('.set-list');
   const items = await P.$$eval('.set-list [data-set]', els => els.map(el => [el.dataset.set, el.querySelector('b').textContent, el.querySelector('small').textContent]));
-  check('설정은 분류 목록부터', JSON.stringify(items.map(i => i[0])) === JSON.stringify(['profile', 'notify', 'device', 'site', 'siteadmin', 'bot', 'aus', 'plugins', 'account']), items);
+  check('설정은 분류 목록부터', JSON.stringify(items.map(i => i[0])) === JSON.stringify(['profile', 'notify', 'device', 'site', 'siteadmin', 'bot', 'gone', 'aus', 'plugins', 'account']), items);
   check('분류마다 들어 있는 설정을 한 줄로 안내', items.every(i => i[1] && i[2].length > 4), items);
   check('목록에는 폼이 없음', !(await P.$('#profile-form, #notify-form, #pw-form')));
   check('목록 제목은 설정, 뒤로 단추 없음', (await title()) === '설정' && !(await backShown()));
@@ -110,7 +110,7 @@ const signup = async (handle, pw) => { const salt = nodeCrypto.randomBytes(16).t
   check('휴대폰: 더보기에 사이트 관리 없음(설정 안으로)', !(await M.$('.menu-list [data-nav="siteadmin"]')));
   await M.click('.menu-list [data-nav="settings"]');
   await M.waitForSelector('.set-list');
-  check('휴대폰: 더보기 → 설정 → 분류 목록', (await M.$$('.set-list [data-set]')).length === 9);
+  check('휴대폰: 더보기 → 설정 → 분류 목록', (await M.$$('.set-list [data-set]')).length === 10);
   check('휴대폰: 가로로 넘치지 않음', !(await M.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
   await M.screenshot({ path: SHOTS + '/list-mobile.png' });
   // 구글 도우미가 연결되어 긴 주소가 보여도 칸이 화면 밖으로 늘어나지 않음

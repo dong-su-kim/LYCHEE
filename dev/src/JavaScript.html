@@ -250,6 +250,25 @@ function setBot(b) {
   S.bot = b;
   return true;
 }
+// 삭제된 계정 반영하기(GitHub판): 설정에 적어 둔 아이디의 멘션을 화면에서만 바꿔 보여 줍니다. 저장된 글은 그대로입니다
+const GONE_LABEL = '@알 수 없는 사용자';
+function setGone(list) {
+  const sig = JSON.stringify(list || []);
+  if (sig === (S.goneSig || '[]')) return false;
+  S.goneSig = sig;
+  S.gone = list || [];
+  return true;
+}
+/** 등록한 아이디의 멘션을 바꾼 글(src/gone.js와 같은 규칙). 지금 있는 멤버·NPC·자동봇의 아이디는 그대로 둡니다 */
+function goneText(text) {
+  text = String(text || '');
+  if (!S.gone || !S.gone.length || text.indexOf('@') < 0) return text;
+  const list = S.gone.filter(x => !byHandle(x));
+  if (!list.length) return text;
+  const names = list.sort((a, b) => b.length - a.length).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (/[A-Za-z0-9_]$/.test(x) ? '(?!\\.?[A-Za-z0-9_])' : ''));
+  const re = new RegExp('https?:\\/\\/[^\\s<>"]+|(^|[^A-Za-z0-9_])@(?:' + names.join('|') + ')(?:@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)?', 'gi');
+  return text.replace(re, (all, pre) => (pre === undefined ? all : pre + GONE_LABEL));
+}
 // NPC(GitHub판): 회원이 아닌 이름으로 올린 글. 글쓴이 번호는 함께 쓰는 NPC n이면 -1000-n, 이번 글만 쓴 이름이면 -10억-글 번호
 const NPC_BASE = -1000, ONEOFF_BASE = -1e9;
 const npcOn = () => !!CFG.npc;
@@ -474,10 +493,10 @@ function emHTML(text) {
 }
 /** 미리보기·알림처럼 글자만 쓸 때: 굵게·기울임 기호를 뺀 글 */
 function plainText(text) {
-  return markEmphasis(text).replace(/[\uE000-\uE003]/g, '');
+  return markEmphasis(goneText(text)).replace(/[\uE000-\uE003]/g, '');
 }
 function renderText(text) {
-  text = markEmphasis(text);
+  text = markEmphasis(goneText(text));
   let out = '', last = 0, m;
   TOKEN_RE.lastIndex = 0;
   while ((m = TOKEN_RE.exec(text))) {
@@ -524,7 +543,7 @@ function postBodyHTML(p, ctx) {
   const text = hidden => (pics && !sp.body.trim() ? '' : textHTML(sp.body, fold, hidden, p.id));
   if (!sp.cw) return text(false) + mediaHTML(p, false) + pluginExtrasHTML(p, false);
   const open = S.cwOpenAll || S.cwOpen.has(p.id);
-  return `<div class="cw-box"><p class="cw-text"><span class="cw-label">CW</span>${esc(sp.cw)}${pics ? `<span class="cw-pics">이미지 ${pics}장</span>` : ''}</p>` +
+  return `<div class="cw-box"><p class="cw-text"><span class="cw-label">CW</span>${esc(goneText(sp.cw))}${pics ? `<span class="cw-pics">이미지 ${pics}장</span>` : ''}</p>` +
     `<button type="button" class="cw-toggle" data-act="cw-toggle" data-id="${p.id}" aria-expanded="${open}">${open ? '접기' : '펼치기'}</button></div>` +
     text(!open) + mediaHTML(p, !open) + pluginExtrasHTML(p, !open);
 }
@@ -1115,7 +1134,7 @@ function replyLabel(p, parent) {
   if (parent.deleted) return '삭제된 글에 단 답글';
   const who = parent.userId !== p.userId ? `<b>${esc(persona(parent.userId, parent.au).displayName)}</b>의 ` : '';
   const sp = splitCw(parent);
-  let t = sp.cw ? 'CW: ' + sp.cw : plainText(sp.body).replace(/\s+/g, ' ').trim();
+  let t = sp.cw ? 'CW: ' + goneText(sp.cw) : plainText(sp.body).replace(/\s+/g, ' ').trim();
   if (!t && parent.media && parent.media.length) t = '이미지';
   if (t.length > 24) t = t.slice(0, 24) + '…';
   return `${who}‘<span class="reply-snip">${esc(t)}</span>’에 단 답글`;
@@ -2208,7 +2227,7 @@ function schedItemHTML(it) {
     <header class="sched-head"><time datetime="${new Date(it.at).toISOString()}">${esc(schedWhen(it.at))}</time>
       ${fail ? '<span class="sched-state">올리지 못함</span>' : `<span class="sched-left">${esc(schedLeft(it.at))}</span>`}</header>
     ${ctxBits.length ? `<p class="sched-ctx">${ctxBits.join(' · ')}</p>` : ''}
-    ${it.cw ? `<p class="sched-cw">CW: ${esc(it.cw)}</p>` : ''}
+    ${it.cw ? `<p class="sched-cw">CW: ${esc(goneText(it.cw))}</p>` : ''}
     <div class="sched-body">${renderText(it.content)}</div>
     ${it.media && it.media.length ? `<p class="sched-media">이미지 ${it.media.length}장</p>` : ''}
     ${fail ? `<p class="sched-err" role="status">${esc(it.error || '올리지 못했습니다.')}</p>` : ''}
@@ -3342,7 +3361,7 @@ async function openReader(rootId) {
     const text = sp.body.trim() ? `<div class="rd-text">${sp.body.split('\n').map(l => (l.trim() ? `<p class="rd-p">${renderText(l)}</p>` : '<p class="rd-p rd-gap"></p>')).join('')}</div>` : '';
     const pics = (p.media || []).map(m => `<img class="rd-img" src="${esc(mediaUrl(m))}" alt="${esc(m.a || '')}" loading="lazy" referrerpolicy="no-referrer">`).join('');
     return `${dayHTML}<section class="rd-post" data-k="${k}"><p class="rd-who" style="--c:${esc(u.color || '#8a879c')}">${esc(u.displayName)}</p>
-      ${sp.cw ? `<p class="rd-cw">CW · ${esc(sp.cw)}</p>` : ''}${text}${pics}</section>`;
+      ${sp.cw ? `<p class="rd-cw">CW · ${esc(goneText(sp.cw))}</p>` : ''}${text}${pics}</section>`;
   }).join('');
   snip.cover = '표지';
   snip.end = '끝';
@@ -3924,7 +3943,7 @@ function quoteText(p) {
   if (!p) return '이 타래에 없는 글';
   if (p.deleted) return '삭제된 메시지';
   const sp = splitCw(p);
-  if (sp.cw) return 'CW: ' + sp.cw;
+  if (sp.cw) return 'CW: ' + goneText(sp.cw);
   const t = plainText(sp.body).replace(/\s+/g, ' ').trim() || (p.media && p.media.length ? '이미지' : '');
   return t.length > 60 ? t.slice(0, 60) + '…' : t;
 }
@@ -4837,6 +4856,7 @@ const SETTINGS_SECS = [
   { id: 'site', title: '사이트', icon: 'i-link', sub: () => ['사이트 주소', CF ? '구글 도우미' : '', mediaOn() ? '이미지 저장 위치' : ''].filter(Boolean).join(', ') },
   { id: 'siteadmin', title: '사이트 관리', icon: 'i-sliders', nav: 'siteadmin', sub: () => '사이트 이름·로고, 글꼴 추가, 기본 꾸미기' },
   { id: 'bot', title: '자동봇', icon: 'i-dice', show: () => !!CFG.bot, sub: () => '봇 아이디와 이름, 문구 목록' },
+  { id: 'gone', title: '삭제된 계정 반영하기', icon: 'i-trash', show: () => !!CFG.gone, sub: () => '입력한 아이디의 멘션을 알 수 없는 사용자로 표시' },
   { id: 'aus', title: '구분', icon: 'i-globe', nav: 'aus', sub: () => '구분별 이름·이미지·색, 홈에서 처음 보일 구분' },
   { id: 'plugins', title: '플러그인', icon: 'i-puzzle', nav: 'plugins', show: () => !!CFG.plugins, sub: () => '자동봇 명령, 꾸미기 테마 추가' },
   { id: 'account', title: '계정', icon: 'i-key', sub: () => '비밀번호 변경, ' + (CF ? '비밀번호 찾기 이메일, ' : '') + '로그아웃' + (CFG.admin ? ', 관리 계정 안내' : '') },
@@ -4969,6 +4989,14 @@ function settingsBodyHTML(id) {
       <p class="form-err" role="alert"></p>
       <div><button class="btn btn-primary" type="submit">자동봇 저장</button></div>
     </form>`;
+  if (id === 'gone') return `    <p class="lead">입력한 아이디의 멘션이 글에서 ‘${GONE_LABEL}’로 보입니다. 저장된 글은 바뀌지 않으며, 목록에서 삭제하면 원래대로 보입니다. 멤버 모두에게 적용됩니다.</p>
+    <form id="gone-form" class="stack" novalidate>
+      <label>삭제된 계정의 아이디 <small>글에 보이는 @ 뒤의 이름</small><input name="name" maxlength="61" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <p class="form-err" role="alert"></p>
+      <div><button class="btn btn-primary" type="submit">추가</button></div>
+    </form>
+    <h3>등록한 아이디</h3>
+    <div id="gone-list"></div>`;
   if (id === 'account') return `    ${S.pwTemp ? '<p class="notice-inline" id="pw-temp-note">임시 비밀번호로 로그인했습니다. 현재 비밀번호에 임시 비밀번호를 입력하고 새 비밀번호로 바꿔 주세요.</p>' : ''}
     <h3>비밀번호 변경</h3>
     <form id="pw-form" class="stack" novalidate>
@@ -5022,6 +5050,8 @@ function renderSettings(el, params) {
   if (mediaForm) bindMediaForm(mediaForm);
   const botForm = $('#bot-form', el);
   if (botForm) bindBotForm(botForm);
+  const goneForm = $('#gone-form', el);
+  if (goneForm) bindGoneForm(goneForm);
   const fast = $('#fast-start', el);
   if (fast) fast.addEventListener('change', () => {
     if (fast.checked) { store.del(K.fastStart); saveSnap(); toast('다음에 열 때 저장된 화면부터 바로 표시합니다.'); }
@@ -6030,6 +6060,37 @@ function botInfo() {
     `<div class="bot-info"><p class="lead">호출하면 결과를 정해 멘션하는 자동봇입니다.</p>
     <div class="bot-help">${botHelpHTML(b.handle, 'modal')}</div>
     <div class="row"><button type="button" class="btn" data-act="bot-settings">봇 설정</button></div></div>`);
+}
+
+function renderGoneList() {
+  const box = $('#gone-list');
+  if (!box) return;
+  box.innerHTML = S.gone && S.gone.length
+    ? `<ul class="gone-list">${S.gone.map(x => `<li><span>@${esc(x)}</span><button type="button" class="link-btn" data-gone="${esc(x)}" aria-label="@${esc(x)} 삭제">삭제</button></li>`).join('')}</ul>`
+    : '<p class="hint-line">등록한 아이디가 없습니다.</p>';
+}
+function bindGoneForm(form) {
+  const err = $('.form-err', form);
+  const save = async (name, on, btn) => {
+    err.textContent = '';
+    btn.disabled = true;
+    try {
+      setGone((await call('apiSetGone', S.token, name, on)).gone);
+      renderGoneList();
+      saveSnap();
+      if (on) form.reset();
+      toast(on ? '아이디를 추가했습니다.' : '아이디를 삭제했습니다.');
+    } catch (ex) {
+      if (isAuthErr(ex)) return expired();
+      err.textContent = errMsg(ex);
+    } finally { btn.disabled = false; }
+  };
+  renderGoneList();
+  form.addEventListener('submit', e => { e.preventDefault(); save(form.elements.name.value, true, $('[type=submit]', form)); });
+  $('#gone-list').addEventListener('click', e => {
+    const b = e.target.closest('[data-gone]');
+    if (b) save(b.dataset.gone, false, b);
+  });
 }
 
 function bindHelperForm(form) {
@@ -10633,6 +10694,7 @@ async function applyPoll(r) {
   let usersChanged = false;
   if (r.users) usersChanged = setUsers(r.users);
   if (r.bot && setBot(r.bot)) usersChanged = true;
+  if (r.gone && setGone(r.gone)) { usersChanged = true; renderGoneList(); }
   // 플러그인 테마가 바뀌면 꾸미기 화면의 프리셋도 다시 그립니다(고치던 내용은 S.themeDraft에 그대로)
   if (r.code && setCodeState(r.code)) usersChanged = true;
   if (r.plugins && setPlugins(r.plugins) && S.view && isThemeEditor(S.view.name) && S.themeDraft && $('#theme-form')) renderThemeForm();
@@ -10831,6 +10893,7 @@ function loadBootstrap(r, merge) {
   setUsers(r.users);
   S.botSig = '';
   setBot(r.bot);
+  setGone(r.gone);
   setCodeState(r.code || []);
   S.plugRev = r.plugRev || {};
   S.media = r.media || null; // 글에 이미지 첨부(GitHub판): { max, store, pref, r2, drive }
@@ -11262,7 +11325,7 @@ function writeSnap() {
   const ids = all.slice(0, Math.min(page * 4, Math.max(page, deep)));
   const nids = ((S.notif && S.notif.ids.length ? S.notif : S.notifKeep || {}).ids || []).filter(id => !isTemp(id)).slice(0, 20);
   const r = {
-    me: S.me, users: Array.from(S.users.values()), aus: Array.from(S.aus.values()),
+    me: S.me, users: Array.from(S.users.values()), aus: Array.from(S.aus.values()), gone: S.gone || [],
     cfg: (() => { const c = Object.assign({}, CFG); delete c.openPost; delete c.publicRef; return c; })(), theme: S.theme, themeV: S.themeV,
     code: PLUG.list.map(pl => ({ id: pl.id, on: !PLUG.off.has(pl.id) })),
     media: S.media || null, // 끊긴 채 열어도 사진을 붙여 쓸 수 있게

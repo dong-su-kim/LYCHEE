@@ -9,7 +9,8 @@ import { adminOn } from './admin.js';
 import { enc, dec, pubKey } from './crypto.js';
 import { auth, authAs, publicUser, publicUsers, rowToUser } from './accounts.js';
 import { liveAusStmt, publicAus, publicAu, rowToAu, auId } from './aus.js';
-import { GONE_SQL, goneFromRows, goneTextFor } from './gone.js';
+import { GONE_SQL, GONE_READY_SQL, goneFromRows, goneTextFor, markGone } from './gone.js';
+import { jobStub } from './job.js';
 import { BOT_ID, BOT_META_SQL, botFromRows, publicBot, callsBot, runCommands } from './bot.js';
 import { PLUGINS_SQL, pluginsFromRows, botExtras, botPrepare, botCommit, publicPlugins, publicCode, decoratePosts } from './plugins.js';
 import { parseTheme, parseLook, MY_THEME_SQL } from './theme.js';
@@ -190,8 +191,9 @@ export async function apiBootstrap(c, token, client) {
     q(env, NPCS_SQL),
     q(env, MY_PINS_SQL, th),
     q(env, GONE_SQL),
+    q(env, GONE_READY_SQL),
   ]);
-  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows, savedRows, npcRows, pinRows, goneRows] = c.extra;
+  const [cnt, meta, aus, rows, last, botRows, plugRows, bmRows, myRows, savedRows, npcRows, pinRows, goneRows, goneReady] = c.extra;
   const C = counterMap(cnt);
   const M = metaMap(meta);
   const remember = rememberSiteStmt(c, client, M.site_url);
@@ -199,6 +201,8 @@ export async function apiBootstrap(c, token, client) {
   const [me, users, ausOut, pg, bot, media, npcs] = await Promise.all([publicUser(env, c.me), publicUsers(env, c.users), publicAus(env, aus), page(c, rows), botFromRows(env, botRows), mediaInfo(env, M.media_store),
     publicNpcs(env, npcRows)]);
   const [sched, heads] = await Promise.all([schedCounts(env, c.me.id).catch(() => ({ wait: 0, fail: 0 })), threadHeads(c, pg.posts)]);
+  const wait = later(c);
+  if (!goneReady.length && wait) wait(jobStub(env).goneOnce().catch(e => console.error('삭제된 계정 반영', e)));
   const theme = parseTheme(M.theme);
   return {
     me, users, aus: ausOut, npcs, sched, bot: publicBot(bot), gone: await goneFromRows(env, goneRows), media, plugins: publicPlugins(pluginsFromRows(plugRows)), code: publicCode(pluginsFromRows(plugRows)), rev: C.rev || 0,
@@ -1013,6 +1017,7 @@ export async function apiEditPost(c, token, postId, content, cw, mediaArg, event
   c.changed(Number(res[0][0].n));
   const p = await rowToPost(env, r);
   Object.assign(p, { content, cw, mentions, editedAt: now });
+  if (archived && await markGone(c, postId)) { if (p.orphan) delete p.orphan; else p.orphan = true; }
   if (media.length) p.media = media; else delete p.media;
   if (ev !== undefined) { if (ev) p.event = ev; else delete p.event; }
   return forViewer(c, [p])[0];

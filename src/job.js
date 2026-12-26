@@ -7,6 +7,7 @@ import { publicError } from './util.js';
 import { assertOpen } from './db.js';
 import * as sched from './sched.js';
 import * as search from './search.js';
+import { apiSetGone, markGoneOnce } from './gone.js';
 import { appGate } from './apps.js';
 
 export const HEAVY = {
@@ -19,6 +20,7 @@ export const HEAVY = {
   apiExportPage: jobs.apiExportPage,
   apiDriveBackup: jobs.apiDriveBackup,
   apiSearch: search.apiSearch,
+  apiSetGone, // 가져온 글을 모두 풀어 보고 답글 표시를 맞춤
 };
 // 검색은 따로 'search' 인스턴스에서(가져오기·백업을 기다리지 않게, 색인 일은 이 인스턴스 하나에서만)
 export const SEARCH_FNS = new Set(['apiSearch']);
@@ -76,6 +78,13 @@ export class Job extends DurableObject {
   async searchRebuild() {
     await this.markSearch();
     return search.searchRebuild(makeCtx({}, this.env, this.ctx));
+  }
+
+  /** 업데이트한 뒤 한 번: 알 수 없는 사용자에게 보낸 가져온 글을 답글로 */
+  async goneOnce() {
+    const c = makeCtx({}, this.env, this.ctx);
+    await markGoneOnce(c);
+    if (c.rev) await afterWrite(c);
   }
 
   async daily(url) {

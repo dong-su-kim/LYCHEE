@@ -19,7 +19,6 @@ import * as jobs from './jobs.js';
 import { apiHelperTicket, apiGetHelper, apiSetHelper } from './helper.js';
 import { apiGetRecover, apiSaveRecover, apiForgotPassword } from './recover.js';
 import { apiGetBot, apiSaveBot } from './bot.js';
-import { apiSetGone } from './gone.js';
 import { apiMediaInfo, apiSetMediaStore, apiMediaTickets, apiMediaRegister, mediaUpload, mediaGet, mediaProxy, cleanOrphans } from './media.js';
 import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginSetCatalogs, apiPluginCall, apiPluginUpdates, pluginFileGet, pluginsDaily } from './plugins.js';
 import { sharePage, SHARE_PATH_RE } from './share.js';
@@ -72,7 +71,6 @@ const API = {
   apiSetBrandIcons,
   apiGetBot,
   apiSaveBot,
-  apiSetGone,
   apiPlugins,
   apiPluginInstall,
   apiPluginRefresh,

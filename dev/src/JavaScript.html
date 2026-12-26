@@ -5177,6 +5177,24 @@ function pluginApi(id) {
     updateMenu: () => updatePluginBadges(),
     /** 사이트 이름(꾸미기에서 정한 것) */
     siteTitle: () => siteTitle(),
+    // ── 글꼴 ──
+    /** 고를 수 있는 글꼴 [{ key, name, added }]: 기본으로 있는 것과 사이트 관리에서 추가한 것(added) */
+    fonts: () => Object.keys(BUILTIN_FONTS).map(k => ({ key: k, name: BUILTIN_FONTS[k].name, added: false }))
+      .concat((S.theme && S.theme.fonts || []).map(f => ({ key: 'u:' + f.id, name: f.name, added: true }))),
+    /** 그 글꼴을 불러오고 CSS font-family 값을 돌려줍니다. 없는 글꼴(제거한 것 등)이면 빈 글자 */
+    useFont: key => {
+      const t = S.theme || THEME_DEFAULT;
+      key = String(key || '');
+      if (!Object.prototype.hasOwnProperty.call(BUILTIN_FONTS, key) && !findFont(t, key)) return '';
+      loadFont(key, t);
+      return fontStack(key, t, fallbackFor(key, t, SANS_FALLBACK));
+    },
+    /** 사이트 관리의 [글꼴 추가]로 이동 */
+    openFonts: () => {
+      closeModal();
+      go('siteadmin');
+      requestAnimationFrame(() => { const f = $('#theme-page [name="font-src"]'); if (f) $('.font-add').scrollIntoView({ block: 'center' }); });
+    },
     /** 타래 첫 글의 장소·날짜 바꾸기(멤버 누구나). ev가 false면 지움. 끝나면 바뀐 글 */
     setPostEvent: async (pid, ev) => { const p = await call('apiSetPostEvent', S.token, Number(pid), ev || false); applyChanges([], [p]); return p; },
     /**

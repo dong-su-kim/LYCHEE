@@ -187,6 +187,63 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
     await A.waitForSelector('.diary-list');
     check('삭제하면 목록과 글 아래에서 사라짐', !(await call(tB, 'list', AU)).items.some(d => d.id === open.id) && (await extOf(tB, r1.id)) === '');
 
+    // 글꼴: 접어 둔 칸, 구분별 기본 글꼴, 일기마다 고른 글꼴, 글꼴 추가로 이동
+    const paper = P => P.$eval('.diary-paper', e => e.style.getPropertyValue('--font-body'));
+    const nowFont = () => A.textContent('.diary-font [data-font-now]');
+    await A.click('.diary-add');
+    await A.waitForSelector('.diary-form');
+    check('글꼴: 처음에는 접혀 있고 지금 글꼴만 보임', !(await A.isVisible('.diary-form [name=font]')) && (await nowFont()) === '사이트의 본문 글꼴');
+    await A.click('.diary-font summary');
+    await A.selectOption('.diary-font [data-font-base]', 'nanum-myeongjo');
+    await A.waitForFunction(() => /나눔명조/.test(document.querySelector('.diary-font [data-font-now]').textContent));
+    check('기본 글꼴: 그 구분에만 저장', JSON.stringify(await call(tA, 'fonts')) === JSON.stringify({ [AU]: 'nanum-myeongjo' }) && /나눔명조/.test(await A.$eval('.diary-form [name=font]', e => e.options[0].textContent)));
+    await A.selectOption('.diary-form [name=au]', '0');
+    const f0 = await nowFont();
+    await A.selectOption('.diary-form [name=au]', String(AU));
+    check('구분을 바꾸면 그 구분의 기본 글꼴', f0 === '사이트의 본문 글꼴' && (await nowFont()) === '나눔명조', f0);
+    await A.fill('.diary-form [name=title]', '기본 글꼴 일기');
+    await A.fill('.diary-form [name=body]', '첫 줄입니다. 글꼴을 확인하는 본문입니다.\n둘째 줄 **굵게** 0123 ABC abc');
+    await A.screenshot({ path: SHOTS + '/diary-8-font.png' });
+    await A.click('.diary-form [type=submit]');
+    await A.waitForSelector('.diary-paper .diary-body');
+    check('읽기: 기본 글꼴로 보임', /Nanum Myeongjo/.test(await paper(A)));
+    await A.click('[data-x="edit"]');
+    await A.click('.diary-font summary');
+    await A.selectOption('.diary-form [name=font]', 'nanum-pen');
+    check('쓰기 칸에 바로 보임', /Nanum Pen/.test(await A.$eval('.diary-write', e => e.style.getPropertyValue('--font-body'))));
+    await A.click('.diary-form [type=submit]');
+    await A.waitForFunction(() => /Nanum Pen/.test((document.querySelector('.diary-paper') || document.body).style.getPropertyValue('--font-body')));
+    const fid = (await call(tA, 'list', AU)).items.find(d => d.title === '기본 글꼴 일기').id;
+    await hash(B, `#/x/diary/read/${AU}/${fid}`);
+    await B.waitForFunction(() => /기본 글꼴 일기/.test((document.querySelector('.diary-top') || {}).textContent || ''));
+    await B.waitForTimeout(800);
+    await B.screenshot({ path: SHOTS + '/diary-9-font-read.png' });
+    check('이 일기에만 고른 글꼴이 상대에게도 보임', /Nanum Pen/.test(await paper(B)));
+    await call(tA, 'save', AU, { ...base, id: fid, title: '기본 글꼴 일기', font: '"><b>' });
+    check('이상한 글꼴 값은 비움', (await call(tA, 'read', AU, fid)).font === '' && (await call(tB, 'read', AU, fid)).showFont === 'nanum-myeongjo' && (await call(tB, 'read', AU, fid)).font === undefined);
+    await call(tA, 'save', AU, { ...base, id: fid, title: '기본 글꼴 일기', font: 'u:gone' });
+    await B.waitForFunction(() => document.querySelector('.diary-paper') && !document.querySelector('.diary-paper').style.getPropertyValue('--font-body'), null, { timeout: 8000 }).catch(() => {});
+    check('제거된 글꼴이면 사이트의 글꼴', (await paper(B)) === '');
+    await hash(A, '#/x/diary/list/' + AU);
+    await A.click('.diary-add');
+    await A.fill('.diary-form [name=title]', '쓰던 일기');
+    await A.click('.diary-font summary');
+    await A.click('.diary-font [data-x="fonts"]');
+    await A.waitForSelector('#theme-page [name="font-src"]');
+    await A.waitForTimeout(600);
+    check('글꼴 추가: 사이트 관리의 그 칸이 화면 안에', await A.$eval('[name="font-src"]', e => { const r = e.getBoundingClientRect(); return document.querySelector('#modal').hidden && r.top >= 0 && r.bottom <= innerHeight; }));
+    await A.fill('[name="font-src"]', "@font-face { font-family: 'TestHand'; src: url('https://example.com/a.woff2') format('woff2'); }");
+    await A.click('[data-act="font-add"]');
+    await A.click('[data-act="theme-save"]');
+    await A.waitForFunction(() => /저장된/.test(document.querySelector('#theme-state').textContent));
+    await A.goBack();
+    await A.click('.diary-add');
+    check('돌아오면 쓰던 내용과 추가한 글꼴', (await A.inputValue('.diary-form [name=title]')) === '쓰던 일기' && (await A.$$eval('.diary-form [name=font] optgroup[label="추가한 글꼴"] option', e => e.map(x => x.textContent).join())) === 'TestHand');
+    await A.click('.diary-font summary');
+    await A.selectOption('.diary-form [name=font]', { label: 'TestHand' });
+    check('추가한 글꼴이 입혀짐', /TestHand/.test(await A.$eval('.diary-write', e => e.style.getPropertyValue('--font-body'))));
+    await A.evaluate(() => document.querySelector('#modal [data-act="close"]').click());
+
     // 휴대폰
     const M = await page(tB, { width: 360, height: 780 }, true);
     for (const [name, h, sel] of [['list', '#/x/diary/list/' + AU, '.diary-row'], ['lock', `#/x/diary/read/${AU}/${pw.id}`, '.diary-lock']]) {
@@ -200,6 +257,8 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
     await M.click('.diary-add');
     await M.waitForSelector('.diary-form');
     check('휴대폰: 쓰기 창이 넘치지 않음', await M.$eval('.diary-form', f => f.scrollWidth <= f.clientWidth + 1));
+    await M.click('.diary-font summary');
+    await M.locator('.diary-font p').scrollIntoViewIfNeeded();
     await M.screenshot({ path: SHOTS + '/diary-7-mobile-form.png' });
 
     for (let i = 0; i < 110; i++) await call(i % 2 ? tA : tB, 'save', AU, { ...base, title: '일기 ' + i, mode: i % 3 ? 'open' : 'pw', pw: 'x', place: '장소 ' + i });

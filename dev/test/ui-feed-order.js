@@ -72,20 +72,23 @@ const post = (t, txt, reply) => api('apiCreatePost', t, txt, reply ? reply.id : 
   check('Y 묶음이 맨 위로 올라감', o[0] === y1.id && o[1] === y2.id && o[2] === y3.id, o.slice(0, 4));
   check('읽던 글은 화면에서 제자리', Math.abs(after - before) <= 2, { before, after });
 
-  // 5) [이전 글 더 보기]로 받은 글은 위로 끼어들지 않고 아래에 따로 묶임(한 쪽에 40개)
+  // 5) 첫 쪽 밖에 첫 글이 있는 타래도 첫 글부터. 이전 글을 더 받아도 먼저 받은 글의 순서는 그대로(한 쪽에 40개)
   const w1 = await post(tA, '타래 W 첫 글');
   for (let i = 0; i < 42; i++) await post(tB, '혼자 글 ' + i);
   const w2 = await post(tA, '타래 W 둘째 글', w1);
+  await P.evaluate(() => window.scrollTo(0, 0));
+  await P.waitForTimeout(500);
   await P.reload();
   await P.waitForSelector('#feed .post');
-  await P.waitForSelector('[data-act="more-home"]');
+  await P.waitForTimeout(600);
   const page1 = await order();
-  await P.click('[data-act="more-home"]');
+  check('첫 쪽 밖의 W 첫 글이 맨 위에', page1[0] === w1.id && page1[1] === w2.id, page1.slice(0, 3));
+  await P.evaluate(() => window.scrollTo(0, 1e6));
   await P.waitForFunction(n => document.querySelectorAll('#feed > .post').length > n, page1.length, { timeout: 10000 });
   await P.waitForTimeout(300);
   o = await order();
   check('먼저 받은 글의 순서는 그대로', JSON.stringify(o.slice(0, page1.length)) === JSON.stringify(page1), { page1: page1.slice(0, 5), now: o.slice(0, 5) });
-  check('다음 쪽의 W 첫 글은 아래쪽에 따로', o.indexOf(w1.id) >= page1.length && o.indexOf(w2.id) === 0, { w1: o.indexOf(w1.id), w2: o.indexOf(w2.id), n: page1.length });
+  check('W 첫 글은 한 번만', o.filter(x => x === w1.id).length === 1);
 
   check('화면 오류 없음', errors.length === 0, errors);
   await b.close();

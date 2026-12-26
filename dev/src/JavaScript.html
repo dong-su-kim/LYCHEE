@@ -366,8 +366,8 @@ function newerId(a, b) {
 function byNewest(a, b) { return newerId(a, b) ? -1 : newerId(b, a) ? 1 : 0; }
 /** 홈·구분·프로필 목록에 보이는 글: 사이트 글, 그리고(GitHub판) 가져온 글 중 서버가 inFeed로 표시한 글 */
 function feedable(p) { return !!p && (p.id < ARCH_BASE() || p.id >= TEMP_BASE || (!!CFG.importFeed && !!p.inFeed)); }
-/** 홈·구분 목록에는 원글을 가져오지 않은 답글(미확인 게시물의 답글)을 넣지 않습니다(서버의 apiTimeline과 같은 기준) */
-function homeable(p) { return feedable(p) && !p.orphan; }
+/** 홈·구분 목록에는 원글을 가져오지 않은 답글(미확인 게시물의 답글)과 거기에 이어 쓴 글을 넣지 않습니다(offHome: 서버가 동기화 때 알려 줌) */
+function homeable(p) { return feedable(p) && !p.orphan && !p.offHome; }
 function addSorted(arr, id, asc) {
   if (arr.indexOf(id) >= 0) return false;
   const i = arr.findIndex(x => (asc ? newerId(x, id) : newerId(id, x)));

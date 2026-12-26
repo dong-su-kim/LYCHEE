@@ -112,24 +112,25 @@ const D = s => Date.parse(s);
   await P.waitForSelector('#feed .post');
   await api('apiImportMastodon', tB, { actorUri: E }, [
     { uri: E + '/statuses/20', createdAt: D('2023-02-01T10:00:00Z'), content: '원글 없는 멘션', replyUri: L + '/statuses/19', mentions: [L], visibility: 'public' },
+    { uri: E + '/statuses/21', createdAt: D('2023-02-02T10:00:00Z'), content: '그 멘션에 이어 쓴 글', replyUri: E + '/statuses/20', mentions: [], visibility: 'public' },
     { uri: E + '/statuses/22', createdAt: D('2023-02-03T10:00:00Z'), content: '엘레나의 나중 글', replyUri: '', mentions: [], visibility: 'public' },
   ]);
   await api('apiImportFinish', tB);
   await P.waitForFunction(() => /엘레나의 나중 글/.test(document.querySelector('#feed').textContent), null, { timeout: 15000 }).catch(() => {});
   t = await texts('#feed');
-  check('동기화로 들어온 원글 없는 답글은 홈에 넣지 않음', has(t, '엘레나의 나중 글') >= 0 && has(t, '원글 없는 멘션') < 0, t);
+  check('동기화로 들어온 원글 없는 답글과 이어 쓴 글은 홈에 넣지 않음', has(t, '엘레나의 나중 글') >= 0 && has(t, '그 멘션에 이어 쓴 글') < 0 && has(t, '원글 없는 멘션') < 0, t);
   await P.reload();
   await P.waitForSelector('#feed .post');
   await P.waitForTimeout(800);
   t = await texts('#feed');
-  check('새로 열어도 홈에 없음', has(t, '엘레나의 나중 글') >= 0 && has(t, '원글 없는 멘션') < 0 && !/미확인 게시물/.test(await P.textContent('#feed')), t);
+  check('새로 열어도 홈에 없음', has(t, '엘레나의 나중 글') >= 0 && has(t, '그 멘션에 이어 쓴 글') < 0 && has(t, '원글 없는 멘션') < 0 && !/미확인 게시물/.test(await P.textContent('#feed')), t);
   await api('apiImportMastodon', tA, { actorUri: L }, [
     { uri: L + '/statuses/19', createdAt: D('2023-01-31T10:00:00Z'), content: '나중에 가져온 원글', replyUri: '', mentions: [], visibility: 'public' },
   ]);
   await api('apiImportFinish', tA);
   await P.waitForFunction(() => /원글 없는 멘션/.test(document.querySelector('#feed').textContent), null, { timeout: 15000 }).catch(() => {});
   t = await texts('#feed');
-  check('원글을 가져오면 홈에 나타남', has(t, '원글 없는 멘션') >= 0 && has(t, '원글 없는 멘션') === has(t, '나중에 가져온 원글') + 1, t);
+  check('원글을 가져오면 이어 쓴 글까지 홈에 나타남', has(t, '그 멘션에 이어 쓴 글') === has(t, '원글 없는 멘션') + 1 && has(t, '원글 없는 멘션') >= 0 && has(t, '원글 없는 멘션') === has(t, '나중에 가져온 원글') + 1, t);
 
   check('화면 오류 없음', errors.length === 0, errors);
   await b.close();

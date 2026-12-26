@@ -1,4 +1,5 @@
 // 장소 보기 플러그인(GitHub판): 장소만 있는 타래도, 같은 장소는 한 핀, 실제 장소 아님, 지도에서 찍기, 찾기(OpenStreetMap)·1초 간격,
+// 연표의 사건 장소(직접 적기·관련 글이 있는 타래의 장소·지도에 함께),
 // 지도(Natural Earth 땅·국경·나라·도시 이름을 SVG로, 타일 없음, 이 기기에 저장, 사이트 색)
 // 플러그인을 plugins/에 넣어 묶고 빈 DB로 띄운 뒤 돌리고, 끝나면 다시 비웁니다: node ui-places.js
 const { chromium } = require('/opt/npm-tools/node_modules/playwright');
@@ -94,7 +95,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const P = await open({ width: 1100, height: 900 });
     await P.evaluate(() => { location.hash = '#/extras'; });
     await P.waitForFunction(() => /장소 보기/.test(document.querySelector('#view').textContent), null, { timeout: 8000 }).catch(() => {});
-    check('기타 기능에 ‘장소 보기’', /장소 보기/.test(await P.textContent('#view')) && /타래의 장소를 지도에/.test(await P.textContent('#view')));
+    check('기타 기능에 ‘장소 보기’', /장소 보기/.test(await P.textContent('#view')) && /타래와 연표의 장소를 지도에/.test(await P.textContent('#view')));
     await P.evaluate(() => { location.hash = '#/x/places/map'; });
     await P.waitForSelector('.pm-pin');
     await P.waitForTimeout(500);
@@ -182,6 +183,45 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     await P.selectOption('.pm-au select', 'all');
     await P.waitForFunction(() => /장소가 있는 타래 4개/.test((document.querySelector('.pm-sum') || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
     check('모든 구분으로 되돌리기', /장소가 있는 타래 4개/.test(await P.textContent('.pm-sum')));
+    // ── 3) 연표의 사건 장소 ──
+    const tcall = (tok, fn, ...args) => api('apiPluginCall', tok, 'timeline', fn, args);
+    const reply = await api('apiCreatePost', tB, '파리의 답글', p4.id, 0, '');
+    const own = await tcall(tA, 'save', 0, { title: '명동의 약속', year: 2023, place: ' 서울 명동 ' });
+    check('연표: 사건에 장소를 저장', own.place === '서울 명동', own);
+    const linked = await tcall(tA, 'save', AU, { title: '파리 도착', year: 1889, postId: reply.id });
+    check('연표: 관련 글(답글이어도)이 있는 타래의 장소를 씀', !linked.place && linked.postPlace === 'Paris', linked);
+    const typed = await tcall(tA, 'save', AU, { title: '런던 출발', year: 1888, postId: p4.id, place: 'London' });
+    check('연표: 직접 적은 장소가 먼저', typed.place === 'London' && !typed.postPlace, typed);
+    await tcall(tA, 'save', AU, { title: '장소 없는 사건', year: 1890 });
+    const placed = await tcall(tB, 'placed', 'all');
+    check('지도에 줄 사건: 장소가 있는 것만, 모든 구분', placed.map(e => e.title).sort().join() === ['런던 출발', '명동의 약속', '파리 도착'].sort().join(), placed);
+    check('지도에 줄 사건: 구분을 고르면 그 구분만', (await tcall(tB, 'placed', 0)).map(e => e.title).join() === '명동의 약속');
+    await api('apiSetPostEvent', tA, p4.id, { place: 'Lyon' });
+    check('타래의 장소를 바꾸면 사건의 장소도 바뀜', (await tcall(tB, 'list', AU)).entries.find(e => e.id === linked.id).postPlace === 'Lyon');
+    await api('apiSetPostEvent', tA, p4.id, { place: 'Paris' });
+    await tcall(tA, 'touched'); // 연표 화면이 타래의 장소를 바꾼 뒤 부르는 것
+    await P.waitForFunction(() => /타래 1개 · 사건 1개/.test((document.querySelector('.pm-pin') || document.body).getAttribute('aria-label') || ''), null, { timeout: 15000 }).catch(() => {});
+    check('보고 있던 지도에 사건이 더해짐', /지도에 1곳 · 장소가 있는 타래 4개 · 사건 3개/.test(await P.textContent('.pm-sum')), await P.textContent('.pm-sum'));
+    check('같은 장소의 타래와 사건은 한 핀에', (await P.getAttribute('.pm-pin', 'aria-label')) === 'Paris: 타래 1개 · 사건 1개', await P.getAttribute('.pm-pin', 'aria-label'));
+    check('사건에만 있는 장소도 지도에 올릴 목록에', /London\s*사건 1개/.test(await P.textContent('.pm-side')), await P.textContent('.pm-side'));
+    await P.evaluate(() => { const c = document.querySelector('.pm-card'); if (!c) document.querySelector('.pm-pin').click(); });
+    await P.waitForSelector('.pm-card [data-event]');
+    await P.screenshot({ path: SHOTS + '/places-3-events.png' });
+    await P.click('.pm-card [data-event]');
+    await P.waitForSelector(`.tl-ev.is-focus[data-ev="${linked.id}"]`, { timeout: 8000 }).catch(() => {});
+    check('사건을 누르면 연표의 그 사건으로', !!(await P.$(`.tl-ev.is-focus[data-ev="${linked.id}"]`)));
+    // 연표 화면에서 장소 넣기
+    await P.evaluate(au => { location.hash = '#/x/timeline/list/' + au; }, AU);
+    await P.waitForSelector(`.tl-ev[data-ev="${linked.id}"]`);
+    check('연표에 타래의 장소가 보임', /Paris/.test(await P.textContent(`.tl-ev[data-ev="${linked.id}"] .tl-place`)));
+    await P.click(`[data-edit="${linked.id}"]`);
+    await P.waitForSelector('.tl-form [name=place]');
+    check('수정 창: 장소 칸이 비어 있고 타래의 장소를 흐리게 보여 줌', (await P.inputValue('.tl-form [name=place]')) === '' && (await P.getAttribute('.tl-form [name=place]', 'placeholder')) === 'Paris');
+    await P.screenshot({ path: SHOTS + '/places-4-edit.png' });
+    await P.fill('.tl-form [name=place]', '서울 명동');
+    await P.click('.tl-form [type=submit]');
+    await P.waitForFunction(id => /서울 명동/.test((document.querySelector(`.tl-ev[data-ev="${id}"] .tl-place`) || {}).textContent || ''), linked.id, { timeout: 8000 }).catch(() => {});
+    check('화면에서 장소를 저장', (await tcall(tB, 'list', AU)).entries.find(e => e.id === linked.id).place === '서울 명동');
     // 휴대폰
     const M = await open({ width: 390, height: 844 }, true);
     await M.evaluate(() => { location.hash = '#/x/places/map'; });
@@ -190,6 +230,9 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const over = await M.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     check('휴대폰: 가로로 넘치지 않음', !over);
     await M.screenshot({ path: SHOTS + '/places-2-mobile.png', fullPage: true });
+    // 질의 하나의 값 수 한도(100개)를 넘어도
+    for (let i = 0; i < 110; i++) await tcall(i % 2 ? tA : tB, 'save', AU, { title: '사건 ' + i, year: 2000 + i, place: '장소 ' + i });
+    check('사건이 100개를 넘어도 연표와 지도 목록이 열림', (await tcall(tA, 'list', AU)).entries.length === 113 && (await pcall(tA, 'list', 'all', (await tcall(tA, 'placed', 'all')).map(e => e.place))).extraKeys.length === 113);
     check('스크립트 오류 없음', errors.length === 0, errors);
     await b.close();
     code = results.every(Boolean) ? 0 : 1;

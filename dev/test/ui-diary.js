@@ -107,9 +107,10 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
     check('수식어: 처음에는 비어 있음, 비밀번호 칸은 고를 때만', (await A.inputValue('.diary-form [name=era]')) === '' && !(await A.isVisible('.diary-form [name=pw]')));
     await A.fill('.diary-form [name=title]', '화면에서 쓴 일기');
     await A.fill('.diary-form [name=body]', '첫 줄\n**굵은** 둘째 줄');
-    await A.keyboard.press('Escape');
-    await A.evaluate(() => { const x = document.querySelector('#modal:not([hidden]) [data-act="close"]'); if (x) x.click(); });
+    const toastText = () => A.evaluate(() => (document.querySelector('#toast') || {}).textContent || '');
+    await A.mouse.click(5, 5); // 창 바깥
     await A.waitForSelector('.diary-form', { state: 'detached' });
+    check('쓰다가 창 바깥을 누르면 남겼다는 알림', /쓰던 일기를 이 기기에 저장했습니다/.test(await toastText()), await toastText());
     await A.click('.diary-add');
     check('닫았다 열면 쓰던 내용이 남음', (await A.inputValue('.diary-form [name=title]')) === '화면에서 쓴 일기' && /불러왔습니다/.test(await A.textContent('.diary-form')));
     await A.check('.diary-form [name=mode][value=secret]');
@@ -127,6 +128,7 @@ const cleanPlugins = () => { for (const d of fs.readdirSync(PDIR)) if (d !== 'RE
     await A.locator('.diary-form').screenshot({ path: SHOTS + '/diary-2-form.png' });
     await A.click('.diary-form [type=submit]');
     await A.waitForSelector('.diary-paper .diary-body');
+    check('저장하면 그 알림은 없음', /일기를 저장했습니다/.test(await toastText()) && !/쓰던 일기/.test(await toastText()), await toastText());
     check('저장하면 읽기 화면(굵게, 장소, 관련 글)', !!(await A.$('.diary-body strong, .diary-body b')) && /Paris/.test(await A.textContent('.diary-paper')) && /첫 글입니다/.test(await A.textContent('.diary-posts')) && /1023년 5월/.test(await A.textContent('.diary-top')));
     await A.screenshot({ path: SHOTS + '/diary-3-read.png' });
     await A.click('.diary-foot [data-x="list"]');

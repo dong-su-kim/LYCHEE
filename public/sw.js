@@ -1,5 +1,5 @@
 // 서비스 워커: 화면 파일을 저장해 두었다가 빨리 열고, 알림(웹 푸시)을 받아 보여 줍니다.
-const CACHE = 'rp-93abf00a56';
+const CACHE = 'rp-f03b6f76a2';
 const EXTRA = ['app.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {

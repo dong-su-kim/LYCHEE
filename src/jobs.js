@@ -7,6 +7,7 @@ import { q, all, first, batch, BUMP_REV, REV_NOW, getMeta, setMetaStmt, takeRate
 import { enc, idx, b64enc } from './crypto.js';
 import { auth, publicUsers } from './accounts.js';
 import { auId, publicAus } from './aus.js';
+import { markGone } from './gone.js';
 import { rowsToPosts, syncArchiveMentions, applyImportLikes } from './posts.js';
 import { forViewer, hiddenFor, VISIBLE_SQL, NPC_BASE, NPCS_SQL, npcUseProblem } from './npcs.js';
 import { helperReady, helperCall, helperConf } from './helper.js';
@@ -235,7 +236,9 @@ export async function apiImportLikes(c, token, uris) {
 /** 다 보낸 뒤 한 번 부릅니다. 두 사람 아카이브를 통틀어 답글·타래·멘션·세계관을 다시 잇습니다 */
 export async function apiImportFinish(c, token) {
   await auth(c, token);
-  return relinkArchive(c);
+  const out = await relinkArchive(c);
+  await markGone(c); // 알 수 없는 사용자에게 보낸 글은 답글로
+  return out;
 }
 
 /** 몇 번을 돌려도 결과가 같습니다(시트 버전과 같은 규칙) */

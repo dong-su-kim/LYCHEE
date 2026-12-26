@@ -199,6 +199,7 @@ export async function apiAdminResetPassword(c, token, userId, next) {
     q(env, 'UPDATE users SET pw = ?, updated_at = ? WHERE id = ?', rec, Date.now(), userId),
     q(env, 'DELETE FROM sessions WHERE user_id = ?', userId),
     setMetaStmt(env, 'pw_temp:' + userId, Date.now()),
+    q(env, 'DELETE FROM meta WHERE k = ?', 'pw_reset:' + userId), // 메일로 보낸 임시 비밀번호는 못 쓰게
     // 틀린 시도로 잠겨 있었으면 풀어서 바로 들어갈 수 있게
     q(env, 'DELETE FROM rate WHERE k = ? OR substr(k, 1, ?) = ?', 'login_all:' + lc, pre.length, pre),
   ]);

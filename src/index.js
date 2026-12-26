@@ -17,6 +17,7 @@ import * as sched from './sched.js';
 import * as notify from './notify.js';
 import * as jobs from './jobs.js';
 import { apiHelperTicket, apiGetHelper, apiSetHelper } from './helper.js';
+import { apiGetRecover, apiSaveRecover, apiForgotPassword } from './recover.js';
 import { apiGetBot, apiSaveBot } from './bot.js';
 import { apiMediaInfo, apiSetMediaStore, apiMediaTickets, apiMediaRegister, mediaUpload, mediaGet, mediaProxy, cleanOrphans } from './media.js';
 import { apiPlugins, apiPluginInstall, apiPluginRefresh, apiPluginSet, apiPluginRemove, apiPluginCatalog, apiPluginSetCatalog, apiPluginSetCatalogs, apiPluginCall, apiPluginUpdates, pluginFileGet, pluginsDaily } from './plugins.js';
@@ -36,6 +37,7 @@ const API = {
   apiLogout: accounts.apiLogout,
   apiChangePassword: accounts.apiChangePassword,
   apiShowKey: accounts.apiShowKey,
+  apiGetRecover, apiSaveRecover, apiForgotPassword,
   apiUpdateProfile: accounts.apiUpdateProfile,
   apiBootstrap: posts.apiBootstrap,
   apiTimeline: posts.apiTimeline,
@@ -135,7 +137,7 @@ API.apiAdminSite = async (c, token, name, args) => {
 // 관리 계정이 사이트를 잠갔을 때도 되는 것: 읽기, 로그인·비밀번호, 각자의 북마크·보관함·알림·내 꾸미기, 관리 계정의 일.
 // 나머지(글쓰기·수정·삭제·가입·구분·프로필·사이트 설정·플러그인 설정 등)는 막습니다. 플러그인 저장소에 쓰는 것도 막힘(plugins.js)
 const LOCK_FREE = new Set([
-  'apiPublic', 'apiPublicPost', 'apiLoginSalt', 'apiLogin', 'apiLogout', 'apiChangePassword', 'apiShowKey',
+  'apiPublic', 'apiPublicPost', 'apiLoginSalt', 'apiLogin', 'apiLogout', 'apiChangePassword', 'apiShowKey', 'apiGetRecover', 'apiSaveRecover', 'apiForgotPassword',
   'apiBootstrap', 'apiTimeline', 'apiPoll', 'apiThread', 'apiNotifications', 'apiUserPosts', 'apiImportCount',
   'apiHideNotification', 'apiClearNotifications', 'apiUnanswered', 'apiMentionDone', 'apiMentionDoneAll', 'apiBookmark', 'apiBookmarks', 'apiSaveThread', 'apiSaveThreadNote', 'apiSavedThreads', 'apiSavedIndex', 'apiSavedCopy', 'apiSaveThreadsBulk', 'apiUndoSaveThreadsBulk', 'apiSaveMyTheme',
   'apiGetNotify', 'apiSaveNotify', 'apiTestNotify', 'apiSavePush', 'apiDeletePush', 'apiSavePushPrefs',

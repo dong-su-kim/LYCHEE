@@ -20,7 +20,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" data-default-href="icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="style.css?h=87ccdbf0c7">
+  <link rel="stylesheet" href="style.css?h=914edb8738">
   <link rel="stylesheet" href="plugins.css?h=b2f112472b">
 </head>
 <body>
@@ -79,6 +79,16 @@
         <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
         <p class="form-err" role="alert"></p>
         <button class="btn btn-primary btn-wide" type="submit">로그인</button>
+        <button class="link-btn auth-forgot" type="button" data-forgot="open" hidden>비밀번호 찾기</button>
+      </form>
+
+      <form id="forgot-form" class="auth-form" hidden novalidate>
+        <p class="auth-help">등록해 둔 이메일로 임시 비밀번호를 보냅니다. 이메일은 [설정] &gt; [계정]에서 등록합니다.</p>
+        <label>아이디<input name="handle" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+        <p class="form-err" role="alert"></p>
+        <p class="auth-help" id="forgot-done" role="status" hidden>이 아이디에 등록된 이메일이 있으면 임시 비밀번호를 보냅니다. 1시간 안에 그 비밀번호로 로그인하세요. 메일이 없으면 스팸함을 확인하세요.</p>
+        <button class="btn btn-primary btn-wide" type="submit">임시 비밀번호 받기</button>
+        <button class="link-btn auth-forgot" type="button" data-forgot="close">로그인으로 돌아가기</button>
       </form>
 
       <form id="signup-form" class="auth-form" hidden autocomplete="off">
@@ -158,8 +168,8 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <!-- 시작 화면 그림은 화면 코드가 채웁니다(꾸미기에 로고를 넣었으면 기본 그림이 잠깐 비치지 않게 처음엔 비워 둠) -->
   <div id="boot" class="boot"><span class="logo-slot" data-logo="boot"></span></div>
-  <script src="config.js?v=452452424a"></script>
+  <script src="config.js?v=4540819e86"></script>
   <script src="plugins.js?h=a8204a9daa"></script>
-  <script src="app.js?h=2fba0f2f84"></script>
+  <script src="app.js?h=2e836162b0"></script>
 </body>
 </html>

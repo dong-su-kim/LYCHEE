@@ -24,12 +24,16 @@ async function call(fn,...args){const r=await fetch('/api',{method:'POST',header
 const tok={get(){try{return localStorage.getItem('rp.token')||''}catch(e){return ''}},set(v){try{localStorage.setItem('rp.token',v)}catch(e){}}};
 const b64=u=>{let s='';u.forEach(b=>s+=String.fromCharCode(b));return btoa(s)};
 async function proof(pw,salt,it){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);return b64(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:Uint8Array.from(atob(salt),c=>c.charCodeAt(0)),iterations:it},k,256)))}
+// 메일로 받은 임시 비밀번호(recover.js)면 함께 보낼 값
+async function mailTemp(handle,pw,it){pw=pw.trim();if(!/^[a-z2-9]{4}(-[a-z2-9]{4}){3}$/.test(pw))return undefined;
+  const h=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('lychee-temp|'+handle.toLowerCase()+'|'+pw)));
+  const salt=b64(crypto.getRandomValues(new Uint8Array(16)));return{proof:b64(h),next:{salt,it,proof:await proof(pw,salt,it)}}}
 function loginForm(after){
   $('#box').innerHTML='<h1>먼저 로그인해 주세요</h1><p class="muted">이 사이트의 아이디로 로그인하면 계속할 수 있습니다.</p>'+
   '<form id="lf"><label for="h">아이디</label><input id="h" autocomplete="username" required><label for="p">비밀번호</label><input id="p" type="password" autocomplete="current-password" required>'+
   '<p class="err" id="le"></p><div class="row"><button class="main" id="lb">로그인</button></div></form>';
   $('#lf').onsubmit=async e=>{e.preventDefault();const b=$('#lb');b.disabled=true;b.textContent='확인하는 중…';$('#le').textContent='';
-    try{const handle=$('#h').value.trim().replace(/^@/,'');const s=await call('apiLoginSalt',{handle});const r=await call('apiLogin',{handle,proof:await proof($('#p').value,s.salt,s.it)});tok.set(r.token);after()}
+    try{const handle=$('#h').value.trim().replace(/^@/,'');const s=await call('apiLoginSalt',{handle});const pw=$('#p').value;const r=await call('apiLogin',{handle,proof:await proof(pw,s.salt,s.it),temp:await mailTemp(handle,pw,s.nextIt)});tok.set(r.token);after()}
     catch(x){$('#le').textContent=x.message;b.disabled=false;b.textContent='로그인'}};
 }
 `;

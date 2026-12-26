@@ -5,7 +5,7 @@
 // 서버에는 증명값을 한 번 더 SHA-256으로 섞은 값만 저장합니다: pbkdf2c$반복$솔트$SHA256(증명값)
 // 반복 횟수(PW_ITERATIONS)를 올리면, 각자 다음 로그인 때 브라우저가 새 횟수로 계산한 값으로 바뀝니다.
 import { HANDLE_RE, BOT_HANDLE_DEFAULT, DEFAULT_COLORS, authErr, cleanLine, cleanText, cleanUrl, cleanColor, cleanFields, parseFields, inviteIssue } from './util.js';
-import { q, first, all, batch, takeRate, clearRateStmt, clientIp, BUMP_REV, nextSeq } from './db.js';
+import { q, first, all, batch, takeRate, clearRateStmt, clientIp, BUMP_REV, nextSeq, setMetaStmt, delMetaStmt } from './db.js';
 import { enc, dec, decRaw, b64enc, b64dec, sha256, sha256Hex, hex, randomBytes, sameBytes, utf8, fakeSalt } from './crypto.js';
 import { secrets } from './vault.js';
 
@@ -136,6 +136,9 @@ async function checkProof(rec, proof) {
   return { ok: sameBytes(utf8(got), utf8(rec.hash)) };
 }
 
+/** 이 계정의 비밀번호가 맞는지(증명값) */
+export async function passwordOk(u, proof) { return (await checkProof(parsePw(u.pw), proof)).ok; }
+
 /**
  * 로그인 전에 브라우저가 받아 가는 계산 재료(솔트·반복 횟수).
  * 없는 아이디도 아이디마다 늘 같은 가짜 값을 줘서 아이디가 있는지 알 수 없게 합니다.
@@ -203,6 +206,8 @@ export async function apiLogin(c, form) {
   const handle = String(form.handle || '').trim().replace(/^@/, '');
   if (!HANDLE_RE.test(handle)) throw new Error(LOGIN_FAIL);
   const lc = handle.toLowerCase();
+  const byMail = await loginByMail(c, lc, form.temp);
+  if (byMail) return byMail;
   // 시도 횟수는 '아이디 + 접속한 곳'마다 셉니다(15분에 10번). 그래서 다른 곳에서 일부러 틀려도 주인은 잠기지 않습니다.
   // 여러 곳에서 나눠 시도하는 것까지 막으려고 아이디 전체로도 셉니다(1시간에 100번)
   const ipKey = 'login:' + lc + '|' + clientIp(c);
@@ -216,6 +221,31 @@ export async function apiLogin(c, form) {
   const stmts = [sess.stmt, clearRateStmt(c.env, ipKey)];
   if (form.next) stmts.push(q(c.env, 'UPDATE users SET pw = ? WHERE id = ?', await pwRecord(c, form.next), u.id));
   await batch(c.env, stmts);
+  return { token: sess.token };
+}
+
+/**
+ * 메일로 받은 임시 비밀번호로 로그인(recover.js). temp: { proof, next }, next는 같은 비밀번호로 만든 저장용 값.
+ * 이때 비로소 비밀번호가 임시 비밀번호로 바뀌고, 다른 기기는 모두 로그아웃됩니다. 맞지 않으면 null(보통 로그인으로 이어감).
+ * 무작위 16자라 시도 횟수는 세지 않습니다. 틀리면 이어지는 보통 로그인에서 셉니다
+ */
+async function loginByMail(c, lc, temp) {
+  if (!temp || typeof temp !== 'object') return null;
+  const env = c.env;
+  const r = await first(env, "SELECT u.id, m.k, m.v FROM users u JOIN meta m ON m.k = 'pw_reset:' || u.id WHERE u.handle_lc = ?", lc);
+  if (!r) return null;
+  const rec = JSON.parse(r.v);
+  if (!(Number(rec.exp) > Date.now()) || !(await checkProof(rec, temp.proof)).ok) return null;
+  const pw = await pwRecord(c, temp.next, '임시 비밀번호');
+  const sess = await newSession(env, r.id, c.conf.sessionDays);
+  await batch(env, [
+    q(env, 'UPDATE users SET pw = ?, updated_at = ? WHERE id = ?', pw, Date.now(), r.id),
+    q(env, 'DELETE FROM sessions WHERE user_id = ?', r.id),
+    sess.stmt,
+    delMetaStmt(env, r.k), // 한 번만 쓸 수 있게
+    setMetaStmt(env, 'pw_temp:' + r.id, Date.now()), // 새 비밀번호로 바꾸라는 안내
+    clearRateStmt(env, 'login:' + lc + '|' + clientIp(c)),
+  ]);
   return { token: sess.token };
 }
 
@@ -238,7 +268,8 @@ export async function apiChangePassword(c, token, oldProof, next) {
     q(c.env, 'UPDATE users SET pw = ?, updated_at = ? WHERE id = ?', rec, Date.now(), me.id),
     q(c.env, 'DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', me.id, me.tokenHash),
     clearRateStmt(c.env, key),
-    q(c.env, 'DELETE FROM meta WHERE k = ?', 'pw_temp:' + me.id), // 관리 계정이 만든 임시 비밀번호였으면 안내를 끕니다
+    delMetaStmt(c.env, 'pw_temp:' + me.id), // 임시 비밀번호였으면 안내를 끕니다
+    delMetaStmt(c.env, 'pw_reset:' + me.id), // 메일로 보낸 임시 비밀번호가 남아 있으면 못 쓰게
   ]);
   return true;
 }
